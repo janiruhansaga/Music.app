@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 3,
-  "latestVersionName": "1.2.0",
-  "releaseNotes": "JH Music v1.2.0 — 6-song Recently Played 2x3 Home grid, personalized Similar-to-Last-Played song suggestions, Settings tab with opt-in Apple Liquid Glass UI, YouTube Music full-song playlist importer, Smart Autoplay, Sleep Timer, and 5-Band Equalizer.",
-  "downloadUrl": "https://janiruhansaga.com/JH%20Music.apk"
+  "latestVersionCode": 4,
+  "latestVersionName": "1.3.0",
+  "releaseNotes": "JH Music v1.3.0 (Christmas Edition) — Festive Santa Musical Night hero banner, Christmas Night theme & mood mix, 4-second app-open snowfall animation, and upgraded multi-client YouTube audio stream engine for smoother playback.",
+  "downloadUrl": "https://github.com/janiruhansaga/Musuc/releases/download/v1.3.0/JH-Music-v1.3.0.apk"
 }
