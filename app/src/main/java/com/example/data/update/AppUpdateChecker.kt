@@ -193,12 +193,13 @@ class AppUpdateChecker @Inject constructor(
     }
 
     companion object {
-        private const val DEFAULT_APK_DOWNLOAD_URL = "https://janiruhansaga.com/JH%20Music.apk"
+        private const val DEFAULT_APK_DOWNLOAD_URL =
+            "https://github.com/janiruhansaga/Musuc/releases/latest"
         private val DEFAULT_FALLBACK_SOURCES = listOf(
-            "https://janiruhansaga.com/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Musuc/main/update/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Musuc/master/update/version.json",
             "janiruhansaga/Musuc",
+            "https://janiruhansaga.com/version.json",
         )
     }
 }
