@@ -12,14 +12,15 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.example.data.remote.NewPipeStreamExtractor
+import com.example.data.remote.OkHttpNewPipeDownloader
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.IOException
 
 /**
  * Builds the Media3 [DataSource.Factory] chain:
- * `CacheDataSource` (reads offline downloads & 256MB LRU audio cache first)
- *   -> `ResolvingDataSource` (resolves `hidara://yt/{videoId}` on-demand via NewPipe Extractor)
+ * `CacheDataSource` (reads offline downloads & 512MB LRU audio cache first)
+ *   -> `ResolvingDataSource` (resolves `hidara://yt/{videoId}` on-demand with client-matched headers)
  *   -> `DefaultDataSource` (supports both `content://` local MediaStore tracks and `https://` OkHttp streams)
  */
 @OptIn(UnstableApi::class)
@@ -30,10 +31,10 @@ object HidaraDataSourceFactory {
         okHttpClient: OkHttpClient,
         streamExtractor: NewPipeStreamExtractor,
     ): DataSource.Factory {
+        // Leave default User-Agent unset on OkHttpDataSource.Factory so each resolved DataSpec
+        // can attach the exact User-Agent matching the client (ANDROID_VR, IOS, or NewPipe)
+        // that generated the signed googlevideo.com stream URL.
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-            )
         val defaultFactory = DefaultDataSource.Factory(context, httpFactory)
 
         return ResolvingDataSource.Factory(defaultFactory) { dataSpec: DataSpec ->
@@ -47,9 +48,17 @@ object HidaraDataSourceFactory {
                     streamExtractor.invalidateCache(videoId)
                     throw IOException("Failed to extract audio stream for $videoId: ${e.message}", e)
                 }
+
+                val headers = buildMap {
+                    putAll(dataSpec.httpRequestHeaders)
+                    put("User-Agent", resolved.userAgent ?: OkHttpNewPipeDownloader.USER_AGENT)
+                    put("Accept", "*/*")
+                }
+
                 dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.audioUrl))
                     .setKey(videoId)
+                    .setHttpRequestHeaders(headers)
                     .build()
             } else {
                 dataSpec

@@ -77,6 +77,7 @@ import com.example.domain.model.Track
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleGlassFloatingNavBar
 import com.example.ui.components.AudioEffectsBottomSheet
+import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.HidaraMiniPlayer
@@ -432,6 +433,12 @@ fun HidaraRootScreen(
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                     )
                 }
+
+                // App-open Christmas snowfall effect: falls for 4 seconds, then smoothly fades out
+                ChristmasSnowOverlay(
+                    holdDurationMs = 4_000L,
+                    fadeOutDurationMs = 900,
+                )
             }
         }
 

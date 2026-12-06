@@ -87,15 +87,15 @@ fun HomeScreen(
             .testTag("home_screen"),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        // Atmospheric JH Music Hero Header — adapts to notch, font scale, Glass UI, and narrow phones
+        // Festive Christmas JH Music Hero Header — showcases Santa's Cozy Musical Christmas Night
         item(key = "hero_header") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 192.dp),
+                    .heightIn(min = 240.dp),
             ) {
                 Image(
-                    painter = painterResource(R.drawable.img_discover_hero_1796538479698),
+                    painter = painterResource(R.drawable.img_christmas_hero_banner),
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
@@ -107,14 +107,15 @@ fun HomeScreen(
                             Brush.verticalGradient(
                                 colors = if (glassEnabled) {
                                     listOf(
-                                        Color.Black.copy(alpha = 0.25f),
-                                        Color(0xFF060812).copy(alpha = 0.58f),
-                                        Color.Transparent,
+                                        Color(0xFF070B16).copy(alpha = 0.24f),
+                                        Color(0xFF070B16).copy(alpha = 0.36f),
+                                        Color(0xFF070B16).copy(alpha = 0.82f),
                                     )
                                 } else {
                                     listOf(
-                                        Color.Black.copy(alpha = 0.28f),
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+                                        Color(0xFF070B16).copy(alpha = 0.22f),
+                                        Color(0xFF070B16).copy(alpha = 0.32f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
                                         MaterialTheme.colorScheme.background,
                                     )
                                 },
@@ -126,7 +127,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(56.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -139,15 +140,15 @@ fun HomeScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                modifier = Modifier.size(38.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.Headphones,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(21.dp),
                                     )
                                 }
                             }
@@ -163,7 +164,7 @@ fun HomeScreen(
                                 Text(
                                     text = stringResource(R.string.home_greeting_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = Color(0xFFFFE5B4),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

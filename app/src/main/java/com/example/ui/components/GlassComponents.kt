@@ -67,14 +67,14 @@ fun GlassAmbientBackdrop(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                drawRect(color = Color(0xFF060812))
+                drawRect(color = Color(0xFF050914))
 
-                // Top-left luminous Apple Indigo aura
+                // Top-left festive Santa crimson aurora
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF5E5CE6).copy(alpha = 0.34f),
-                            Color(0xFF5E5CE6).copy(alpha = 0.08f),
+                            Color(0xFFD92642).copy(alpha = 0.30f),
+                            Color(0xFFD92642).copy(alpha = 0.08f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.16f, size.height * 0.14f),
@@ -82,12 +82,12 @@ fun GlassAmbientBackdrop(
                     ),
                 )
 
-                // Mid-right dynamic accent orb synced to currently playing album art
+                // Mid-right warm golden Christmas lantern / album accent orb
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            paletteColors.accent.copy(alpha = 0.28f),
-                            paletteColors.topGlow.copy(alpha = 0.10f),
+                            Color(0xFFFFB732).copy(alpha = 0.24f),
+                            paletteColors.accent.copy(alpha = 0.14f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.88f, size.height * 0.44f),
@@ -95,12 +95,12 @@ fun GlassAmbientBackdrop(
                     ),
                 )
 
-                // Bottom-left iOS Cyan-Teal liquid reflection behind floating dock
+                // Bottom-left moonlit winter ice-blue reflection behind floating dock
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF32ADE6).copy(alpha = 0.24f),
-                            Color(0xFF32ADE6).copy(alpha = 0.05f),
+                            Color(0xFF38BDF8).copy(alpha = 0.22f),
+                            Color(0xFF2EC486).copy(alpha = 0.06f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.25f, size.height * 0.88f),

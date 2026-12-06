@@ -22,8 +22,7 @@ android {
     versionName = "1.2.0"
 
     val builtInUpdateFeed = (System.getenv("UPDATE_FEED_URL")
-      ?: System.getenv("GITHUB_REPOSITORY")
-      ?: "").replace("\"", "")
+      ?: "https://janiruhansaga.com/version.json").replace("\"", "")
     buildConfigField("String", "UPDATE_FEED_URL", "\"$builtInUpdateFeed\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

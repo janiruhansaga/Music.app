@@ -18,6 +18,7 @@ import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.SongDao
 import com.example.data.local.SongEntity
 import com.example.data.preferences.AppPreferencesRepository
+import com.example.data.remote.NewPipeStreamExtractor
 import com.example.data.remote.YouTubeMusicClient
 import com.example.domain.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -67,6 +68,7 @@ class PlaybackController @Inject constructor(
     private val historyDao: HistoryDao,
     private val youTubeMusicClient: YouTubeMusicClient,
     private val preferencesRepository: AppPreferencesRepository,
+    private val streamExtractor: NewPipeStreamExtractor,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -158,11 +160,15 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val failedTrack = _state.value.currentTrack
+            if (failedTrack != null && !failedTrack.isLocal) {
+                streamExtractor.invalidateCache(failedTrack.id)
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = error.cause?.message ?: error.message ?: "Playback failed",
+                    errorMessage = error.cause?.message ?: error.message ?: "Unable to play this track. Tap play to retry.",
                 )
             }
         }
@@ -281,7 +287,14 @@ class PlaybackController @Inject constructor(
         if (controller.isPlaying) {
             controller.pause()
         } else {
-            if (controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
+            val hadError = _state.value.errorMessage != null
+            if (hadError) {
+                _state.value.currentTrack?.takeIf { !it.isLocal }?.let {
+                    streamExtractor.invalidateCache(it.id)
+                }
+                _state.update { it.copy(errorMessage = null, isBuffering = true) }
+            }
+            if (hadError || controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
                 controller.prepare()
             }
             controller.play()

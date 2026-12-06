@@ -53,4 +53,5 @@ data class StreamAudioResult(
     val bitrateKbps: Int,
     val contentLength: Long,
     val expiresAtMs: Long,
+    val userAgent: String? = null,
 )

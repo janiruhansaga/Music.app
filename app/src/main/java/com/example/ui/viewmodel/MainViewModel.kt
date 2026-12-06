@@ -38,6 +38,7 @@ import javax.inject.Inject
 
 enum class HomeMood(val label: String, val searchQuery: String?) {
     ALL("All", null),
+    CHRISTMAS("Christmas", "cozy christmas hits holiday songs official audio"),
     SINHALA("Sinhala", "new sinhala trending songs official audio"),
     TAMIL("Tamil", "trending tamil hit songs official audio"),
     HINDI("Hindi", "trending bollywood hindi songs official audio"),

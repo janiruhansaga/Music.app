@@ -15,11 +15,11 @@ private val HidaraDarkColorScheme = darkColorScheme(
     primaryContainer = CoralContainer,
     onPrimaryContainer = CoralPrimaryLight,
     secondary = AmethystSecondary,
-    onSecondary = Color(0xFF1A0D33),
+    onSecondary = Color(0xFF261700),
     secondaryContainer = AmethystContainer,
-    onSecondaryContainer = Color(0xFFE6D9FF),
+    onSecondaryContainer = Color(0xFFFFE2A8),
     tertiary = AmberTertiary,
-    onTertiary = Color(0xFF281800),
+    onTertiary = Color(0xFF002114),
     background = ObsidianCanvas,
     onBackground = TextPrimaryDark,
     surface = ObsidianSurface,
@@ -30,7 +30,7 @@ private val HidaraDarkColorScheme = darkColorScheme(
     surfaceContainer = ObsidianSurfaceHigh,
     surfaceContainerHigh = ObsidianSurfaceHighest,
     outline = ObsidianOutline,
-    outlineVariant = Color(0xFF242736),
+    outlineVariant = Color(0xFF222E4B),
 )
 
 private val HidaraLightColorScheme = lightColorScheme(

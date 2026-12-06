@@ -10,6 +10,8 @@ import java.io.IOException
 
 /**
  * OkHttp-backed [Downloader] required by NewPipe Extractor to execute YouTube requests on-device.
+ * Injects YouTube's consent bypass cookie (`SOCS=CAI`) and consistent Accept-Language headers
+ * when absent so watch-page & InnerTube requests do not hit consent walls.
  */
 class OkHttpNewPipeDownloader(
     private val client: OkHttpClient,
@@ -33,12 +35,21 @@ class OkHttpNewPipeDownloader(
             .method(httpMethod, requestBody)
             .url(url)
             .header("User-Agent", USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
 
+        var hasCookie = false
         headers.forEach { (headerName, headerValues) ->
+            if (headerName.equals("Cookie", ignoreCase = true)) {
+                hasCookie = true
+            }
             okHttpRequestBuilder.removeHeader(headerName)
             headerValues.forEach { value ->
                 okHttpRequestBuilder.addHeader(headerName, value)
             }
+        }
+
+        if (!hasCookie && isYouTubeUrl(url)) {
+            okHttpRequestBuilder.header("Cookie", YOUTUBE_CONSENT_COOKIE)
         }
 
         client.newCall(okHttpRequestBuilder.build()).execute().use { response ->
@@ -57,8 +68,15 @@ class OkHttpNewPipeDownloader(
         }
     }
 
+    private fun isYouTubeUrl(url: String): Boolean {
+        return url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true) ||
+            url.contains("youtubei.googleapis.com", ignoreCase = true)
+    }
+
     companion object {
-        private const val USER_AGENT =
+        const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+        private const val YOUTUBE_CONSENT_COOKIE = "SOCS=CAI"
     }
 }

@@ -29,52 +29,73 @@ sealed interface UpdateCheckResult {
 }
 
 /**
- * Policy-safe In-App Update Checker.
- * Supports:
- * 1. Any custom website `version.json` URL (e.g. `https://yoursite.com/jh-music/version.json`)
- * 2. GitHub raw `version.json` URL
- * 3. GitHub repository shorthand `owner/repo` or GitHub URL (automatically checks GitHub Releases API `/releases/latest`)
+ * Policy-safe, invisible In-App Update Checker for JH Music.
+ * Automatically checks:
+ * 1. Primary website manifest (`https://janiruhansaga.com/version.json`)
+ * 2. Repository manifest (`raw.githubusercontent.com/janiruhansaga/Musuc/main|master/update/version.json`)
+ * 3. GitHub Releases API (`api.github.com/repos/janiruhansaga/Musuc/releases/latest`)
  *
- * Opens the update URL safely in the device browser via `Intent.ACTION_VIEW` (no `REQUEST_INSTALL_PACKAGES` required).
+ * Opens the verified download URL safely in the device browser via `Intent.ACTION_VIEW`
+ * (no `REQUEST_INSTALL_PACKAGES` required).
  */
 @Singleton
 class AppUpdateChecker @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
-    suspend fun checkForUpdate(feedInput: String = BuildConfig.UPDATE_FEED_URL): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val cleanInput = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
-        if (cleanInput.isBlank()) {
-            return@withContext UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
+    suspend fun checkForUpdate(feedInput: String = BuildConfig.UPDATE_FEED_URL): UpdateCheckResult =
+        withContext(Dispatchers.IO) {
+            val candidates = buildList {
+                val primary = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
+                if (primary.isNotBlank()) add(primary)
+                DEFAULT_FALLBACK_SOURCES.forEach { src ->
+                    if (src !in this) add(src)
+                }
+            }
+
+            var anySourceSucceeded = false
+            var bestAvailable: AppUpdateInfo? = null
+
+            for (source in candidates) {
+                val info = runCatching { fetchFromSource(source) }.getOrNull() ?: continue
+                anySourceSucceeded = true
+                if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
+                    if (bestAvailable == null || info.latestVersionCode > bestAvailable.latestVersionCode) {
+                        bestAvailable = info
+                    }
+                    // Immediately return once a valid update is found
+                    return@withContext UpdateCheckResult.Available(bestAvailable)
+                }
+            }
+
+            if (anySourceSucceeded) {
+                UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
+            } else {
+                UpdateCheckResult.Error("Unable to check for updates right now. Please try again later.")
+            }
         }
 
-        runCatching {
-            val githubRepo = extractGitHubRepo(cleanInput)
-            val info = if (githubRepo != null && !cleanInput.endsWith(".json", ignoreCase = true)) {
-                fetchFromGitHubReleases(githubRepo.first, githubRepo.second)
+    private fun fetchFromSource(cleanInput: String): AppUpdateInfo {
+        val githubRepo = extractGitHubRepo(cleanInput)
+        return if (githubRepo != null && !cleanInput.endsWith(".json", ignoreCase = true)) {
+            fetchFromGitHubReleases(githubRepo.first, githubRepo.second)
+        } else {
+            val url = if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
+                cleanInput
             } else {
-                val url = if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
-                    cleanInput
-                } else {
-                    "https://$cleanInput"
-                }
-                fetchFromVersionJson(url)
+                "https://$cleanInput"
             }
-
-            if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-                UpdateCheckResult.Available(info)
-            } else {
-                UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
-            }
-        }.getOrElse {
-            UpdateCheckResult.Error("Unable to check for updates right now. Please try again later.")
+            fetchFromVersionJson(url)
         }
     }
 
     private fun fetchFromVersionJson(url: String): AppUpdateInfo {
+        val separator = if (url.contains("?")) "&" else "?"
+        val cacheBustedUrl = "${url}${separator}t=${System.currentTimeMillis()}"
         val request = Request.Builder()
-            .url(url)
+            .url(cacheBustedUrl)
             .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache")
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .build()
 
         okHttpClient.newCall(request).execute().use { response ->
@@ -86,6 +107,7 @@ class AppUpdateChecker @Inject constructor(
             val latestName = json.optString("latestVersionName", BuildConfig.VERSION_NAME)
             val notes = json.optString("releaseNotes", "Bug fixes and improvements.")
             val downloadUrl = json.optString("downloadUrl", "")
+                .ifBlank { DEFAULT_APK_DOWNLOAD_URL }
 
             val isNewer = latestCode > BuildConfig.VERSION_CODE ||
                 compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
@@ -113,12 +135,14 @@ class AppUpdateChecker @Inject constructor(
                 throw IllegalStateException("GitHub Releases returned HTTP ${response.code}")
             }
             val json = JSONObject(response.body?.string().orEmpty())
-            val tagName = json.optString("tag_name").removePrefix("v").removePrefix("V").ifBlank { BuildConfig.VERSION_NAME }
+            val tagName = json.optString("tag_name")
+                .removePrefix("v")
+                .removePrefix("V")
+                .ifBlank { BuildConfig.VERSION_NAME }
             val notes = json.optString("body").ifBlank { "New JH Music release available." }
-            val htmlUrl = json.optString("html_url")
 
-            // Prefer direct .apk asset URL if attached to the release, otherwise open the release page
-            var downloadUrl = htmlUrl
+            // Prefer direct .apk asset URL, else fall back to website APK URL
+            var downloadUrl = DEFAULT_APK_DOWNLOAD_URL
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
@@ -144,6 +168,7 @@ class AppUpdateChecker @Inject constructor(
     }
 
     private fun extractGitHubRepo(input: String): Pair<String, String>? {
+        if (input.contains("raw.githubusercontent.com", ignoreCase = true)) return null
         val urlMatch = Regex("""github\.com/([^/\s]+)/([^/\s?#]+)""").find(input)
         if (urlMatch != null) {
             return urlMatch.groupValues[1] to urlMatch.groupValues[2].removeSuffix(".git")
@@ -165,5 +190,15 @@ class AppUpdateChecker @Inject constructor(
             if (va != vb) return va.compareTo(vb)
         }
         return 0
+    }
+
+    companion object {
+        private const val DEFAULT_APK_DOWNLOAD_URL = "https://janiruhansaga.com/JH%20Music.apk"
+        private val DEFAULT_FALLBACK_SOURCES = listOf(
+            "https://janiruhansaga.com/version.json",
+            "https://raw.githubusercontent.com/janiruhansaga/Musuc/main/update/version.json",
+            "https://raw.githubusercontent.com/janiruhansaga/Musuc/master/update/version.json",
+            "janiruhansaga/Musuc",
+        )
     }
 }
