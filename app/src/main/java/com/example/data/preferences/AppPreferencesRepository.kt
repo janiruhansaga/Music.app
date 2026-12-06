@@ -1,0 +1,87 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.hidaraDataStore by preferencesDataStore(name = "jh_music_prefs")
+
+enum class AudioQuality(val label: String, val targetMaxKbps: Int) {
+    LOW("Data Saver (~64 kbps)", 72),
+    MEDIUM("Normal (~128 kbps)", 140),
+    HIGH("High (Best Available)", Int.MAX_VALUE),
+}
+
+data class UserPreferences(
+    val autoplayEnabled: Boolean = true,
+    val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val equalizerEnabled: Boolean = false,
+    val equalizerPreset: String = "Flat",
+    val bassBoostStrength: Int = 0,
+    val updateFeedUrl: String = "",
+    val glassUiEnabled: Boolean = false,
+)
+
+@Singleton
+class AppPreferencesRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    val preferences: Flow<UserPreferences> = context.hidaraDataStore.data.map { prefs ->
+        UserPreferences(
+            autoplayEnabled = prefs[KEY_AUTOPLAY] ?: true,
+            audioQuality = AudioQuality.entries.find { it.name == prefs[KEY_AUDIO_QUALITY] }
+                ?: AudioQuality.HIGH,
+            equalizerEnabled = prefs[KEY_EQ_ENABLED] ?: false,
+            equalizerPreset = prefs[KEY_EQ_PRESET] ?: "Flat",
+            bassBoostStrength = (prefs[KEY_BASS_BOOST] ?: 0).coerceIn(0, 1000),
+            updateFeedUrl = prefs[KEY_UPDATE_FEED_URL] ?: "",
+            glassUiEnabled = prefs[KEY_GLASS_UI] ?: false,
+        )
+    }
+
+    suspend fun setAutoplayEnabled(enabled: Boolean) {
+        context.hidaraDataStore.edit { it[KEY_AUTOPLAY] = enabled }
+    }
+
+    suspend fun setAudioQuality(quality: AudioQuality) {
+        context.hidaraDataStore.edit { it[KEY_AUDIO_QUALITY] = quality.name }
+    }
+
+    suspend fun setEqualizerEnabled(enabled: Boolean) {
+        context.hidaraDataStore.edit { it[KEY_EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqualizerPreset(preset: String) {
+        context.hidaraDataStore.edit { it[KEY_EQ_PRESET] = preset }
+    }
+
+    suspend fun setBassBoostStrength(strength: Int) {
+        context.hidaraDataStore.edit { it[KEY_BASS_BOOST] = strength.coerceIn(0, 1000) }
+    }
+
+    suspend fun setUpdateFeedUrl(url: String) {
+        context.hidaraDataStore.edit { it[KEY_UPDATE_FEED_URL] = url.trim() }
+    }
+
+    suspend fun setGlassUiEnabled(enabled: Boolean) {
+        context.hidaraDataStore.edit { it[KEY_GLASS_UI] = enabled }
+    }
+
+    companion object {
+        private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
+        private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
+        private val KEY_EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        private val KEY_EQ_PRESET = stringPreferencesKey("eq_preset")
+        private val KEY_BASS_BOOST = intPreferencesKey("bass_boost_strength")
+        private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
+        private val KEY_GLASS_UI = booleanPreferencesKey("glass_ui_enabled")
+    }
+}

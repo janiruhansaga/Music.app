@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import com.example.data.local.HistoryDao
@@ -12,10 +13,16 @@ import com.example.data.local.PlaylistDao
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistSongCrossRef
 import com.example.data.local.PlaylistWithSongs
+import com.example.data.local.SearchHistoryDao
+import com.example.data.local.SearchHistoryEntity
 import com.example.data.local.SongDao
 import com.example.data.local.SongEntity
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.preferences.AudioQuality
+import com.example.data.remote.NewPipeStreamExtractor
+import com.example.data.remote.YouTubeImportProgress
 import com.example.data.remote.YouTubeMusicClient
+import com.example.data.remote.YouTubePlaylistImporter
 import com.example.data.spotify.SpotifyImportProgress
 import com.example.data.spotify.SpotifyPlaylistImporter
 import com.example.domain.model.HomeSection
@@ -31,6 +38,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,18 +47,21 @@ import javax.inject.Singleton
 class MusicRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val youTubeMusicClient: YouTubeMusicClient,
+    private val streamExtractor: NewPipeStreamExtractor,
     private val songDao: SongDao,
     private val playlistDao: PlaylistDao,
     private val historyDao: HistoryDao,
+    private val searchHistoryDao: SearchHistoryDao,
     private val localAudioScanner: LocalAudioScanner,
     private val lyricsRepository: LyricsRepository,
     private val spotifyImporter: SpotifyPlaylistImporter,
+    private val youTubePlaylistImporter: YouTubePlaylistImporter,
     private val downloadManager: DownloadManager,
+    private val audioCache: Cache,
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        // Keep Room's isDownloaded state synchronized with Media3 DownloadManager events
         downloadManager.addListener(
             object : DownloadManager.Listener {
                 override fun onDownloadChanged(
@@ -83,15 +94,45 @@ class MusicRepository @Inject constructor(
         )
     }
 
+    // Audio quality preference applied to NewPipe stream extraction
+    fun applyAudioQuality(quality: AudioQuality) {
+        streamExtractor.setPreferredMaxBitrateKbps(quality.targetMaxKbps)
+    }
+
     // Online YouTube Music
     suspend fun fetchHomeRecommendations(): List<HomeSection> =
         youTubeMusicClient.getHomeRecommendations()
 
+    suspend fun fetchMoodTracks(moodQuery: String): List<Track> =
+        youTubeMusicClient.getMoodTracks(moodQuery)
+
     suspend fun searchOnline(query: String, filter: SearchFilter): List<Track> =
         youTubeMusicClient.search(query, filter)
 
+    suspend fun getSearchSuggestions(input: String): List<String> =
+        youTubeMusicClient.getSearchSuggestions(input)
+
     suspend fun fetchRelatedTracks(videoId: String): List<Track> =
         youTubeMusicClient.getRelatedTracks(videoId)
+
+    // Search History
+    fun observeSearchHistory(): Flow<List<String>> =
+        searchHistoryDao.observeRecentSearches().map { list -> list.map { it.query } }
+
+    suspend fun saveSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isNotBlank()) {
+            searchHistoryDao.upsertQuery(SearchHistoryEntity(query = clean))
+        }
+    }
+
+    suspend fun deleteSearchQuery(query: String) {
+        searchHistoryDao.deleteQuery(query)
+    }
+
+    suspend fun clearSearchHistory() {
+        searchHistoryDao.clearAll()
+    }
 
     // Local MediaStore Audio
     suspend fun scanLocalAudio(): List<Track> = localAudioScanner.scanDeviceAudio()
@@ -138,6 +179,30 @@ class MusicRepository @Inject constructor(
         } else {
             HidaraDownloadService.enqueueTrackDownload(context, track)
         }
+    }
+
+    // Audio Cache Inspection & Cleanup
+    suspend fun getAudioCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        runCatching { audioCache.cacheSpace }.getOrDefault(0L)
+    }
+
+    suspend fun clearNonDownloadedCache(): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val downloadedIds = buildSet {
+                val cursor = downloadManager.downloadIndex.getDownloads(Download.STATE_COMPLETED)
+                cursor.use {
+                    while (it.moveToNext()) {
+                        add(it.download.request.id)
+                    }
+                }
+            }
+            audioCache.keys.toList().forEach { key ->
+                if (key !in downloadedIds) {
+                    audioCache.removeResource(key)
+                }
+            }
+            audioCache.cacheSpace
+        }.getOrDefault(0L)
     }
 
     // Playlists CRUD
@@ -201,6 +266,22 @@ class MusicRepository @Inject constructor(
                     coverUrl = progress.coverUrl,
                 )
                 progress.matchedTracks.forEach { track ->
+                    addTrackToPlaylist(playlistId, track)
+                }
+            }
+        }
+    }
+
+    // YouTube Music / YouTube Playlist Import -> Collects all full songs & saves into Room Playlist
+    fun importYouTubePlaylist(url: String): Flow<YouTubeImportProgress> {
+        return youTubePlaylistImporter.importPlaylist(url).onEach { progress ->
+            if (progress is YouTubeImportProgress.Completed) {
+                val playlistId = createPlaylist(
+                    name = progress.playlistName,
+                    description = "Imported from YouTube Music (${progress.tracks.size} full songs)",
+                    coverUrl = progress.coverUrl,
+                )
+                progress.tracks.forEach { track ->
                     addTrackToPlaylist(playlistId, track)
                 }
             }

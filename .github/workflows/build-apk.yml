@@ -1,4 +1,4 @@
-name: Build Hidara APK
+name: Build JH Music APK
 
 on:
   push:
@@ -8,6 +8,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -48,9 +50,34 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace
 
-      - name: Upload Hidara APK artifact
+      - name: Prepare versioned APK
+        id: version
+        run: |
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
+          APK_NAME="JH-Music-v${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload JH Music APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Hidara-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JH-Music-debug-apk
+          path: ${{ steps.version.outputs.apk_name }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release for In-App Update Checker
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.version.outputs.version_name }}"
+          APK="${{ steps.version.outputs.apk_name }}"
+          NOTES=$(python3 -c 'import json; print(json.load(open("update/version.json")).get("releaseNotes", "New JH Music update available."))')
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$APK" \
+              --title "JH Music ${TAG}" \
+              --notes "$NOTES"
+          fi

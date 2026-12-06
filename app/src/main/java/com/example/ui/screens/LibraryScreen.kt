@@ -9,7 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,8 +74,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.PlaylistWithSongs
+import com.example.data.remote.YouTubeImportProgress
 import com.example.data.spotify.SpotifyImportProgress
 import com.example.domain.model.Track
+import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.LibraryUiState
@@ -101,6 +106,7 @@ fun LibraryScreen(
     onClearHistory: () -> Unit,
     onStartSpotifyImport: (String) -> Unit,
     onDismissSpotifyImport: () -> Unit,
+    onOpenYouTubeImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var activeSection by remember { mutableStateOf(LibrarySection.PLAYLISTS) }
@@ -166,29 +172,37 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                    .padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.library_title),
                     style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     FilledTonalButton(
                         onClick = { showSpotifyDialog = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("import_spotify_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CloudDownload,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = stringResource(R.string.library_import_spotify),
+                            text = "Spotify",
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
                         )
                     }
                     IconButton(
@@ -207,7 +221,7 @@ fun LibraryScreen(
             }
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(LibrarySection.entries) { section ->
@@ -230,6 +244,7 @@ fun LibraryScreen(
                         playlists = libraryState.playlists,
                         onPlaylistClick = { selectedPlaylistId = it.playlist.playlistId },
                         onCreatePlaylist = { showCreatePlaylistDialog = true },
+                        onImportYouTubeMusic = onOpenYouTubeImport,
                         onImportSpotify = { showSpotifyDialog = true },
                     )
 
@@ -325,18 +340,20 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaylistsTabContent(
     playlists: List<PlaylistWithSongs>,
     onPlaylistClick: (PlaylistWithSongs) -> Unit,
     onCreatePlaylist: () -> Unit,
+    onImportYouTubeMusic: () -> Unit,
     onImportSpotify: () -> Unit,
 ) {
     if (playlists.isEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -348,18 +365,29 @@ private fun PlaylistsTabContent(
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = stringResource(R.string.library_no_playlists),
+                text = "Create a playlist or import your existing YouTube Music & Spotify playlists to play full songs here.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onCreatePlaylist) {
-                    Text(stringResource(R.string.library_new_playlist))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onImportYouTubeMusic,
+                    modifier = Modifier.testTag("empty_import_yt_music_button"),
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.library_import_yt_music), maxLines = 1)
+                }
+                FilledTonalButton(onClick = onCreatePlaylist) {
+                    Text(stringResource(R.string.library_new_playlist), maxLines = 1)
                 }
                 OutlinedButton(onClick = onImportSpotify) {
-                    Text(stringResource(R.string.library_import_spotify))
+                    Text(stringResource(R.string.library_import_spotify), maxLines = 1)
                 }
             }
         }
@@ -370,13 +398,41 @@ private fun PlaylistsTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(playlists, key = { it.playlist.playlistId }) { entry ->
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+        item(key = "playlist_import_bar") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onPlaylistClick(entry) }
+                    .padding(bottom = 4.dp),
+            ) {
+                item(key = "btn_import_yt") {
+                    FilledTonalButton(
+                        onClick = onImportYouTubeMusic,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("import_yt_music_button"),
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.library_import_yt_music), maxLines = 1)
+                    }
+                }
+                item(key = "btn_import_spotify") {
+                    OutlinedButton(
+                        onClick = onImportSpotify,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.library_import_spotify), maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        items(playlists, key = { it.playlist.playlistId }) { entry ->
+            AdaptiveGlassCard(
+                cornerRadius = 18.dp,
+                onClick = { onPlaylistClick(entry) },
+                modifier = Modifier
+                    .fillMaxWidth()
                     .testTag("playlist_card_${entry.playlist.playlistId}"),
             ) {
                 Row(
@@ -655,44 +711,49 @@ private fun PlaylistDetailView(
         }
 
         item(key = "playlist_hero") {
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                AlbumArtwork(
-                    url = playlistWithSongs.playlist.coverUrl ?: tracks.firstOrNull()?.thumbnailUrl,
-                    contentDescription = playlistWithSongs.playlist.name,
-                    modifier = Modifier.size(180.dp),
-                    cornerRadius = 20.dp,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = playlistWithSongs.playlist.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                )
-                if (playlistWithSongs.playlist.description.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                val artSize = (maxWidth * 0.52f).coerceIn(132.dp, 200.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AlbumArtwork(
+                        url = playlistWithSongs.playlist.coverUrl ?: tracks.firstOrNull()?.thumbnailUrl,
+                        contentDescription = playlistWithSongs.playlist.name,
+                        modifier = Modifier.size(artSize),
+                        cornerRadius = 20.dp,
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = playlistWithSongs.playlist.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = playlistWithSongs.playlist.name,
+                        style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { onPlayAll(tracks) }, enabled = tracks.isNotEmpty()) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Play")
+                    if (playlistWithSongs.playlist.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = playlistWithSongs.playlist.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     }
-                    FilledTonalButton(onClick = { onShuffleAll(tracks) }, enabled = tracks.isNotEmpty()) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Shuffle")
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { onPlayAll(tracks) }, enabled = tracks.isNotEmpty()) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Play")
+                        }
+                        FilledTonalButton(onClick = { onShuffleAll(tracks) }, enabled = tracks.isNotEmpty()) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Shuffle")
+                        }
                     }
                 }
             }
@@ -811,7 +872,7 @@ private fun SpotifyImportDialog(
                 when (progress) {
                     null -> {
                         Text(
-                            text = "Paste any public Spotify playlist link. Hidara parses track names on-device and matches playable audio on YouTube Music.",
+                            text = "Paste any public Spotify playlist link. JH Music parses track names on-device and matches playable audio on YouTube Music.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -891,6 +952,120 @@ private fun SpotifyImportDialog(
         dismissButton = {
             if (progress !is SpotifyImportProgress.Completed) {
                 TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun YouTubeImportDialog(
+    progress: YouTubeImportProgress?,
+    onDismiss: () -> Unit,
+    onStartImport: (String) -> Unit,
+    onPlayImportedNow: (List<Track>) -> Unit,
+) {
+    var url by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.yt_import_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (progress) {
+                    null -> {
+                        Text(
+                            text = "Paste your YouTube Music or YouTube playlist link (Public or Unlisted). JH Music collects all songs into your library so every full song plays ad-free inside this app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = url,
+                            onValueChange = { url = it },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.yt_import_url_hint),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("yt_import_url_input"),
+                        )
+                    }
+
+                    YouTubeImportProgress.ReadingPlaylist -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Text("Reading your YouTube Music playlist…")
+                        }
+                    }
+
+                    is YouTubeImportProgress.CollectingTracks -> {
+                        Text(
+                            text = "Collecting songs from \"${progress.playlistName}\"",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "${progress.collectedCount} full songs collected so far…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    is YouTubeImportProgress.Completed -> {
+                        Text(
+                            text = "Saved \"${progress.playlistName}\" with ${progress.tracks.size} full songs in your Library! Tap Play All to listen right away.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+
+                    is YouTubeImportProgress.Failed -> {
+                        Text(
+                            text = progress.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when (progress) {
+                null -> Button(
+                    onClick = { onStartImport(url) },
+                    enabled = url.isNotBlank(),
+                    modifier = Modifier.testTag("yt_import_confirm_button"),
+                ) {
+                    Text(stringResource(R.string.yt_import_action))
+                }
+                is YouTubeImportProgress.Completed -> Button(
+                    onClick = { onPlayImportedNow(progress.tracks) },
+                    modifier = Modifier.testTag("yt_import_play_now_button"),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Play All")
+                }
+                is YouTubeImportProgress.Failed -> Button(onClick = onDismiss) {
+                    Text("Close")
+                }
+                else -> Unit
+            }
+        },
+        dismissButton = {
+            when (progress) {
+                is YouTubeImportProgress.Completed -> TextButton(onClick = onDismiss) {
+                    Text("Done")
+                }
+                else -> TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.cancel))
                 }
             }

@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,13 +21,16 @@ import javax.inject.Inject
  * - Uninterrupted background & lock-screen playback
  * - System media notification controls with artwork & seekbar
  * - Bluetooth, headset button, and Android Auto / Wear media command handling
- * - Automatic audio focus & audio-becoming-noisy (unplugged headphones) pause handling
+ * - Hardware Equalizer & BassBoost attached to ExoPlayer's active audioSessionId
  */
 @AndroidEntryPoint
 class HidaraPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var cacheDataSourceFactory: CacheDataSource.Factory
+
+    @Inject
+    lateinit var audioEffectsController: AudioEffectsController
 
     private var mediaSession: MediaSession? = null
 
@@ -48,6 +52,19 @@ class HidaraPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            audioEffectsController.attachToAudioSession(player.audioSessionId)
+        }
+        player.addListener(
+            object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                        audioEffectsController.attachToAudioSession(audioSessionId)
+                    }
+                }
+            },
+        )
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -76,6 +93,7 @@ class HidaraPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioEffectsController.release()
         mediaSession?.run {
             player.release()
             release()

@@ -88,3 +88,18 @@ interface HistoryDao {
     @Query("DELETE FROM play_history")
     suspend fun clearHistory()
 }
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 15")
+    fun observeRecentSearches(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQuery(entry: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE `query` = :query")
+    suspend fun deleteQuery(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
+}

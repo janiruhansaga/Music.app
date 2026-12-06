@@ -1,5 +1,5 @@
 {
-  "name": "Hidara",
+  "name": "JH Music",
   "description": "Ad-free on-device music player with YouTube Music streaming, local audio scanning, Media3 background playback, offline downloads, time-synced LRCLIB lyrics, and Spotify playlist import.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

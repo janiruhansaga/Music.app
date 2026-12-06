@@ -5,12 +5,20 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.PlaylistWithSongs
+import com.example.data.preferences.AppPreferencesRepository
+import com.example.data.preferences.AudioQuality
+import com.example.data.preferences.UserPreferences
+import com.example.data.remote.YouTubeImportProgress
 import com.example.data.repository.MusicRepository
 import com.example.data.spotify.SpotifyImportProgress
+import com.example.data.update.AppUpdateChecker
+import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.HomeSection
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.player.AudioEffectsController
+import com.example.player.AudioEffectsState
 import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,15 +30,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class HomeMood(val label: String, val searchQuery: String?) {
+    ALL("All", null),
+    SINHALA("Sinhala", "new sinhala trending songs official audio"),
+    TAMIL("Tamil", "trending tamil hit songs official audio"),
+    HINDI("Hindi", "trending bollywood hindi songs official audio"),
+    CHILL("Chill", "chill vibes relax acoustic songs"),
+    LOFI("Lo-Fi", "lofi hip hop study beats chill"),
+    WORKOUT("Workout", "workout gym motivation hype music"),
+    PARTY("Party", "dance party club hits 2026"),
+}
+
 @Immutable
 data class HomeUiState(
     val isLoading: Boolean = true,
+    val selectedMood: HomeMood = HomeMood.ALL,
     val sections: List<HomeSection> = emptyList(),
+    val moodTracks: List<Track> = emptyList(),
+    val isMoodLoading: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -40,6 +63,7 @@ data class SearchUiState(
     val filter: SearchFilter = SearchFilter.SONGS,
     val isLoading: Boolean = false,
     val results: List<Track> = emptyList(),
+    val suggestions: List<String> = emptyList(),
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
 )
@@ -60,9 +84,27 @@ data class LibraryUiState(
 class MainViewModel @Inject constructor(
     private val repository: MusicRepository,
     val playbackController: PlaybackController,
+    val audioEffectsController: AudioEffectsController,
+    private val preferencesRepository: AppPreferencesRepository,
+    private val appUpdateChecker: AppUpdateChecker,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
+    val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
+
+    val userPreferences: StateFlow<UserPreferences> = preferencesRepository.preferences
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = UserPreferences(),
+        )
+
+    val searchHistory: StateFlow<List<String>> = repository.observeSearchHistory()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList(),
+        )
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
@@ -106,15 +148,54 @@ class MainViewModel @Inject constructor(
     private val _spotifyImportProgress = MutableStateFlow<SpotifyImportProgress?>(null)
     val spotifyImportProgress: StateFlow<SpotifyImportProgress?> = _spotifyImportProgress.asStateFlow()
 
+    private val _youtubeImportProgress = MutableStateFlow<YouTubeImportProgress?>(null)
+    val youtubeImportProgress: StateFlow<YouTubeImportProgress?> = _youtubeImportProgress.asStateFlow()
+
+    private val _cacheSizeBytes = MutableStateFlow(0L)
+    val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
+    val updateState: StateFlow<UpdateCheckResult> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
     private var searchJob: Job? = null
+    private var suggestionJob: Job? = null
+    private var moodJob: Job? = null
     private var spotifyImportJob: Job? = null
+    private var youtubeImportJob: Job? = null
 
     init {
         loadHomeRecommendations()
         observeCurrentTrackForLyrics()
+        observeAudioPreferences()
+        refreshCacheSize()
+        checkUpdatesOnStartup()
+    }
+
+    private fun observeAudioPreferences() {
+        viewModelScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                repository.applyAudioQuality(prefs.audioQuality)
+            }
+        }
+    }
+
+    private fun checkUpdatesOnStartup() {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.preferences.first()
+            if (prefs.updateFeedUrl.isNotBlank()) {
+                val result = appUpdateChecker.checkForUpdate(prefs.updateFeedUrl)
+                _updateState.value = result
+                if (result is UpdateCheckResult.Available) {
+                    _showUpdateDialog.value = true
+                }
+            }
+        }
     }
 
     private fun observeCurrentTrackForLyrics() {
@@ -132,6 +213,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Home & Mood Chips
     fun loadHomeRecommendations() {
         viewModelScope.launch {
             _homeState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -156,18 +238,48 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun selectHomeMood(mood: HomeMood) {
+        moodJob?.cancel()
+        _homeState.update { it.copy(selectedMood = mood) }
+        val query = mood.searchQuery ?: return
+        moodJob = viewModelScope.launch {
+            _homeState.update { it.copy(isMoodLoading = true) }
+            runCatching { repository.fetchMoodTracks(query) }
+                .onSuccess { tracks ->
+                    _homeState.update { it.copy(isMoodLoading = false, moodTracks = tracks) }
+                }
+                .onFailure {
+                    _homeState.update { it.copy(isMoodLoading = false) }
+                }
+        }
+    }
+
+    // Search, Suggestions & Search History
     fun onSearchQueryChanged(newQuery: String) {
         _searchState.update { it.copy(query = newQuery) }
         searchJob?.cancel()
+        suggestionJob?.cancel()
         if (newQuery.isBlank()) {
             _searchState.update {
-                it.copy(results = emptyList(), isLoading = false, errorMessage = null, hasSearched = false)
+                it.copy(
+                    results = emptyList(),
+                    suggestions = emptyList(),
+                    isLoading = false,
+                    errorMessage = null,
+                    hasSearched = false,
+                )
             }
             return
         }
+        suggestionJob = viewModelScope.launch {
+            delay(200L)
+            val liveSuggestions = runCatching { repository.getSearchSuggestions(newQuery) }
+                .getOrDefault(emptyList())
+            _searchState.update { it.copy(suggestions = liveSuggestions) }
+        }
         searchJob = viewModelScope.launch {
-            delay(450L)
-            executeSearch(newQuery, _searchState.value.filter)
+            delay(500L)
+            executeSearch(newQuery, _searchState.value.filter, saveHistory = false)
         }
     }
 
@@ -177,8 +289,17 @@ class MainViewModel @Inject constructor(
         if (query.isNotBlank()) {
             searchJob?.cancel()
             searchJob = viewModelScope.launch {
-                executeSearch(query, filter)
+                executeSearch(query, filter, saveHistory = false)
             }
+        }
+    }
+
+    fun selectSearchSuggestionOrHistory(term: String) {
+        _searchState.update { it.copy(query = term, suggestions = emptyList()) }
+        searchJob?.cancel()
+        suggestionJob?.cancel()
+        searchJob = viewModelScope.launch {
+            executeSearch(term, _searchState.value.filter, saveHistory = true)
         }
     }
 
@@ -186,13 +307,29 @@ class MainViewModel @Inject constructor(
         val query = _searchState.value.query
         if (query.isBlank()) return
         searchJob?.cancel()
+        suggestionJob?.cancel()
+        _searchState.update { it.copy(suggestions = emptyList()) }
         searchJob = viewModelScope.launch {
-            executeSearch(query, _searchState.value.filter)
+            executeSearch(query, _searchState.value.filter, saveHistory = true)
         }
     }
 
-    private suspend fun executeSearch(query: String, filter: SearchFilter) {
+    fun deleteSearchHistoryItem(query: String) {
+        viewModelScope.launch { repository.deleteSearchQuery(query) }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            repository.clearSearchHistory()
+            showMessage("Search history cleared")
+        }
+    }
+
+    private suspend fun executeSearch(query: String, filter: SearchFilter, saveHistory: Boolean) {
         _searchState.update { it.copy(isLoading = true, errorMessage = null, hasSearched = true) }
+        if (saveHistory) {
+            repository.saveSearchQuery(query)
+        }
         runCatching { repository.searchOnline(query, filter) }
             .onSuccess { tracks ->
                 _searchState.update { it.copy(isLoading = false, results = tracks) }
@@ -210,6 +347,11 @@ class MainViewModel @Inject constructor(
     // Playback Actions
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
         playbackController.playTrack(track, queue)
+    }
+
+    fun playNext(track: Track) {
+        playbackController.playNext(track)
+        showMessage("Playing \"${track.title}\" next")
     }
 
     fun playTrackWithRadio(track: Track) {
@@ -231,6 +373,87 @@ class MainViewModel @Inject constructor(
     fun addToQueue(track: Track) {
         playbackController.addToQueue(track)
         showMessage("Added \"${track.title}\" to Up Next")
+    }
+
+    // Settings & Preferences
+    fun setAutoplayEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAutoplayEnabled(enabled) }
+    }
+
+    fun setGlassUiEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setGlassUiEnabled(enabled)
+            showMessage(if (enabled) "Apple Liquid Glass UI enabled" else "Standard dark UI restored")
+        }
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        viewModelScope.launch {
+            preferencesRepository.setAudioQuality(quality)
+            showMessage("Audio quality set to ${quality.label}")
+        }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        audioEffectsController.setEnabled(enabled)
+        viewModelScope.launch { preferencesRepository.setEqualizerEnabled(enabled) }
+    }
+
+    fun applyEqualizerPreset(preset: String) {
+        audioEffectsController.applyPreset(preset)
+        viewModelScope.launch { preferencesRepository.setEqualizerPreset(preset) }
+    }
+
+    fun setEqualizerBand(bandIndex: Int, levelMb: Int) {
+        audioEffectsController.setBandLevel(bandIndex, levelMb)
+    }
+
+    fun setBassBoost(strength: Int) {
+        audioEffectsController.setBassBoostStrength(strength)
+        viewModelScope.launch { preferencesRepository.setBassBoostStrength(strength) }
+    }
+
+    // Cache Management
+    fun refreshCacheSize() {
+        viewModelScope.launch {
+            _cacheSizeBytes.value = repository.getAudioCacheSizeBytes()
+        }
+    }
+
+    fun clearAudioCache() {
+        viewModelScope.launch {
+            val remaining = repository.clearNonDownloadedCache()
+            _cacheSizeBytes.value = remaining
+            showMessage("Cleared streaming cache (offline downloads kept)")
+        }
+    }
+
+    // In-App Update Checker
+    fun saveUpdateFeedUrlAndCheck(url: String) {
+        viewModelScope.launch {
+            preferencesRepository.setUpdateFeedUrl(url)
+            checkForUpdatesNow(url)
+        }
+    }
+
+    fun checkForUpdatesNow(overrideUrl: String? = null) {
+        viewModelScope.launch {
+            val targetUrl = overrideUrl ?: userPreferences.value.updateFeedUrl
+            _updateState.value = UpdateCheckResult.Checking
+            val result = appUpdateChecker.checkForUpdate(targetUrl)
+            _updateState.value = result
+            when (result) {
+                is UpdateCheckResult.Available -> _showUpdateDialog.value = true
+                is UpdateCheckResult.UpToDate -> showMessage("JH Music v${result.currentVersionName} is up to date")
+                is UpdateCheckResult.NotConfigured -> showMessage("Set your GitHub repo or website version.json URL first")
+                is UpdateCheckResult.Error -> showMessage(result.message)
+                else -> Unit
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
     }
 
     // Favorites & Offline Downloads
@@ -350,6 +573,24 @@ class MainViewModel @Inject constructor(
     fun dismissSpotifyImport() {
         spotifyImportJob?.cancel()
         _spotifyImportProgress.value = null
+    }
+
+    // YouTube Music Playlist Importer (Collects all full songs into a local playlist)
+    fun startYouTubeImport(url: String) {
+        youtubeImportJob?.cancel()
+        youtubeImportJob = viewModelScope.launch {
+            repository.importYouTubePlaylist(url).collect { progress ->
+                _youtubeImportProgress.value = progress
+                if (progress is YouTubeImportProgress.Completed) {
+                    showMessage("Imported \"${progress.playlistName}\" (${progress.tracks.size} full songs)")
+                }
+            }
+        }
+    }
+
+    fun dismissYouTubeImport() {
+        youtubeImportJob?.cancel()
+        _youtubeImportProgress.value = null
     }
 
     fun clearSnackbar() {

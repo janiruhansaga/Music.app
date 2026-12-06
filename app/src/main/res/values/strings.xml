@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Hidara</string>
+    <string name="app_name">JH Music</string>
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
@@ -61,7 +61,7 @@
     <string name="save">Save</string>
 
     <!-- Player & Queue -->
-    <string name="player_now_playing">Now Playing</string>
+    <string name="player_now_playing">Player</string>
     <string name="player_lyrics">Lyrics</string>
     <string name="player_queue">Up Next</string>
     <string name="player_collapse">Collapse player</string>
@@ -89,4 +89,47 @@
     <!-- Notifications -->
     <string name="download_channel_name">Offline Downloads</string>
     <string name="download_channel_desc">Shows progress for offline song downloads</string>
+
+    <!-- New Features: Play Next, Share, Autoplay, Timer, EQ, Settings, Updates -->
+    <string name="player_play_next">Play next</string>
+    <string name="player_share">Share track</string>
+    <string name="player_sleep_timer">Sleep timer</string>
+    <string name="player_equalizer">Equalizer &amp; Speed</string>
+    <string name="autoplay_title">Autoplay</string>
+    <string name="autoplay_subtitle">Keep similar songs playing when queue ends</string>
+    <string name="sleep_timer_title">Sleep Timer</string>
+    <string name="sleep_timer_end_of_track">End of current song</string>
+    <string name="sleep_timer_cancel">Turn off timer</string>
+    <string name="eq_title">Equalizer &amp; Speed</string>
+    <string name="eq_enable">Enable Equalizer</string>
+    <string name="eq_bass_boost">Bass Boost</string>
+    <string name="eq_playback_speed">Playback Speed</string>
+    <string name="search_recent_title">Recent Searches</string>
+    <string name="search_clear_all">Clear all</string>
+    <string name="search_suggestions_title">Suggestions</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_section_playback">Playback</string>
+    <string name="settings_audio_quality">Streaming Quality</string>
+    <string name="settings_section_storage">Storage</string>
+    <string name="settings_streaming_cache">Streaming Cache</string>
+    <string name="settings_clear_cache">Clear Cache</string>
+    <string name="settings_clear_cache_hint">Removes temporary audio cache. Offline downloads stay safe.</string>
+    <string name="settings_section_updates">App Updates</string>
+    <string name="settings_update_feed_label">GitHub Repo or version.json URL</string>
+    <string name="settings_update_feed_placeholder">owner/repo or https://yoursite.com/version.json</string>
+    <string name="settings_check_updates">Save &amp; Check Updates</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_download_action">Download Update</string>
+    <string name="update_later_action">Later</string>
+
+    <!-- Navigation Settings Tab, Apple Liquid Glass UI, YouTube Music Import -->
+    <string name="nav_settings">Settings</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_glass_ui_title">Apple Glass UI</string>
+    <string name="settings_glass_ui_subtitle">iPhone-style frosted liquid glass bars &amp; translucent cards</string>
+    <string name="library_import_yt_music">Import YT Music</string>
+    <string name="yt_import_dialog_title">Import YouTube Music Playlist</string>
+    <string name="yt_import_url_hint">https://music.youtube.com/playlist?list=…</string>
+    <string name="yt_import_action">Collect Full Songs</string>
 </resources>

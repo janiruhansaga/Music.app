@@ -98,6 +98,10 @@ object DatabaseModule {
 
     @Provides
     fun provideHistoryDao(db: HidaraDatabase): HistoryDao = db.historyDao()
+
+    @Provides
+    fun provideSearchHistoryDao(db: HidaraDatabase): com.example.data.local.SearchHistoryDao =
+        db.searchHistoryDao()
 }
 
 @OptIn(UnstableApi::class)

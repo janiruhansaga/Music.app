@@ -17,10 +17,13 @@ import com.example.data.local.HistoryDao
 import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.SongDao
 import com.example.data.local.SongEntity
+import com.example.data.preferences.AppPreferencesRepository
+import com.example.data.remote.YouTubeMusicClient
 import com.example.domain.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,18 +47,26 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val playbackSpeed: Float = 1.0f,
+    val autoplayEnabled: Boolean = true,
+    val isLoadingAutoplay: Boolean = false,
+    val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerEndOfTrack: Boolean = false,
     val errorMessage: String? = null,
 )
 
 /**
  * Application-scoped controller wrapping Media3 [MediaController] connected to
- * [HidaraPlaybackService]. Exposes reactive playback & queue state and persists play history.
+ * [HidaraPlaybackService]. Supports Smart Autoplay (endless YouTube Music radio),
+ * Play Next, Playback Speed, Sleep Timer, Queue reordering, and Play History persistence.
  */
 @Singleton
 class PlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val songDao: SongDao,
     private val historyDao: HistoryDao,
+    private val youTubeMusicClient: YouTubeMusicClient,
+    private val preferencesRepository: AppPreferencesRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -64,10 +75,25 @@ class PlaybackController @Inject constructor(
 
     private var mediaController: MediaController? = null
     private var lastRecordedHistoryId: String? = null
+    private var lastAutoplaySeedId: String? = null
+    private var autoplayJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     init {
         connectToService()
         startProgressTicker()
+        observeAutoplayPreference()
+    }
+
+    private fun observeAutoplayPreference() {
+        scope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                _state.update { it.copy(autoplayEnabled = prefs.autoplayEnabled) }
+                if (prefs.autoplayEnabled) {
+                    maybeAppendAutoplayTracks()
+                }
+            }
+        }
     }
 
     private fun connectToService() {
@@ -114,8 +140,20 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (_state.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                mediaController?.pause()
+                cancelSleepTimer()
+                return
+            }
             mediaItem?.toTrackOrNull()?.let { track ->
                 recordPlayHistory(track)
+                maybeAppendAutoplayTracks()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && _state.value.sleepTimerEndOfTrack) {
+                cancelSleepTimer()
             }
         }
 
@@ -151,6 +189,7 @@ class PlaybackController @Inject constructor(
                 durationMs = duration,
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = player.repeatMode,
+                playbackSpeed = player.playbackParameters.speed,
                 errorMessage = if (player.playbackState == Player.STATE_READY) null else prev.errorMessage,
             )
         }
@@ -168,6 +207,7 @@ class PlaybackController @Inject constructor(
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        lastAutoplaySeedId = null
         scope.launch {
             val controller = ensureConnected() ?: return@launch
             val items = tracks.map { it.toMediaItem() }
@@ -177,6 +217,25 @@ class PlaybackController @Inject constructor(
             controller.prepare()
             controller.play()
             recordPlayHistory(tracks[safeIndex])
+            syncStateFromController(controller)
+            maybeAppendAutoplayTracks()
+        }
+    }
+
+    /**
+     * Inserts a track immediately after the currently playing song ("Play Next").
+     */
+    fun playNext(track: Track) {
+        scope.launch {
+            val controller = ensureConnected() ?: return@launch
+            if (controller.mediaItemCount == 0) {
+                playTrack(track)
+            } else {
+                val insertIndex = (controller.currentMediaItemIndex + 1)
+                    .coerceIn(0, controller.mediaItemCount)
+                controller.addMediaItem(insertIndex, track.toMediaItem())
+                syncStateFromController(controller)
+            }
         }
     }
 
@@ -241,6 +300,8 @@ class PlaybackController @Inject constructor(
         if (controller.hasNextMediaItem()) {
             controller.seekToNextMediaItem()
             controller.play()
+        } else if (_state.value.autoplayEnabled) {
+            maybeAppendAutoplayTracks(forceAutoSkip = true)
         }
     }
 
@@ -270,6 +331,94 @@ class PlaybackController @Inject constructor(
             else -> Player.REPEAT_MODE_OFF
         }
         syncStateFromController(controller)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        mediaController?.setPlaybackSpeed(clamped)
+        _state.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    // MARK: - Sleep Timer
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        val totalMs = minutes * 60_000L
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = totalMs,
+                sleepTimerEndOfTrack = false,
+            )
+        }
+        sleepTimerJob = scope.launch {
+            var remaining = totalMs
+            while (remaining > 0L && isActive) {
+                delay(1_000L)
+                remaining = (remaining - 1_000L).coerceAtLeast(0L)
+                _state.update { it.copy(sleepTimerRemainingMs = remaining) }
+            }
+            if (isActive) {
+                mediaController?.pause()
+                _state.update { it.copy(sleepTimerRemainingMs = null, sleepTimerEndOfTrack = false) }
+            }
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = true,
+            )
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = false,
+            )
+        }
+    }
+
+    // MARK: - Smart Autoplay (Endless Radio)
+
+    private fun maybeAppendAutoplayTracks(forceAutoSkip: Boolean = false) {
+        val currentState = _state.value
+        if (!currentState.autoplayEnabled) return
+        val controller = mediaController ?: return
+        val queue = currentState.queue
+        if (queue.isEmpty()) return
+
+        val remainingCount = (queue.lastIndex - currentState.currentIndex).coerceAtLeast(0)
+        if (!forceAutoSkip && remainingCount > 1) return
+
+        val seedTrack = queue.lastOrNull { !it.isLocal } ?: return
+        if (!forceAutoSkip && seedTrack.id == lastAutoplaySeedId) return
+
+        lastAutoplaySeedId = seedTrack.id
+        autoplayJob?.cancel()
+        autoplayJob = scope.launch {
+            _state.update { it.copy(isLoadingAutoplay = true) }
+            runCatching { youTubeMusicClient.getRelatedTracks(seedTrack.id) }
+                .onSuccess { related ->
+                    val existingIds = _state.value.queue.map { it.id }.toSet()
+                    val freshTracks = related.filter { it.id !in existingIds }.take(10)
+                    if (freshTracks.isNotEmpty()) {
+                        val beforeCount = controller.mediaItemCount
+                        controller.addMediaItems(freshTracks.map { it.toMediaItem() })
+                        syncStateFromController(controller)
+                        if (forceAutoSkip && beforeCount < controller.mediaItemCount) {
+                            controller.seekToDefaultPosition(beforeCount)
+                            controller.play()
+                        }
+                    }
+                }
+            _state.update { it.copy(isLoadingAutoplay = false) }
+        }
     }
 
     fun dismissError() {

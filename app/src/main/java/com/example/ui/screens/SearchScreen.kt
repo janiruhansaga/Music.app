@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,17 +10,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -31,31 +37,39 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.SearchUiState
 
 @Composable
 fun SearchScreen(
     searchState: SearchUiState,
+    searchHistory: List<String>,
     currentPlayingId: String?,
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
     onQueryChange: (String) -> Unit,
     onFilterSelected: (SearchFilter) -> Unit,
     onSubmitSearch: () -> Unit,
+    onSelectSuggestionOrHistory: (String) -> Unit,
+    onDeleteHistoryItem: (String) -> Unit,
+    onClearHistory: () -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
@@ -66,13 +80,16 @@ fun SearchScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .imePadding()
             .testTag("search_screen"),
     ) {
         Text(
             text = stringResource(R.string.nav_search),
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
         )
 
         OutlinedTextField(
@@ -82,6 +99,8 @@ fun SearchScreen(
                 Text(
                     text = stringResource(R.string.search_placeholder),
                     style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
             leadingIcon = {
@@ -116,29 +135,44 @@ fun SearchScreen(
                 },
             ),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedContainerColor = if (LocalGlassUiEnabled.current) {
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                unfocusedContainerColor = if (LocalGlassUiEnabled.current) {
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.09f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                focusedBorderColor = if (LocalGlassUiEnabled.current) {
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                unfocusedBorderColor = if (LocalGlassUiEnabled.current) {
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .testTag("search_input_field"),
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SearchFilter.entries.forEach { filter ->
+            items(SearchFilter.entries) { filter ->
                 val selected = searchState.filter == filter
                 FilterChip(
                     selected = selected,
                     onClick = { onFilterSelected(filter) },
-                    label = { Text(filter.label) },
+                    label = { Text(filter.label, maxLines = 1) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -150,7 +184,76 @@ fun SearchScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
-                searchState.isLoading -> {
+                searchState.query.isBlank() && searchHistory.isNotEmpty() -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("search_history_list"),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        item(key = "history_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.search_recent_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                TextButton(
+                                    onClick = onClearHistory,
+                                    modifier = Modifier.testTag("search_clear_history_button"),
+                                ) {
+                                    Text(stringResource(R.string.search_clear_all))
+                                }
+                            }
+                        }
+                        items(searchHistory, key = { "hist_$it" }) { term ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        onSelectSuggestionOrHistory(term)
+                                    }
+                                    .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = term,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onDeleteHistoryItem(term) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove $term",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                searchState.isLoading && searchState.suggestions.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
@@ -173,7 +276,7 @@ fun SearchScreen(
                     }
                 }
 
-                !searchState.hasSearched -> {
+                !searchState.hasSearched && searchState.suggestions.isEmpty() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -210,7 +313,7 @@ fun SearchScreen(
                     }
                 }
 
-                searchState.results.isEmpty() -> {
+                searchState.hasSearched && !searchState.isLoading && searchState.results.isEmpty() && searchState.suggestions.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = stringResource(R.string.search_no_results),
@@ -227,9 +330,74 @@ fun SearchScreen(
                             start = 8.dp,
                             end = 8.dp,
                             top = 4.dp,
-                            bottom = 128.dp,
+                            bottom = 24.dp,
                         ),
                     ) {
+                        // Live Suggestions from YouTube Music
+                        if (searchState.suggestions.isNotEmpty()) {
+                            item(key = "suggestions_header") {
+                                Text(
+                                    text = stringResource(R.string.search_suggestions_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                            items(
+                                items = searchState.suggestions.take(5),
+                                key = { "sug_$it" },
+                            ) { suggestion ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            keyboardController?.hide()
+                                            onSelectSuggestionOrHistory(suggestion)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = suggestion,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.NorthWest,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (searchState.isLoading) {
+                            item(key = "inline_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(28.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+
                         items(searchState.results, key = { it.id }) { track ->
                             TrackRowItem(
                                 track = track,

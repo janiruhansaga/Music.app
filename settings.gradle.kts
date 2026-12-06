@@ -23,6 +23,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Hidara"
+rootProject.name = "JH Music"
 
 include(":app")

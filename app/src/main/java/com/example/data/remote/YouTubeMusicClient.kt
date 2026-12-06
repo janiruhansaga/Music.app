@@ -108,6 +108,27 @@ class YouTubeMusicClient @Inject constructor(
         parseUpNextTracks(json).filter { it.id != videoId }
     }
 
+    suspend fun getSearchSuggestions(input: String): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = input.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+        val body = buildBaseContext().apply {
+            put("input", trimmed)
+        }
+        val json = postYouTubeMusic("music/get_search_suggestions", body)
+        val renderers = mutableListOf<JSONObject>()
+        collectObjectsByKey(json, "searchSuggestionRenderer", renderers)
+        val suggestions = LinkedHashSet<String>()
+        for (renderer in renderers) {
+            val text = extractRunsText(renderer.optJSONObject("suggestion"))
+            if (text.isNotBlank()) suggestions += text
+        }
+        suggestions.take(8)
+    }
+
+    suspend fun getMoodTracks(moodQuery: String): List<Track> = withContext(Dispatchers.IO) {
+        search(moodQuery, SearchFilter.SONGS)
+    }
+
     private fun postYouTubeMusic(endpoint: String, payload: JSONObject): JSONObject {
         val request = Request.Builder()
             .url("$BASE_URL/$endpoint?prettyPrint=false")

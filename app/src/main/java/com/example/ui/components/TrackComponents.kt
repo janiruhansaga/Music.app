@@ -25,8 +25,10 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,16 +91,19 @@ fun TrackRowItem(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val containerColor = if (isPlaying) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        Color.Transparent
+    val glassEnabled = LocalGlassUiEnabled.current
+    val containerColor = when {
+        isPlaying && glassEnabled -> Color.White.copy(alpha = 0.16f)
+        isPlaying -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        glassEnabled -> Color.White.copy(alpha = 0.06f)
+        else -> Color.Transparent
     }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .padding(vertical = if (glassEnabled) 2.dp else 0.dp)
+            .clip(RoundedCornerShape(if (glassEnabled) 16.dp else 14.dp))
             .background(containerColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -274,28 +279,41 @@ fun HidaraMiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val track = playbackState.currentTrack ?: return
+    val glassEnabled = LocalGlassUiEnabled.current
     val progress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val miniShape = RoundedCornerShape(if (glassEnabled) 24.dp else 18.dp)
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
+        shape = miniShape,
+        tonalElevation = if (glassEnabled) 0.dp else 8.dp,
+        shadowElevation = if (glassEnabled) 14.dp else 10.dp,
         color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        paletteColors.topGlow.copy(alpha = 0.92f),
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                    ),
-                ),
+            .padding(horizontal = if (glassEnabled) 14.dp else 12.dp, vertical = 6.dp)
+            .then(
+                if (glassEnabled) {
+                    Modifier.liquidGlass(
+                        shape = miniShape,
+                        strong = true,
+                        accentTint = paletteColors.topGlow,
+                    )
+                } else {
+                    Modifier
+                        .clip(miniShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    paletteColors.topGlow.copy(alpha = 0.92f),
+                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        )
+                },
             )
             .clickable(onClick = onExpand)
             .testTag("mini_player_bar"),
@@ -391,9 +409,11 @@ fun TrackOptionsBottomSheet(
     onDismiss: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
+    onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onStartRadio: () -> Unit,
+    onShareTrack: () -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -457,6 +477,14 @@ fun TrackOptionsBottomSheet(
                 },
             )
             SheetOptionRow(
+                icon = Icons.Rounded.PlaylistPlay,
+                label = stringResource(R.string.player_play_next),
+                onClick = {
+                    onPlayNext()
+                    onDismiss()
+                },
+            )
+            SheetOptionRow(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 label = stringResource(R.string.player_add_queue),
                 onClick = {
@@ -483,6 +511,14 @@ fun TrackOptionsBottomSheet(
                     },
                 )
             }
+            SheetOptionRow(
+                icon = Icons.Rounded.Share,
+                label = stringResource(R.string.player_share),
+                onClick = {
+                    onShareTrack()
+                    onDismiss()
+                },
+            )
         }
     }
 }

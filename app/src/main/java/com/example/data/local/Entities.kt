@@ -127,3 +127,9 @@ data class HistoryWithSong(
     )
     val song: SongEntity,
 )
+
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val query: String,
+    val searchedAt: Long = System.currentTimeMillis(),
+)

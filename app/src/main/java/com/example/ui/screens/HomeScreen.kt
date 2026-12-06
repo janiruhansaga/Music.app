@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,9 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -45,9 +51,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
+import com.example.ui.components.AdaptiveGlassCard
+import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.TrackSquareCard
+import com.example.ui.components.liquidGlass
+import com.example.ui.viewmodel.HomeMood
 import com.example.ui.viewmodel.HomeUiState
 
 @Composable
@@ -57,57 +68,74 @@ fun HomeScreen(
     currentPlayingId: String?,
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
+    updateState: UpdateCheckResult,
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenUpdateBanner: () -> Unit,
+    onSelectMood: (HomeMood) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glassEnabled = LocalGlassUiEnabled.current
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("home_screen"),
-        contentPadding = PaddingValues(bottom = 128.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        // Atmospheric Hidara Hero Header
+        // Atmospheric JH Music Hero Header — adapts to notch, font scale, Glass UI, and narrow phones
         item(key = "hero_header") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(216.dp),
+                    .heightIn(min = 192.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.img_discover_hero_1796538479698),
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
-                                    MaterialTheme.colorScheme.background,
-                                ),
+                                colors = if (glassEnabled) {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.25f),
+                                        Color(0xFF060812).copy(alpha = 0.58f),
+                                        Color.Transparent,
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.28f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+                                        MaterialTheme.colorScheme.background,
+                                    )
+                                },
                             ),
                         ),
                 )
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
@@ -123,36 +151,25 @@ fun HomeScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.width(10.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.app_name),
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = stringResource(R.string.home_greeting_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalIconButton(
-                                onClick = onOpenSearch,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.45f),
-                                    contentColor = Color.White,
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_search_shortcut"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = stringResource(R.string.nav_search),
-                                )
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilledTonalIconButton(
                                 onClick = onRefresh,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -168,23 +185,50 @@ fun HomeScreen(
                                     contentDescription = stringResource(R.string.home_refresh),
                                 )
                             }
+                            FilledTonalIconButton(
+                                onClick = onOpenSettings,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.45f),
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_settings_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = stringResource(R.string.settings_title),
+                                )
+                            }
                         }
                     }
 
                     // Quick search pill cue inside hero
+                    val searchPillShape = RoundedCornerShape(26.dp)
                     Surface(
                         onClick = onOpenSearch,
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                        shape = searchPillShape,
+                        color = if (glassEnabled) {
+                            Color.Transparent
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
+                            .then(
+                                if (glassEnabled) {
+                                    Modifier.liquidGlass(shape = searchPillShape, strong = true)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .testTag("home_search_pill"),
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -198,11 +242,129 @@ fun HomeScreen(
                                 text = stringResource(R.string.search_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
             }
+        }
+
+        // Update Available Banner (shown when a newer version is published)
+        if (updateState is UpdateCheckResult.Available) {
+            item(key = "update_available_banner") {
+                Surface(
+                    onClick = onOpenUpdateBanner,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("home_update_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "JH Music v${updateState.info.latestVersionName} available",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Tap to view what's new and download",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mood & Genre Quick Chips (YouTube Music style)
+        item(key = "mood_chips") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("home_mood_chips"),
+            ) {
+                items(HomeMood.entries, key = { it.name }) { mood ->
+                    val selected = homeState.selectedMood == mood
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectMood(mood) },
+                        label = { Text(mood.label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        modifier = Modifier.testTag("mood_chip_${mood.name.lowercase()}"),
+                    )
+                }
+            }
+        }
+
+        // If a specific Mood / Genre chip is active, display its live curated tracks
+        if (homeState.selectedMood != HomeMood.ALL) {
+            item(key = "mood_header") {
+                SectionHeader(
+                    title = "${homeState.selectedMood.label} Mix",
+                    subtitle = "Hand-picked YouTube Music tracks for your vibe",
+                )
+            }
+            if (homeState.isMoodLoading) {
+                item(key = "mood_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            } else if (homeState.moodTracks.isEmpty()) {
+                item(key = "mood_empty") {
+                    Text(
+                        text = "No tracks loaded for ${homeState.selectedMood.label}. Tap again to retry.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                    )
+                }
+            } else {
+                items(
+                    items = homeState.moodTracks,
+                    key = { "mood_${homeState.selectedMood.name}_${it.id}" },
+                ) { track ->
+                    TrackRowItem(
+                        track = track,
+                        isPlaying = track.id == currentPlayingId,
+                        isFavorite = favoriteIds.contains(track.id),
+                        isDownloaded = downloadedIds.contains(track.id),
+                        onClick = { onTrackClick(track, homeState.moodTracks) },
+                        onMoreClick = { onTrackMoreClick(track) },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            }
+            return@LazyColumn
         }
 
         // Recently Played Strip (from Room History)

@@ -25,6 +25,15 @@ class NewPipeStreamExtractor @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
     private val streamCache = ConcurrentHashMap<String, StreamAudioResult>()
+    @Volatile
+    private var preferredMaxKbps: Int = Int.MAX_VALUE
+
+    fun setPreferredMaxBitrateKbps(maxKbps: Int) {
+        if (preferredMaxKbps != maxKbps) {
+            preferredMaxKbps = maxKbps
+            streamCache.clear()
+        }
+    }
 
     suspend fun extractBestAudioStream(videoId: String): StreamAudioResult =
         withContext(Dispatchers.IO) {
@@ -61,8 +70,12 @@ class NewPipeStreamExtractor @Inject constructor(
             throw IllegalStateException("No audio-only streams available from NewPipe for $videoId")
         }
 
-        // Prefer M4A (AAC) or WebM (Opus) at highest average bitrate for smooth ExoPlayer decoding.
-        val preferredStream = audioStreams
+        val maxKbps = preferredMaxKbps
+        val eligibleStreams = audioStreams.filter { it.averageBitrate <= maxKbps }
+            .ifEmpty { audioStreams }
+
+        // Prefer M4A (AAC) or WebM (Opus) at highest average bitrate within selected quality tier.
+        val preferredStream = eligibleStreams
             .sortedWith(
                 compareByDescending<AudioStream> { stream ->
                     val mime = stream.format?.mimeType.orEmpty()
