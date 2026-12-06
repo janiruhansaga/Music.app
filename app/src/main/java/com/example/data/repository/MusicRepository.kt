@@ -1,0 +1,209 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadManager
+import com.example.data.local.HistoryDao
+import com.example.data.local.LocalAudioScanner
+import com.example.data.local.PlaylistDao
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.PlaylistSongCrossRef
+import com.example.data.local.PlaylistWithSongs
+import com.example.data.local.SongDao
+import com.example.data.local.SongEntity
+import com.example.data.lyrics.LyricsRepository
+import com.example.data.remote.YouTubeMusicClient
+import com.example.data.spotify.SpotifyImportProgress
+import com.example.data.spotify.SpotifyPlaylistImporter
+import com.example.domain.model.HomeSection
+import com.example.domain.model.LyricsState
+import com.example.domain.model.SearchFilter
+import com.example.domain.model.Track
+import com.example.player.HidaraDownloadService
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@OptIn(UnstableApi::class)
+@Singleton
+class MusicRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val youTubeMusicClient: YouTubeMusicClient,
+    private val songDao: SongDao,
+    private val playlistDao: PlaylistDao,
+    private val historyDao: HistoryDao,
+    private val localAudioScanner: LocalAudioScanner,
+    private val lyricsRepository: LyricsRepository,
+    private val spotifyImporter: SpotifyPlaylistImporter,
+    private val downloadManager: DownloadManager,
+) {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        // Keep Room's isDownloaded state synchronized with Media3 DownloadManager events
+        downloadManager.addListener(
+            object : DownloadManager.Listener {
+                override fun onDownloadChanged(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                    finalException: Exception?,
+                ) {
+                    val songId = download.request.id
+                    when (download.state) {
+                        Download.STATE_COMPLETED -> {
+                            repoScope.launch { songDao.updateDownloaded(songId, true) }
+                        }
+                        Download.STATE_REMOVING,
+                        Download.STATE_FAILED,
+                        -> {
+                            repoScope.launch { songDao.updateDownloaded(songId, false) }
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onDownloadRemoved(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                ) {
+                    val songId = download.request.id
+                    repoScope.launch { songDao.updateDownloaded(songId, false) }
+                }
+            },
+        )
+    }
+
+    // Online YouTube Music
+    suspend fun fetchHomeRecommendations(): List<HomeSection> =
+        youTubeMusicClient.getHomeRecommendations()
+
+    suspend fun searchOnline(query: String, filter: SearchFilter): List<Track> =
+        youTubeMusicClient.search(query, filter)
+
+    suspend fun fetchRelatedTracks(videoId: String): List<Track> =
+        youTubeMusicClient.getRelatedTracks(videoId)
+
+    // Local MediaStore Audio
+    suspend fun scanLocalAudio(): List<Track> = localAudioScanner.scanDeviceAudio()
+
+    // Reactive Room Flows
+    fun observeFavorites(): Flow<List<Track>> =
+        songDao.observeFavorites().map { list -> list.map { it.toDomain() } }
+
+    fun observeFavoriteIds(): Flow<Set<String>> =
+        songDao.observeFavoriteIds().map { it.toSet() }
+
+    fun observeDownloads(): Flow<List<Track>> =
+        songDao.observeDownloads().map { list -> list.map { it.toDomain() } }
+
+    fun observeDownloadedIds(): Flow<Set<String>> =
+        songDao.observeDownloadedIds().map { it.toSet() }
+
+    fun observeHistory(): Flow<List<Track>> =
+        historyDao.observeRecentHistory(50).map { list -> list.map { it.song.toDomain() } }
+
+    fun observePlaylists(): Flow<List<PlaylistWithSongs>> =
+        playlistDao.observePlaylistsWithSongs()
+
+    // Favorites
+    suspend fun toggleFavorite(track: Track) {
+        val existing = songDao.getSongById(track.id)
+        if (existing == null) {
+            songDao.upsert(SongEntity.fromDomain(track.copy(isFavorite = true)))
+        } else {
+            songDao.updateFavorite(track.id, !existing.isFavorite)
+        }
+    }
+
+    // Offline Downloads
+    suspend fun toggleDownload(track: Track) {
+        if (track.isLocal) return
+        val existing = songDao.getSongById(track.id)
+        if (existing == null) {
+            songDao.insertIgnore(SongEntity.fromDomain(track))
+        }
+        if (existing?.isDownloaded == true) {
+            HidaraDownloadService.removeTrackDownload(context, track.id)
+            songDao.updateDownloaded(track.id, false)
+        } else {
+            HidaraDownloadService.enqueueTrackDownload(context, track)
+        }
+    }
+
+    // Playlists CRUD
+    suspend fun createPlaylist(name: String, description: String = "", coverUrl: String? = null): Long {
+        return playlistDao.insertPlaylist(
+            PlaylistEntity(
+                name = name.trim(),
+                description = description.trim(),
+                coverUrl = coverUrl,
+            ),
+        )
+    }
+
+    suspend fun renamePlaylist(playlistId: Long, newName: String, newDescription: String) {
+        playlistDao.renamePlaylist(playlistId, newName.trim(), newDescription.trim())
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) {
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        val existing = songDao.getSongById(track.id)
+        if (existing == null) {
+            songDao.insertIgnore(SongEntity.fromDomain(track))
+        }
+        val count = playlistDao.getSongCount(playlistId)
+        playlistDao.addSongToPlaylist(
+            PlaylistSongCrossRef(
+                playlistId = playlistId,
+                songId = track.id,
+                position = count,
+            ),
+        )
+        if (count == 0 && !track.thumbnailUrl.isNullOrBlank()) {
+            playlistDao.updateCover(playlistId, track.thumbnailUrl)
+        }
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: Long, songId: String) {
+        playlistDao.removeSongFromPlaylist(playlistId, songId)
+    }
+
+    suspend fun clearHistory() {
+        historyDao.clearHistory()
+    }
+
+    // Lyrics
+    suspend fun getLyrics(track: Track): LyricsState = lyricsRepository.getLyricsForTrack(track)
+
+    suspend fun loadLocalLrc(trackId: String, uri: Uri): LyricsState =
+        lyricsRepository.loadLocalLrcFile(trackId, uri)
+
+    // Public Spotify Playlist Import -> Saved as Local Room Playlist
+    fun importSpotifyPlaylist(url: String): Flow<SpotifyImportProgress> {
+        return spotifyImporter.importPublicPlaylist(url).onEach { progress ->
+            if (progress is SpotifyImportProgress.Completed) {
+                val playlistId = createPlaylist(
+                    name = progress.playlistName,
+                    description = "Imported from Spotify (${progress.matchedTracks.size}/${progress.totalRequested} tracks)",
+                    coverUrl = progress.coverUrl,
+                )
+                progress.matchedTracks.forEach { track ->
+                    addTrackToPlaylist(playlistId, track)
+                }
+            }
+        }
+    }
+}

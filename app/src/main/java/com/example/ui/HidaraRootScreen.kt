@@ -1,0 +1,437 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.data.local.PlaylistWithSongs
+import com.example.domain.model.Track
+import com.example.ui.components.HidaraMiniPlayer
+import com.example.ui.components.TrackOptionsBottomSheet
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.NowPlayingSheet
+import com.example.ui.screens.PlaylistEditorDialog
+import com.example.ui.screens.SearchScreen
+import com.example.ui.util.rememberDynamicAlbumColors
+import com.example.ui.viewmodel.MainViewModel
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object HomeRoute
+
+@Serializable
+data object SearchRoute
+
+@Serializable
+data object LibraryRoute
+
+private data class TopLevelDestination(
+    val route: Any,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String,
+)
+
+@Composable
+fun HidaraRootScreen(
+    viewModel: MainViewModel = hiltViewModel(),
+) {
+    val navController = rememberNavController()
+    val homeState by viewModel.homeState.collectAsStateWithLifecycle()
+    val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val spotifyImportProgress by viewModel.spotifyImportProgress.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var isPlayerExpanded by remember { mutableStateOf(false) }
+    var optionsTrack by remember { mutableStateOf<Track?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var showQuickCreatePlaylist by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* Media playback continues regardless of notification permission */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    val paletteColors = rememberDynamicAlbumColors(playbackState.currentTrack?.thumbnailUrl)
+
+    val destinations = remember {
+        listOf(
+            TopLevelDestination(HomeRoute, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+            TopLevelDestination(SearchRoute, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
+            TopLevelDestination(LibraryRoute, R.string.nav_library, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
+        )
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+
+    fun navigateTopLevel(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useNavRail) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (playbackState.currentTrack != null) {
+                                HidaraMiniPlayer(
+                                    playbackState = playbackState,
+                                    paletteColors = paletteColors,
+                                    onExpand = { isPlayerExpanded = true },
+                                    onTogglePlayPause = viewModel.playbackController::togglePlayPause,
+                                    onSkipNext = viewModel.playbackController::skipNext,
+                                )
+                            }
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                windowInsets = WindowInsets.navigationBars,
+                            ) {
+                                destinations.forEach { dest ->
+                                    val selected = currentDestination?.hasRoute(dest.route::class) == true
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateTopLevel(dest.route) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes),
+                                            )
+                                        },
+                                        label = { Text(stringResource(dest.labelRes)) },
+                                        modifier = Modifier.testTag(dest.tag),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useNavRail) {
+                        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                            Spacer(modifier = Modifier.height(24.dp))
+                            destinations.forEach { dest ->
+                                val selected = currentDestination?.hasRoute(dest.route::class) == true
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(dest.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes),
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag(dest.tag),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = HomeRoute,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            composable<HomeRoute> {
+                                HomeScreen(
+                                    homeState = homeState,
+                                    recentHistory = libraryState.history,
+                                    currentPlayingId = playbackState.currentTrack?.id,
+                                    favoriteIds = libraryState.favoriteIds,
+                                    downloadedIds = libraryState.downloadedIds,
+                                    onRefresh = viewModel::loadHomeRecommendations,
+                                    onOpenSearch = { navigateTopLevel(SearchRoute) },
+                                    onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                                    onTrackMoreClick = { optionsTrack = it },
+                                )
+                            }
+
+                            composable<SearchRoute> {
+                                SearchScreen(
+                                    searchState = searchState,
+                                    currentPlayingId = playbackState.currentTrack?.id,
+                                    favoriteIds = libraryState.favoriteIds,
+                                    downloadedIds = libraryState.downloadedIds,
+                                    onQueryChange = viewModel::onSearchQueryChanged,
+                                    onFilterSelected = viewModel::onSearchFilterSelected,
+                                    onSubmitSearch = viewModel::submitSearchImmediately,
+                                    onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                                    onTrackMoreClick = { optionsTrack = it },
+                                )
+                            }
+
+                            composable<LibraryRoute> {
+                                LibraryScreen(
+                                    libraryState = libraryState,
+                                    currentPlayingId = playbackState.currentTrack?.id,
+                                    spotifyImportProgress = spotifyImportProgress,
+                                    onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                                    onTrackMoreClick = { optionsTrack = it },
+                                    onPlayQueue = viewModel::playQueue,
+                                    onCreatePlaylist = viewModel::createPlaylist,
+                                    onRenamePlaylist = viewModel::renamePlaylist,
+                                    onDeletePlaylist = viewModel::deletePlaylist,
+                                    onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                    onScanLocalAudio = viewModel::scanLocalAudio,
+                                    onClearHistory = viewModel::clearHistory,
+                                    onStartSpotifyImport = viewModel::startSpotifyImport,
+                                    onDismissSpotifyImport = viewModel::dismissSpotifyImport,
+                                )
+                            }
+                        }
+
+                        // Tablet/Expanded Mini-Player pinned cleanly at bottom
+                        if (useNavRail && playbackState.currentTrack != null) {
+                            HidaraMiniPlayer(
+                                playbackState = playbackState,
+                                paletteColors = paletteColors,
+                                onExpand = { isPlayerExpanded = true },
+                                onTogglePlayPause = viewModel.playbackController::togglePlayPause,
+                                onSkipNext = viewModel.playbackController::skipNext,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full-screen Now Playing Overlay with Dynamic Palette Gradient & Synced Lyrics
+            AnimatedVisibility(
+                visible = isPlayerExpanded && playbackState.currentTrack != null,
+                enter = slideInVertically(initialOffsetY = { it }),
+                exit = slideOutVertically(targetOffsetY = { it }),
+            ) {
+                val activeTrackId = playbackState.currentTrack?.id
+                NowPlayingSheet(
+                    playbackState = playbackState,
+                    lyricsState = lyricsState,
+                    paletteColors = paletteColors,
+                    isFavorite = activeTrackId != null && libraryState.favoriteIds.contains(activeTrackId),
+                    isDownloaded = activeTrackId != null && libraryState.downloadedIds.contains(activeTrackId),
+                    onCollapse = { isPlayerExpanded = false },
+                    onTogglePlayPause = viewModel.playbackController::togglePlayPause,
+                    onSeekTo = viewModel.playbackController::seekTo,
+                    onSkipNext = viewModel.playbackController::skipNext,
+                    onSkipPrevious = viewModel.playbackController::skipPrevious,
+                    onToggleShuffle = viewModel.playbackController::toggleShuffle,
+                    onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onToggleDownload = viewModel::toggleDownload,
+                    onAddToPlaylist = { addToPlaylistTrack = it },
+                    onPlayQueueIndex = viewModel.playbackController::playQueueIndex,
+                    onMoveQueueItem = viewModel.playbackController::moveQueueItem,
+                    onRemoveQueueItem = viewModel.playbackController::removeQueueItem,
+                    onImportLocalLrc = viewModel::importLocalLrc,
+                )
+            }
+        }
+    }
+
+    // Track Options Modal Bottom Sheet
+    optionsTrack?.let { track ->
+        TrackOptionsBottomSheet(
+            track = track,
+            isFavorite = libraryState.favoriteIds.contains(track.id),
+            isDownloaded = libraryState.downloadedIds.contains(track.id),
+            onDismiss = { optionsTrack = null },
+            onToggleFavorite = { viewModel.toggleFavorite(track) },
+            onToggleDownload = { viewModel.toggleDownload(track) },
+            onAddToQueue = { viewModel.addToQueue(track) },
+            onAddToPlaylist = { addToPlaylistTrack = track },
+            onStartRadio = { viewModel.playTrackWithRadio(track) },
+        )
+    }
+
+    // Add to Playlist Picker Dialog
+    addToPlaylistTrack?.let { track ->
+        AddToPlaylistDialog(
+            playlists = libraryState.playlists,
+            onDismiss = { addToPlaylistTrack = null },
+            onSelectPlaylist = { playlist ->
+                viewModel.addTrackToPlaylist(playlist.playlist.playlistId, playlist.playlist.name, track)
+                addToPlaylistTrack = null
+            },
+            onCreateNew = { showQuickCreatePlaylist = true },
+        )
+    }
+
+    if (showQuickCreatePlaylist) {
+        PlaylistEditorDialog(
+            title = stringResource(R.string.playlist_create_title),
+            initialName = "",
+            initialDescription = "",
+            confirmLabel = stringResource(R.string.playlist_create_action),
+            onDismiss = { showQuickCreatePlaylist = false },
+            onConfirm = { name, desc ->
+                viewModel.createPlaylist(name, desc)
+                showQuickCreatePlaylist = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    playlists: List<PlaylistWithSongs>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (PlaylistWithSongs) -> Unit,
+    onCreateNew: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.playlist_add_to)) },
+        text = {
+            if (playlists.isEmpty()) {
+                Text(
+                    text = "Create your first playlist to organize songs.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(playlists, key = { it.playlist.playlistId }) { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPlaylist(entry) }
+                                .padding(vertical = 12.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.playlist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = "${entry.songs.size} tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCreateNew) {
+                Icon(Icons.Rounded.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.library_new_playlist))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}

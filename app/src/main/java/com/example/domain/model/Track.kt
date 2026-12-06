@@ -1,0 +1,56 @@
+package com.example.domain.model
+
+import androidx.compose.runtime.Immutable
+
+@Immutable
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val thumbnailUrl: String? = null,
+    val isLocal: Boolean = false,
+    val localUri: String? = null,
+    val isFavorite: Boolean = false,
+    val isDownloaded: Boolean = false,
+) {
+    /**
+     * Playback URI passed to Media3. Online tracks use the custom `hidara://yt/{videoId}` scheme
+     * which [com.example.player.HidaraDataSourceFactory] resolves transparently via NewPipe Extractor
+     * while preserving a stable cache key for [androidx.media3.datasource.cache.SimpleCache].
+     */
+    val playbackUri: String
+        get() = if (isLocal && !localUri.isNullOrBlank()) {
+            localUri
+        } else {
+            "$YT_SCHEME_PREFIX$id"
+        }
+
+    companion object {
+        const val YT_SCHEME_PREFIX = "hidara://yt/"
+    }
+}
+
+enum class SearchFilter(val label: String, val ytMusicParams: String) {
+    SONGS("Songs", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
+    ALBUMS("Albums", "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"),
+    ARTISTS("Artists", "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D"),
+}
+
+@Immutable
+data class HomeSection(
+    val title: String,
+    val subtitle: String = "",
+    val tracks: List<Track>,
+)
+
+@Immutable
+data class StreamAudioResult(
+    val videoId: String,
+    val audioUrl: String,
+    val mimeType: String,
+    val bitrateKbps: Int,
+    val contentLength: Long,
+    val expiresAtMs: Long,
+)

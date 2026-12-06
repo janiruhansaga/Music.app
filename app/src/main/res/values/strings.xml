@@ -1,0 +1,92 @@
+<resources>
+    <string name="app_name">Hidara</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_library">Library</string>
+
+    <!-- Home -->
+    <string name="home_greeting_subtitle">Pure, ad-free sound</string>
+    <string name="home_quick_picks">Quick Picks</string>
+    <string name="home_trending">Trending Now</string>
+    <string name="home_recently_played">Recently Played</string>
+    <string name="home_retry">Retry</string>
+    <string name="home_refresh">Refresh recommendations</string>
+    <string name="home_empty_hint">Pull to refresh or search YouTube Music to start listening.</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Search songs, artists, albums…</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_filter_songs">Songs</string>
+    <string name="search_filter_albums">Albums</string>
+    <string name="search_filter_artists">Artists</string>
+    <string name="search_empty_title">Discover anything</string>
+    <string name="search_empty_subtitle">Stream directly from YouTube Music with zero ads, or tap any track to save offline.</string>
+    <string name="search_no_results">No tracks matched your query.</string>
+
+    <!-- Library -->
+    <string name="library_title">Your Library</string>
+    <string name="library_tab_playlists">Playlists</string>
+    <string name="library_tab_favorites">Favorites</string>
+    <string name="library_tab_downloads">Downloads</string>
+    <string name="library_tab_local">On Device</string>
+    <string name="library_tab_history">History</string>
+    <string name="library_new_playlist">New Playlist</string>
+    <string name="library_import_spotify">Import Spotify</string>
+    <string name="library_scan_device">Scan Device Audio</string>
+    <string name="library_grant_audio_permission">Allow Audio Access</string>
+    <string name="library_local_permission_hint">Grant audio permission to scan MP3, FLAC, WAV, and M4A tracks stored on this device.</string>
+    <string name="library_no_local_files">No local audio files found on this device yet.</string>
+    <string name="library_no_favorites">Tap the heart on any song to build your favorites.</string>
+    <string name="library_no_downloads">Download songs from the player or track menu to listen offline.</string>
+    <string name="library_no_history">Songs you listen to will appear here.</string>
+    <string name="library_no_playlists">Create a playlist or import a public Spotify playlist.</string>
+
+    <!-- Spotify Importer -->
+    <string name="spotify_dialog_title">Import Spotify Playlist</string>
+    <string name="spotify_url_hint">https://open.spotify.com/playlist/…</string>
+    <string name="spotify_import_action">Import Tracks</string>
+    <string name="spotify_importing">Matching tracks on YouTube Music…</string>
+
+    <!-- Playlist Dialogs -->
+    <string name="playlist_create_title">Create Playlist</string>
+    <string name="playlist_name_hint">Playlist name</string>
+    <string name="playlist_description_hint">Optional description</string>
+    <string name="playlist_create_action">Create</string>
+    <string name="playlist_add_to">Add to playlist</string>
+    <string name="playlist_rename">Rename playlist</string>
+    <string name="playlist_delete">Delete playlist</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+
+    <!-- Player & Queue -->
+    <string name="player_now_playing">Now Playing</string>
+    <string name="player_lyrics">Lyrics</string>
+    <string name="player_queue">Up Next</string>
+    <string name="player_collapse">Collapse player</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_next">Next track</string>
+    <string name="player_previous">Previous track</string>
+    <string name="player_shuffle">Toggle shuffle</string>
+    <string name="player_repeat">Toggle repeat</string>
+    <string name="player_favorite">Toggle favorite</string>
+    <string name="player_download">Download offline</string>
+    <string name="player_downloaded">Downloaded</string>
+    <string name="player_add_queue">Add to queue</string>
+    <string name="player_more_options">Track options</string>
+    <string name="lyrics_loading">Fetching synced lyrics…</string>
+    <string name="lyrics_not_found">No lyrics found on LRCLIB or local storage.</string>
+    <string name="lyrics_load_local">Load .lrc file</string>
+    <string name="lyrics_synced_badge">Synced • Tap line to seek</string>
+    <string name="lyrics_plain_badge">Plain Lyrics</string>
+    <string name="queue_empty">Queue is empty</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="queue_remove">Remove from queue</string>
+
+    <!-- Notifications -->
+    <string name="download_channel_name">Offline Downloads</string>
+    <string name="download_channel_desc">Shows progress for offline song downloads</string>
+</resources>

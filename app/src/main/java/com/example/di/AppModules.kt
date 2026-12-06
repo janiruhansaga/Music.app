@@ -1,0 +1,174 @@
+package com.example.di
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.DatabaseProvider
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.room.Room
+import com.example.data.local.HidaraDatabase
+import com.example.data.local.HistoryDao
+import com.example.data.local.PlaylistDao
+import com.example.data.local.SongDao
+import com.example.data.lyrics.LrcLibApi
+import com.example.data.remote.NewPipeStreamExtractor
+import com.example.player.HidaraDataSourceFactory
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkModule {
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(): OkHttpClient {
+        return OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideMoshi(): Moshi {
+        return Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideLrcLibApi(
+        okHttpClient: OkHttpClient,
+        moshi: Moshi,
+    ): LrcLibApi {
+        return Retrofit.Builder()
+            .baseUrl("https://lrclib.net/")
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(LrcLibApi::class.java)
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+
+    @Provides
+    @Singleton
+    fun provideHidaraDatabase(
+        @ApplicationContext context: Context,
+    ): HidaraDatabase {
+        return Room.databaseBuilder(
+            context,
+            HidaraDatabase::class.java,
+            "hidara_music.db",
+        ).fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+    }
+
+    @Provides
+    fun provideSongDao(db: HidaraDatabase): SongDao = db.songDao()
+
+    @Provides
+    fun providePlaylistDao(db: HidaraDatabase): PlaylistDao = db.playlistDao()
+
+    @Provides
+    fun provideHistoryDao(db: HidaraDatabase): HistoryDao = db.historyDao()
+}
+
+@OptIn(UnstableApi::class)
+@Module
+@InstallIn(SingletonComponent::class)
+object PlayerModule {
+
+    private const val MAX_AUDIO_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB offline/stream cache
+
+    @Provides
+    @Singleton
+    fun provideMedia3DatabaseProvider(
+        @ApplicationContext context: Context,
+    ): DatabaseProvider = StandaloneDatabaseProvider(context)
+
+    @Provides
+    @Singleton
+    fun provideAudioCache(
+        @ApplicationContext context: Context,
+        databaseProvider: DatabaseProvider,
+    ): Cache {
+        val cacheDir = File(context.filesDir, "hidara_audio_cache")
+        return SimpleCache(
+            cacheDir,
+            LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
+            databaseProvider,
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideUpstreamDataSourceFactory(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
+        streamExtractor: NewPipeStreamExtractor,
+    ): DataSource.Factory {
+        return HidaraDataSourceFactory.createUpstreamResolvingFactory(
+            context = context,
+            okHttpClient = okHttpClient,
+            streamExtractor = streamExtractor,
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideCacheDataSourceFactory(
+        cache: Cache,
+        upstreamFactory: DataSource.Factory,
+    ): CacheDataSource.Factory {
+        return HidaraDataSourceFactory.createCacheDataSourceFactory(
+            cache = cache,
+            upstreamFactory = upstreamFactory,
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideDownloadManager(
+        @ApplicationContext context: Context,
+        databaseProvider: DatabaseProvider,
+        cache: Cache,
+        upstreamFactory: DataSource.Factory,
+    ): DownloadManager {
+        return DownloadManager(
+            context,
+            databaseProvider,
+            cache,
+            upstreamFactory,
+            Executors.newFixedThreadPool(3),
+        ).apply {
+            maxParallelDownloads = 2
+        }
+    }
+}

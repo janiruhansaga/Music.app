@@ -1,0 +1,90 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SongDao {
+    @Query("SELECT * FROM songs WHERE isFavorite = 1 ORDER BY addedAt DESC")
+    fun observeFavorites(): Flow<List<SongEntity>>
+
+    @Query("SELECT id FROM songs WHERE isFavorite = 1")
+    fun observeFavoriteIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM songs WHERE isDownloaded = 1 ORDER BY addedAt DESC")
+    fun observeDownloads(): Flow<List<SongEntity>>
+
+    @Query("SELECT id FROM songs WHERE isDownloaded = 1")
+    fun observeDownloadedIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
+    suspend fun getSongById(songId: String): SongEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(song: SongEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(song: SongEntity)
+
+    @Query("UPDATE songs SET isFavorite = :isFavorite WHERE id = :songId")
+    suspend fun updateFavorite(songId: String, isFavorite: Boolean)
+
+    @Query("UPDATE songs SET isDownloaded = :isDownloaded WHERE id = :songId")
+    suspend fun updateDownloaded(songId: String, isDownloaded: Boolean)
+}
+
+@Dao
+interface PlaylistDao {
+    @Transaction
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    fun observePlaylistsWithSongs(): Flow<List<PlaylistWithSongs>>
+
+    @Transaction
+    @Query("SELECT * FROM playlists WHERE playlistId = :playlistId LIMIT 1")
+    fun observePlaylistById(playlistId: Long): Flow<PlaylistWithSongs?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Update
+    suspend fun updatePlaylist(playlist: PlaylistEntity)
+
+    @Query("UPDATE playlists SET name = :name, description = :description WHERE playlistId = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, name: String, description: String)
+
+    @Query("UPDATE playlists SET coverUrl = :coverUrl WHERE playlistId = :playlistId")
+    suspend fun updateCover(playlistId: Long, coverUrl: String?)
+
+    @Query("DELETE FROM playlists WHERE playlistId = :playlistId")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addSongToPlaylist(crossRef: PlaylistSongCrossRef)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun removeSongFromPlaylist(playlistId: Long, songId: String)
+
+    @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun getSongCount(playlistId: Long): Int
+}
+
+@Dao
+interface HistoryDao {
+    @Transaction
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT :limit")
+    fun observeRecentHistory(limit: Int = 50): Flow<List<HistoryWithSong>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(entry: PlayHistoryEntity)
+
+    @Query("DELETE FROM play_history WHERE songId = :songId")
+    suspend fun deleteEntriesForSong(songId: String)
+
+    @Query("DELETE FROM play_history")
+    suspend fun clearHistory()
+}
