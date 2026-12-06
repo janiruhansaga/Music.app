@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.net.Uri
 import android.util.Log
 import com.example.domain.model.StreamAudioResult
 import kotlinx.coroutines.Dispatchers
@@ -11,9 +12,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioStream
+import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -22,18 +23,9 @@ import javax.inject.Singleton
 
 /**
  * Extracts direct, ad-free audio-only stream URLs (`m4a` / `webm` / `opus`) from a YouTube
- * `videoId` on-device using a 403-resistant multi-client cascade:
- *
- * 1. **NewPipe Extractor v0.27.1** (`VISIONOS` + updated `WEB` JS `n`-sig deobfuscation) with
- *    exact URL-matched headers (`YoutubeParsingHelper.isVisionOsStreamingUrl` -> VisionOS UA)
- * 2. **Direct InnerTube `VISIONOS`** (`1.04`, clientId `101`, `RealityDevice17,1`, `visionOS 26.6.0`)
- * 3. **Direct InnerTube `ANDROID_VR`** (`1.61.48` Quest 3 & `1.43.32` NoAuth profiles)
- * 4. **Direct InnerTube `ANDROID_VR_MUSIC`** (`music.youtube.com/youtubei/v1/player`)
- * 5. **Direct InnerTube `ANDROID_TESTSUITE`**
- *
- * Every resolved URL is verified using an actual ExoPlayer-style un-ranged `GET` reading the
- * first 8 KB with its exact `User-Agent` and headers so YouTube PO-token / `n`-sig HTTP 403
- * blocks are detected and skipped before ExoPlayer ever opens the stream.
+ * `videoId` on-device using NewPipe Extractor v0.27.1 (`VISIONOS` + updated `WEB` `n`-sig)
+ * and official NewPipe `YoutubeHttpDataSource` playback headers (`POST {0x78, 0}`, `&rn=`,
+ * `TE: trailers`, `Sec-Fetch-*`, and `getVisionOsUserAgent(null)`).
  */
 @Singleton
 class NewPipeStreamExtractor @Inject constructor(
@@ -42,6 +34,7 @@ class NewPipeStreamExtractor @Inject constructor(
     private val streamCache = ConcurrentHashMap<String, StreamAudioResult>()
     private val failedSourcesByVideo = ConcurrentHashMap<String, MutableSet<String>>()
     private val lastSourceByVideo = ConcurrentHashMap<String, String>()
+    private val secureRandom = SecureRandom()
 
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
@@ -122,7 +115,7 @@ class NewPipeStreamExtractor @Inject constructor(
                 }
             }
 
-            // If every client failed while some were previously skipped, clear skipped set once and retry NewPipe
+            // If previously skipped sources caused all remaining sources to fail, reset once and retry NewPipe
             if (skipped.isNotEmpty()) {
                 failedSourcesByVideo.remove(videoId)
                 val retryResult = runCatching { extractViaNewPipe(videoId) }.getOrNull()
@@ -139,11 +132,6 @@ class NewPipeStreamExtractor @Inject constructor(
         streamCache.remove(videoId)
     }
 
-    /**
-     * Marks whichever extraction source last served [videoId] as failed (e.g., after an ExoPlayer
-     * HTTP 403 mid-stream error) and evicts its cache entry so the next attempt automatically
-     * fails over to a different client.
-     */
     fun markLastSourceFailed(videoId: String) {
         streamCache.remove(videoId)
         val last = lastSourceByVideo.remove(videoId) ?: return
@@ -179,7 +167,6 @@ class NewPipeStreamExtractor @Inject constructor(
         val eligibleStreams = audioStreams.filter { it.averageBitrate <= maxKbps }
             .ifEmpty { audioStreams }
 
-        // Prefer VISIONOS streams (zero PO-token 403), then M4A/Opus by highest bitrate
         val rankedStreams = eligibleStreams.sortedWith(
             compareByDescending<AudioStream> { stream ->
                 val url = stream.content.orEmpty()
@@ -196,24 +183,21 @@ class NewPipeStreamExtractor @Inject constructor(
             }.thenByDescending { it.averageBitrate },
         )
 
+        var lastProbeCode = -1
         for (stream in rankedStreams.take(4)) {
             val streamUrl = stream.content ?: continue
-            val isVisionOs = YoutubeParsingHelper.isVisionOsStreamingUrl(streamUrl)
-            val matchedUa = if (isVisionOs) {
-                YoutubeParsingHelper.getVisionOsUserAgent(Localization.DEFAULT)
-            } else {
-                OkHttpNewPipeDownloader.USER_AGENT
-            }
-            val extraHeaders = if (isVisionOs) {
-                emptyMap()
-            } else {
-                mapOf(
-                    "Origin" to "https://www.youtube.com",
-                    "Referer" to "https://www.youtube.com/",
-                )
-            }
+            val headersBundle = buildPlaybackHeadersForUrl(
+                url = streamUrl,
+                fallbackUserAgent = OkHttpNewPipeDownloader.USER_AGENT,
+            )
 
-            if (verifyStreamPlayable(streamUrl, matchedUa, extraHeaders)) {
+            val probeResult = probeStream(
+                url = streamUrl,
+                userAgent = headersBundle.userAgent,
+                extraHeaders = headersBundle.extraHeaders,
+            )
+            lastProbeCode = probeResult.httpCode
+            if (probeResult.playable) {
                 return StreamAudioResult(
                     videoId = videoId,
                     audioUrl = streamUrl,
@@ -221,14 +205,15 @@ class NewPipeStreamExtractor @Inject constructor(
                     bitrateKbps = stream.averageBitrate.coerceAtLeast(128),
                     contentLength = -1L,
                     expiresAtMs = System.currentTimeMillis() + DEFAULT_TTL_MS,
-                    userAgent = matchedUa,
-                    extraHeaders = extraHeaders,
+                    userAgent = headersBundle.userAgent,
+                    extraHeaders = headersBundle.extraHeaders,
                     sourceLabel = SOURCE_NEWPIPE,
+                    usePostMethod = probeResult.usePostMethod,
                 )
             }
         }
 
-        throw IllegalStateException("NewPipe stream URLs returned 403/error on playback probe")
+        throw IllegalStateException("NewPipe stream URLs returned HTTP $lastProbeCode on probe")
     }
 
     private fun extractViaInnerTubeClient(
@@ -236,6 +221,7 @@ class NewPipeStreamExtractor @Inject constructor(
         profile: InnerTubeProfile,
         visitorData: String?,
     ): StreamAudioResult {
+        val cpn = generateCpn()
         val clientObj = JSONObject().apply {
             put("clientName", profile.clientName)
             put("clientVersion", profile.clientVersion)
@@ -254,6 +240,7 @@ class NewPipeStreamExtractor @Inject constructor(
 
         val payload = JSONObject().apply {
             put("videoId", videoId)
+            put("cpn", cpn)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
             put("context", JSONObject().apply { put("client", clientObj) })
@@ -266,10 +253,14 @@ class NewPipeStreamExtractor @Inject constructor(
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", profile.clientNameId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
-            .header("Origin", profile.origin)
-            .header("Referer", "${profile.origin}/")
+            .header("X-Goog-Api-Format-Version", "2")
             .header("Accept-Language", "en-US,en;q=0.9")
 
+        if (profile.sendOriginHeaders) {
+            requestBuilder
+                .header("Origin", profile.origin)
+                .header("Referer", "${profile.origin}/")
+        }
         if (!visitorData.isNullOrBlank()) {
             requestBuilder.header("X-Goog-Visitor-Id", visitorData)
         }
@@ -301,23 +292,40 @@ class NewPipeStreamExtractor @Inject constructor(
             }
 
             val expiresSec = streamingData.optString("expiresInSeconds").toLongOrNull() ?: 18_000L
+            var lastProbeCode = -1
             for (candidate in candidates.take(4)) {
-                if (verifyStreamPlayable(candidate.url, profile.streamUserAgent, emptyMap())) {
+                val urlWithCpn = if (!candidate.url.contains("cpn=")) {
+                    "${candidate.url}&cpn=$cpn"
+                } else {
+                    candidate.url
+                }
+                val headersBundle = buildPlaybackHeadersForUrl(
+                    url = urlWithCpn,
+                    fallbackUserAgent = profile.streamUserAgent,
+                )
+                val probeResult = probeStream(
+                    url = urlWithCpn,
+                    userAgent = headersBundle.userAgent,
+                    extraHeaders = headersBundle.extraHeaders,
+                )
+                lastProbeCode = probeResult.httpCode
+                if (probeResult.playable) {
                     return StreamAudioResult(
                         videoId = videoId,
-                        audioUrl = candidate.url,
+                        audioUrl = urlWithCpn,
                         mimeType = candidate.mimeType,
                         bitrateKbps = candidate.bitrateKbps,
                         contentLength = candidate.contentLength,
                         expiresAtMs = System.currentTimeMillis() + (expiresSec * 1000L),
-                        userAgent = profile.streamUserAgent,
-                        extraHeaders = emptyMap(),
+                        userAgent = headersBundle.userAgent,
+                        extraHeaders = headersBundle.extraHeaders,
                         sourceLabel = profile.label,
+                        usePostMethod = probeResult.usePostMethod,
                     )
                 }
             }
 
-            throw IllegalStateException("Candidate stream URLs rejected with 403/error")
+            throw IllegalStateException("Candidate stream URLs returned HTTP $lastProbeCode")
         }
     }
 
@@ -395,37 +403,87 @@ class NewPipeStreamExtractor @Inject constructor(
     }
 
     /**
-     * Verifies the candidate audio URL actually streams audio bytes on an ExoPlayer-identical
-     * un-ranged `GET` request (reading the first 8 KB and closing immediately). This catches
-     * PO-token / `n`-sig HTTP 403 Forbidden blocks that pass tiny range probes.
+     * Probes the candidate URL using official NewPipe's `POST {0x78, 0}` + `&rn=0` + `Range: bytes=0-65535`
+     * + `TE: trailers` protocol first, then falls back to `GET` if needed, verifying real audio bytes
+     * are delivered without HTTP 403.
      */
-    private fun verifyStreamPlayable(
+    private fun probeStream(
         url: String,
         userAgent: String,
         extraHeaders: Map<String, String>,
-    ): Boolean {
+    ): ProbeResult {
+        val isVideoPlayback = runCatching {
+            Uri.parse(url).path?.startsWith("/videoplayback") == true
+        }.getOrDefault(false)
+
+        val probeUrl = if (isVideoPlayback && !url.contains("&rn=")) {
+            "$url&rn=0"
+        } else {
+            url
+        }
+
+        // 1) Try official NewPipe POST {0x78, 0} first for /videoplayback URLs
+        if (isVideoPlayback) {
+            val postCode = executeStreamProbe(
+                url = probeUrl,
+                userAgent = userAgent,
+                extraHeaders = extraHeaders,
+                usePost = true,
+            )
+            if (postCode == 200 || postCode == 206) {
+                return ProbeResult(playable = true, usePostMethod = true, httpCode = postCode)
+            }
+        }
+
+        // 2) Fallback: test standard GET
+        val getCode = executeStreamProbe(
+            url = probeUrl,
+            userAgent = userAgent,
+            extraHeaders = extraHeaders,
+            usePost = false,
+        )
+        return ProbeResult(
+            playable = getCode == 200 || getCode == 206,
+            usePostMethod = false,
+            httpCode = getCode,
+        )
+    }
+
+    private fun executeStreamProbe(
+        url: String,
+        userAgent: String,
+        extraHeaders: Map<String, String>,
+        usePost: Boolean,
+    ): Int {
         val requestBuilder = Request.Builder()
             .url(url)
-            .get()
             .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-65535")
+            .header("TE", "trailers")
 
         extraHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
+
+        if (usePost) {
+            requestBuilder.post(YOUTUBE_POST_BODY.toRequestBody(null))
+        } else {
+            requestBuilder.get()
+        }
 
         return runCatching {
             probeClient.newCall(requestBuilder.build()).execute().use { response ->
                 val code = response.code
                 val contentType = response.header("Content-Type").orEmpty()
                 if ((code != 200 && code != 206) || contentType.contains("text/html", ignoreCase = true)) {
-                    return@use false
+                    return@use code
                 }
-                val stream = response.body?.byteStream() ?: return@use false
+                val stream = response.body?.byteStream() ?: return@use -1
                 val buffer = ByteArray(8192)
                 val read = stream.read(buffer)
-                read > 0
+                if (read > 0) code else -1
             }
-        }.getOrDefault(false)
+        }.getOrDefault(-1)
     }
 
     private fun getOrFetchVisitorData(forceRefresh: Boolean): String? {
@@ -494,6 +552,26 @@ class NewPipeStreamExtractor @Inject constructor(
         }
     }
 
+    private fun generateCpn(): String {
+        val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        return buildString(16) {
+            repeat(16) {
+                append(chars[secureRandom.nextInt(chars.length)])
+            }
+        }
+    }
+
+    private data class ProbeResult(
+        val playable: Boolean,
+        val usePostMethod: Boolean,
+        val httpCode: Int,
+    )
+
+    private data class PlaybackHeadersBundle(
+        val userAgent: String,
+        val extraHeaders: Map<String, String>,
+    )
+
     private data class AudioCandidate(
         val url: String,
         val mimeType: String,
@@ -518,6 +596,7 @@ class NewPipeStreamExtractor @Inject constructor(
         val osName: String? = null,
         val osVersion: String? = null,
         val androidSdkVersion: Int? = null,
+        val sendOriginHeaders: Boolean = false,
     )
 
     companion object {
@@ -526,33 +605,65 @@ class NewPipeStreamExtractor @Inject constructor(
         private const val DEFAULT_TTL_MS = 4 * 60 * 60 * 1000L
         private const val EXPIRY_BUFFER_MS = 10 * 60 * 1000L
         private const val VISITOR_TTL_MS = 30 * 60 * 1000L
+        private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val VISITOR_DATA_REGEX = Regex("\"(Cg[a-zA-Z0-9_%-]{10,})\"")
 
-        private const val VISIONOS_UA =
-            "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)"
+        /** Official 2-byte POST payload used by YouTube clients & NewPipe `YoutubeHttpDataSource`. */
+        val YOUTUBE_POST_BODY: ByteArray = byteArrayOf(0x78, 0x00)
+
+        /**
+         * Builds the exact `User-Agent` and CORS headers required by YouTube `googlevideo.com`
+         * matching NewPipe's `YoutubeHttpDataSource.makeConnection(...)`.
+         */
+        private fun buildPlaybackHeadersForUrl(
+            url: String,
+            fallbackUserAgent: String,
+        ): PlaybackHeadersBundle {
+            return when {
+                YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> PlaybackHeadersBundle(
+                    userAgent = YoutubeParsingHelper.getVisionOsUserAgent(null),
+                    extraHeaders = emptyMap(),
+                )
+                YoutubeParsingHelper.isWebStreamingUrl(url) -> PlaybackHeadersBundle(
+                    userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                    extraHeaders = mapOf(
+                        "Origin" to YOUTUBE_ORIGIN,
+                        "Referer" to YOUTUBE_ORIGIN,
+                        "Sec-Fetch-Dest" to "empty",
+                        "Sec-Fetch-Mode" to "cors",
+                        "Sec-Fetch-Site" to "cross-site",
+                    ),
+                )
+                else -> PlaybackHeadersBundle(
+                    userAgent = fallbackUserAgent,
+                    extraHeaders = emptyMap(),
+                )
+            }
+        }
 
         private val INNERTUBE_PROFILES = listOf(
-            // Primary PO-token-free client adopted by NewPipeExtractor v0.27.1
+            // Primary PO-token-free client matching NewPipeExtractor v0.27.1
             InnerTubeProfile(
                 label = "VISIONOS",
                 endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
-                origin = "https://www.youtube.com",
+                origin = YOUTUBE_ORIGIN,
                 clientName = "VISIONOS",
                 clientNameId = "101",
                 clientVersion = "1.04",
-                userAgent = VISIONOS_UA,
-                streamUserAgent = VISIONOS_UA,
+                userAgent = YoutubeParsingHelper.getVisionOsUserAgent(null),
+                streamUserAgent = YoutubeParsingHelper.getVisionOsUserAgent(null),
                 clientScreen = "WATCH",
                 deviceMake = "Apple",
                 deviceModel = "RealityDevice17,1",
                 osName = "visionOS",
                 osVersion = "26.6.0.23O770",
+                sendOriginHeaders = false,
             ),
             InnerTubeProfile(
                 label = "ANDROID_VR_NOAUTH",
                 endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
-                origin = "https://www.youtube.com",
+                origin = YOUTUBE_ORIGIN,
                 clientName = "ANDROID_VR",
                 clientNameId = "28",
                 clientVersion = "1.43.32",
@@ -562,11 +673,12 @@ class NewPipeStreamExtractor @Inject constructor(
                 osName = "Android",
                 osVersion = "12",
                 androidSdkVersion = 32,
+                sendOriginHeaders = false,
             ),
             InnerTubeProfile(
                 label = "ANDROID_VR",
                 endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
-                origin = "https://www.youtube.com",
+                origin = YOUTUBE_ORIGIN,
                 clientName = "ANDROID_VR",
                 clientNameId = "28",
                 clientVersion = "1.61.48",
@@ -576,6 +688,7 @@ class NewPipeStreamExtractor @Inject constructor(
                 osName = "Android",
                 osVersion = "12L",
                 androidSdkVersion = 32,
+                sendOriginHeaders = false,
             ),
             InnerTubeProfile(
                 label = "ANDROID_VR_MUSIC",
@@ -590,11 +703,12 @@ class NewPipeStreamExtractor @Inject constructor(
                 osName = "Android",
                 osVersion = "12L",
                 androidSdkVersion = 32,
+                sendOriginHeaders = true,
             ),
             InnerTubeProfile(
                 label = "ANDROID_TESTSUITE",
                 endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
-                origin = "https://www.youtube.com",
+                origin = YOUTUBE_ORIGIN,
                 clientName = "ANDROID_TESTSUITE",
                 clientNameId = "30",
                 clientVersion = "1.9",
@@ -602,6 +716,7 @@ class NewPipeStreamExtractor @Inject constructor(
                 osName = "Android",
                 osVersion = "11",
                 androidSdkVersion = 30,
+                sendOriginHeaders = false,
             ),
         )
     }

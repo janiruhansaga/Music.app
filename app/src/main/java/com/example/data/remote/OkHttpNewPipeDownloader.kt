@@ -48,7 +48,7 @@ class OkHttpNewPipeDownloader(
             }
         }
 
-        if (!hasCookie && isYouTubeUrl(url)) {
+        if (!hasCookie && isYouTubeWebUrl(url)) {
             okHttpRequestBuilder.header("Cookie", YOUTUBE_CONSENT_COOKIE)
         }
 
@@ -68,10 +68,10 @@ class OkHttpNewPipeDownloader(
         }
     }
 
-    private fun isYouTubeUrl(url: String): Boolean {
-        return url.contains("youtube.com", ignoreCase = true) ||
-            url.contains("youtu.be", ignoreCase = true) ||
-            url.contains("youtubei.googleapis.com", ignoreCase = true)
+    private fun isYouTubeWebUrl(url: String): Boolean {
+        return (url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true)) &&
+            !url.contains("youtubei.googleapis.com", ignoreCase = true)
     }
 
     companion object {

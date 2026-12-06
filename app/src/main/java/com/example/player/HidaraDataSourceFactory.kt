@@ -16,24 +16,28 @@ import com.example.data.remote.OkHttpNewPipeDownloader
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Builds the Media3 [DataSource.Factory] chain:
  * `CacheDataSource` (reads offline downloads & 512MB LRU audio cache first)
- *   -> `ResolvingDataSource` (resolves `hidara://yt/{videoId}` on-demand with client-matched headers)
+ *   -> `ResolvingDataSource` (resolves `hidara://yt/{videoId}` using official NewPipe
+ *      `YoutubeHttpDataSource` protocol: `POST {0x78, 0}`, `&rn=`, `TE: trailers`,
+ *      `Sec-Fetch-*` for WEB, and `getVisionOsUserAgent(null)` for VISIONOS)
  *   -> `DefaultDataSource` (supports both `content://` local MediaStore tracks and `https://` OkHttp streams)
  */
 @OptIn(UnstableApi::class)
 object HidaraDataSourceFactory {
+
+    private val requestNumberCounter = AtomicLong(0L)
 
     fun createUpstreamResolvingFactory(
         context: Context,
         okHttpClient: OkHttpClient,
         streamExtractor: NewPipeStreamExtractor,
     ): DataSource.Factory {
-        // Leave default User-Agent unset on OkHttpDataSource.Factory so each resolved DataSpec
-        // can attach the exact User-Agent matching the client (ANDROID_VR, IOS, or NewPipe)
-        // that generated the signed googlevideo.com stream URL.
+        // Leave default User-Agent unset so every resolved DataSpec sends the exact User-Agent
+        // matching the client (VISIONOS, WEB Firefox ESR 153, or ANDROID_VR).
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
         val defaultFactory = DefaultDataSource.Factory(context, httpFactory)
 
@@ -49,18 +53,41 @@ object HidaraDataSourceFactory {
                     throw IOException("Failed to extract audio stream for $videoId: ${e.message}", e)
                 }
 
+                val rawUrl = resolved.audioUrl
+                val isVideoPlaybackUrl = runCatching {
+                    Uri.parse(rawUrl).path?.startsWith("/videoplayback") == true
+                }.getOrDefault(false)
+
+                val finalUrl = if (isVideoPlaybackUrl && !rawUrl.contains("&rn=")) {
+                    "$rawUrl&rn=${requestNumberCounter.getAndIncrement()}"
+                } else {
+                    rawUrl
+                }
+
                 val headers = buildMap {
                     putAll(dataSpec.httpRequestHeaders)
                     putAll(resolved.extraHeaders)
                     put("User-Agent", resolved.userAgent ?: OkHttpNewPipeDownloader.USER_AGENT)
                     put("Accept", "*/*")
+                    if (isVideoPlaybackUrl) {
+                        put("TE", "trailers")
+                    }
                 }
 
-                dataSpec.buildUpon()
-                    .setUri(Uri.parse(resolved.audioUrl))
+                val builder = dataSpec.buildUpon()
+                    .setUri(Uri.parse(finalUrl))
                     .setKey(videoId)
                     .setHttpRequestHeaders(headers)
-                    .build()
+
+                // Official NewPipe YoutubeHttpDataSource sends POST with 2-byte body {0x78, 0}
+                // on /videoplayback requests to prevent YouTube CDN HTTP 403 rejections.
+                if (isVideoPlaybackUrl && resolved.usePostMethod) {
+                    builder
+                        .setHttpMethod(DataSpec.HTTP_METHOD_POST)
+                        .setHttpBody(NewPipeStreamExtractor.YOUTUBE_POST_BODY)
+                }
+
+                builder.build()
             } else {
                 dataSpec
             }
