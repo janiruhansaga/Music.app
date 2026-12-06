@@ -28,12 +28,18 @@ jobs:
             yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Restore AI Studio debug keystore for consistent APK signing
+      - name: Restore consistent debug keystore for seamless Android updates
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+            echo "Restored debug.keystore from GitHub Actions secret DEBUG_KEYSTORE_BASE64"
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
           elif [ ! -f debug.keystore ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set. Generating a temporary keystore (in-place updates over previous installs will fail until the secret is added)."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
