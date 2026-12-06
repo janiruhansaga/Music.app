@@ -51,6 +51,7 @@ object HidaraDataSourceFactory {
 
                 val headers = buildMap {
                     putAll(dataSpec.httpRequestHeaders)
+                    putAll(resolved.extraHeaders)
                     put("User-Agent", resolved.userAgent ?: OkHttpNewPipeDownloader.USER_AGENT)
                     put("Accept", "*/*")
                 }

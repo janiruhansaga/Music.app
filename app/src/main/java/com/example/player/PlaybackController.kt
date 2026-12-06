@@ -78,6 +78,8 @@ class PlaybackController @Inject constructor(
     private var mediaController: MediaController? = null
     private var lastRecordedHistoryId: String? = null
     private var lastAutoplaySeedId: String? = null
+    private var lastAutoRetriedTrackId: String? = null
+    private var autoRetryCountForTrack: Int = 0
     private var autoplayJob: Job? = null
     private var sleepTimerJob: Job? = null
 
@@ -154,6 +156,10 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                autoRetryCountForTrack = 0
+                lastAutoRetriedTrackId = null
+            }
             if (playbackState == Player.STATE_ENDED && _state.value.sleepTimerEndOfTrack) {
                 cancelSleepTimer()
             }
@@ -161,8 +167,24 @@ class PlaybackController @Inject constructor(
 
         override fun onPlayerError(error: PlaybackException) {
             val failedTrack = _state.value.currentTrack
+            val controller = mediaController
             if (failedTrack != null && !failedTrack.isLocal) {
-                streamExtractor.invalidateCache(failedTrack.id)
+                streamExtractor.markLastSourceFailed(failedTrack.id)
+
+                // Automatically failover up to 2 times to alternate extraction clients on 403/source error
+                val attempts = if (lastAutoRetriedTrackId == failedTrack.id) autoRetryCountForTrack else 0
+                if (controller != null && attempts < 2) {
+                    lastAutoRetriedTrackId = failedTrack.id
+                    autoRetryCountForTrack = attempts + 1
+                    val resumePositionMs = controller.currentPosition.coerceAtLeast(0L)
+                    _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                    scope.launch {
+                        controller.seekTo(resumePositionMs)
+                        controller.prepare()
+                        controller.play()
+                    }
+                    return
+                }
             }
             _state.update {
                 it.copy(
@@ -214,6 +236,11 @@ class PlaybackController @Inject constructor(
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         lastAutoplaySeedId = null
+        lastAutoRetriedTrackId = null
+        autoRetryCountForTrack = 0
+        tracks.getOrNull(startIndex)?.takeIf { !it.isLocal }?.let {
+            streamExtractor.clearFailedSources(it.id)
+        }
         scope.launch {
             val controller = ensureConnected() ?: return@launch
             val items = tracks.map { it.toMediaItem() }

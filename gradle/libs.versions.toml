@@ -46,7 +46,7 @@ hilt = "2.60.1"
 hiltNavigationCompose = "1.2.0"
 media3 = "1.6.1"
 palette = "1.0.0"
-newpipeExtractor = "v0.26.5"
+newpipeExtractor = "v0.27.1"
 desugarJdkLibs = "2.1.4"
 
 

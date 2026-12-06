@@ -54,4 +54,6 @@ data class StreamAudioResult(
     val contentLength: Long,
     val expiresAtMs: Long,
     val userAgent: String? = null,
+    val extraHeaders: Map<String, String> = emptyMap(),
+    val sourceLabel: String = "",
 )
