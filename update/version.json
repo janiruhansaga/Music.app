@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 2,
-  "latestVersionName": "1.1.0",
-  "releaseNotes": "JH Music v1.1.0 — New Settings Tab, Opt-in Apple Liquid Glass UI, YouTube Music Full-Song Playlist Importer, Smart Autoplay ON/OFF, Mood Filters, Live Search Suggestions, Sleep Timer, and 5-Band Equalizer & Bass Boost.",
+  "latestVersionCode": 3,
+  "latestVersionName": "1.2.0",
+  "releaseNotes": "JH Music v1.2.0 — 6-song Recently Played 2x3 Home grid, personalized Similar-to-Last-Played song suggestions, Settings tab with opt-in Apple Liquid Glass UI, YouTube Music full-song playlist importer, and automatic invisible update checks.",
   "downloadUrl": ""
 }

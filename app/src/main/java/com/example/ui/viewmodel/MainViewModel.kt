@@ -54,6 +54,9 @@ data class HomeUiState(
     val sections: List<HomeSection> = emptyList(),
     val moodTracks: List<Track> = emptyList(),
     val isMoodLoading: Boolean = false,
+    val similarSeedTrack: Track? = null,
+    val similarTracks: List<Track> = emptyList(),
+    val isSimilarLoading: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -166,15 +169,71 @@ class MainViewModel @Inject constructor(
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
     private var moodJob: Job? = null
+    private var similarTracksJob: Job? = null
     private var spotifyImportJob: Job? = null
     private var youtubeImportJob: Job? = null
 
     init {
         loadHomeRecommendations()
+        observeRecentHistoryForSuggestions()
         observeCurrentTrackForLyrics()
         observeAudioPreferences()
         refreshCacheSize()
         checkUpdatesOnStartup()
+    }
+
+    private fun observeRecentHistoryForSuggestions() {
+        viewModelScope.launch {
+            repository.observeHistory()
+                .distinctUntilChangedBy { history -> history.firstOrNull { !it.isLocal }?.id }
+                .collect { history ->
+                    val seed = history.firstOrNull { !it.isLocal }
+                    if (seed == null) {
+                        _homeState.update {
+                            it.copy(
+                                similarSeedTrack = null,
+                                similarTracks = emptyList(),
+                                isSimilarLoading = false,
+                            )
+                        }
+                    } else {
+                        loadSimilarSuggestionsFor(seed)
+                    }
+                }
+        }
+    }
+
+    private fun loadSimilarSuggestionsFor(seed: Track) {
+        similarTracksJob?.cancel()
+        similarTracksJob = viewModelScope.launch {
+            _homeState.update {
+                it.copy(
+                    similarSeedTrack = seed,
+                    isSimilarLoading = true,
+                )
+            }
+            val collected = LinkedHashMap<String, Track>()
+            runCatching { repository.fetchRelatedTracks(seed.id) }
+                .getOrDefault(emptyList())
+                .filter { it.id != seed.id }
+                .forEach { collected.putIfAbsent(it.id, it) }
+
+            if (collected.size < 6) {
+                val query = "${seed.artist} ${seed.title}".trim()
+                runCatching { repository.searchOnline(query, SearchFilter.SONGS) }
+                    .getOrDefault(emptyList())
+                    .filter { it.id != seed.id }
+                    .forEach { collected.putIfAbsent(it.id, it) }
+            }
+
+            _homeState.update {
+                it.copy(
+                    similarSeedTrack = seed,
+                    similarTracks = collected.values.take(10).toList(),
+                    isSimilarLoading = false,
+                )
+            }
+        }
     }
 
     private fun observeAudioPreferences() {
@@ -188,8 +247,9 @@ class MainViewModel @Inject constructor(
     private fun checkUpdatesOnStartup() {
         viewModelScope.launch {
             val prefs = preferencesRepository.preferences.first()
-            if (prefs.updateFeedUrl.isNotBlank()) {
-                val result = appUpdateChecker.checkForUpdate(prefs.updateFeedUrl)
+            val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
+            if (effectiveFeed.isNotBlank()) {
+                val result = appUpdateChecker.checkForUpdate(effectiveFeed)
                 _updateState.value = result
                 if (result is UpdateCheckResult.Available) {
                     _showUpdateDialog.value = true
@@ -428,24 +488,17 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    // In-App Update Checker
-    fun saveUpdateFeedUrlAndCheck(url: String) {
+    // In-App Update Checker (automatic & hidden — like standard apps)
+    fun checkForUpdatesNow() {
         viewModelScope.launch {
-            preferencesRepository.setUpdateFeedUrl(url)
-            checkForUpdatesNow(url)
-        }
-    }
-
-    fun checkForUpdatesNow(overrideUrl: String? = null) {
-        viewModelScope.launch {
-            val targetUrl = overrideUrl ?: userPreferences.value.updateFeedUrl
+            val targetUrl = userPreferences.value.updateFeedUrl
+                .ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
             _updateState.value = UpdateCheckResult.Checking
             val result = appUpdateChecker.checkForUpdate(targetUrl)
             _updateState.value = result
             when (result) {
                 is UpdateCheckResult.Available -> _showUpdateDialog.value = true
                 is UpdateCheckResult.UpToDate -> showMessage("JH Music v${result.currentVersionName} is up to date")
-                is UpdateCheckResult.NotConfigured -> showMessage("Set your GitHub repo or website version.json URL first")
                 is UpdateCheckResult.Error -> showMessage(result.message)
                 else -> Unit
             }

@@ -54,6 +54,7 @@ import com.example.R
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
+import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.TrackSquareCard
@@ -367,28 +368,87 @@ fun HomeScreen(
             return@LazyColumn
         }
 
-        // Recently Played Strip (from Room History)
+        // Recently Played — Compact 2x3 Grid (up to 6 recent songs visible at a glance)
         if (recentHistory.isNotEmpty()) {
+            val topSixRecent = recentHistory.take(6)
             item(key = "recent_header") {
                 SectionHeader(
                     title = stringResource(R.string.home_recently_played),
-                    subtitle = "Jump right back in",
+                    subtitle = "Last ${topSixRecent.size} played • Jump right back in",
                 )
             }
-            item(key = "recent_carousel") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            item(key = "recent_grid_6") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("home_recent_grid"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(recentHistory.take(12), key = { "recent_${it.id}" }) { track ->
-                        TrackSquareCard(
-                            track = track,
-                            isPlaying = track.id == currentPlayingId,
-                            onClick = { onTrackClick(track, recentHistory) },
+                    topSixRecent.chunked(2).forEach { rowPair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowPair.forEach { track ->
+                                RecentCompactGridTile(
+                                    track = track,
+                                    isPlaying = track.id == currentPlayingId,
+                                    onClick = { onTrackClick(track, recentHistory) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (rowPair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+
+        // Personalized Suggestions matching the style/type of the previously played song
+        val seedTrack = homeState.similarSeedTrack
+        if (seedTrack != null && (homeState.isSimilarLoading || homeState.similarTracks.isNotEmpty())) {
+            item(key = "similar_header") {
+                SectionHeader(
+                    title = "Similar to ${seedTrack.title}",
+                    subtitle = "More songs matching ${seedTrack.artist}'s vibe",
+                )
+            }
+            if (homeState.isSimilarLoading && homeState.similarTracks.isEmpty()) {
+                item(key = "similar_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                items(
+                    items = homeState.similarTracks.take(8),
+                    key = { "similar_${seedTrack.id}_${it.id}" },
+                ) { track ->
+                    TrackRowItem(
+                        track = track,
+                        isPlaying = track.id == currentPlayingId,
+                        isFavorite = favoriteIds.contains(track.id),
+                        isDownloaded = downloadedIds.contains(track.id),
+                        onClick = { onTrackClick(track, homeState.similarTracks) },
+                        onMoreClick = { onTrackMoreClick(track) },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                item(key = "similar_spacer") {
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
             }
         }
 
@@ -498,6 +558,54 @@ fun HomeScreen(
 }
 
 @Composable
+private fun RecentCompactGridTile(
+    track: Track,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AdaptiveGlassCard(
+        cornerRadius = 14.dp,
+        strongGlass = isPlaying,
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .testTag("recent_grid_tile_${track.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AlbumArtwork(
+                url = track.thumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier.size(56.dp),
+                cornerRadius = 12.dp,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionHeader(
     title: String,
     subtitle: String = "",
@@ -511,6 +619,8 @@ private fun SectionHeader(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (subtitle.isNotBlank()) {
             Spacer(modifier = Modifier.height(2.dp))
@@ -518,6 +628,8 @@ private fun SectionHeader(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

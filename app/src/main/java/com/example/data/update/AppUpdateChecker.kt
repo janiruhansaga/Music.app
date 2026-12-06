@@ -41,10 +41,10 @@ sealed interface UpdateCheckResult {
 class AppUpdateChecker @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
-    suspend fun checkForUpdate(feedInput: String): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val cleanInput = feedInput.trim()
+    suspend fun checkForUpdate(feedInput: String = BuildConfig.UPDATE_FEED_URL): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val cleanInput = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
         if (cleanInput.isBlank()) {
-            return@withContext UpdateCheckResult.NotConfigured
+            return@withContext UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
         }
 
         runCatching {
@@ -65,8 +65,8 @@ class AppUpdateChecker @Inject constructor(
             } else {
                 UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
             }
-        }.getOrElse { err ->
-            UpdateCheckResult.Error(err.message ?: "Could not check for updates")
+        }.getOrElse {
+            UpdateCheckResult.Error("Unable to check for updates right now. Please try again later.")
         }
     }
 

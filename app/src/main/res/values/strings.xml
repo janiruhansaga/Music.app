@@ -118,7 +118,7 @@
     <string name="settings_section_updates">App Updates</string>
     <string name="settings_update_feed_label">GitHub Repo or version.json URL</string>
     <string name="settings_update_feed_placeholder">owner/repo or https://yoursite.com/version.json</string>
-    <string name="settings_check_updates">Save &amp; Check Updates</string>
+    <string name="settings_check_updates">Check for Updates</string>
     <string name="update_available_title">Update Available</string>
     <string name="update_download_action">Download Update</string>
     <string name="update_later_action">Later</string>

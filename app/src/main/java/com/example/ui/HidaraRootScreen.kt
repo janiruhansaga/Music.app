@@ -377,7 +377,7 @@ fun HidaraRootScreen(
                                         onOpenYouTubePlaylistImport = { showYouTubeImportDialog = true },
                                         onRefreshCacheSize = viewModel::refreshCacheSize,
                                         onClearCache = viewModel::clearAudioCache,
-                                        onSaveUpdateFeedAndCheck = viewModel::saveUpdateFeedUrlAndCheck,
+                                        onCheckForUpdates = viewModel::checkForUpdatesNow,
                                     )
                                 }
                             }

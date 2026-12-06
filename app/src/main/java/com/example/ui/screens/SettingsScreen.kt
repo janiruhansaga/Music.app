@@ -39,17 +39,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +78,7 @@ fun SettingsScreen(
     onOpenYouTubePlaylistImport: () -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearCache: () -> Unit,
-    onSaveUpdateFeedAndCheck: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -92,9 +87,6 @@ fun SettingsScreen(
     }
 
     val context = LocalContext.current
-    var feedInput by rememberSaveable(preferences.updateFeedUrl) {
-        mutableStateOf(preferences.updateFeedUrl)
-    }
 
     LaunchedEffect(Unit) {
         onRefreshCacheSize()
@@ -405,7 +397,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                text = "Build ${BuildConfig.VERSION_CODE} • Checks your website or GitHub Releases",
+                                text = "Automatic updates enabled • Build ${BuildConfig.VERSION_CODE}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -414,28 +406,8 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    OutlinedTextField(
-                        value = feedInput,
-                        onValueChange = { feedInput = it },
-                        label = { Text(stringResource(R.string.settings_update_feed_label)) },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.settings_update_feed_placeholder),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_update_feed_input"),
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
                     Button(
-                        onClick = { onSaveUpdateFeedAndCheck(feedInput) },
+                        onClick = onCheckForUpdates,
                         enabled = updateState !is UpdateCheckResult.Checking,
                         modifier = Modifier
                             .fillMaxWidth()
