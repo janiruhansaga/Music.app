@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -195,7 +196,10 @@ fun HidaraRootScreen(
         }
     }
 
-    CompositionLocalProvider(LocalGlassUiEnabled provides glassEnabled) {
+    CompositionLocalProvider(
+        LocalGlassUiEnabled provides glassEnabled,
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
 
@@ -208,6 +212,7 @@ fun HidaraRootScreen(
 
                 Scaffold(
                     containerColor = if (glassEnabled) Color.Transparent else MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
