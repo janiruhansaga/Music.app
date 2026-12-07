@@ -46,7 +46,7 @@ class AppUpdateChecker @Inject constructor(
         withContext(Dispatchers.IO) {
             val candidates = buildList {
                 // 1. Prefer live GitHub Releases API first so users only see updates once the APK is uploaded (zero 404s)
-                add("janiruhansaga/Musuc")
+                add("janiruhansaga/Music.app")
                 val primary = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
                 if (primary.isNotBlank() && primary !in this) add(primary)
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
@@ -216,10 +216,12 @@ class AppUpdateChecker @Inject constructor(
 
     companion object {
         private const val DEFAULT_APK_DOWNLOAD_URL =
-            "https://github.com/janiruhansaga/Musuc/releases/latest"
+            "https://github.com/janiruhansaga/Music.app/releases/latest"
         private val DEFAULT_FALLBACK_SOURCES = listOf(
+            "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
+            "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
+            "janiruhansaga/Music.app",
             "https://raw.githubusercontent.com/janiruhansaga/Musuc/main/update/version.json",
-            "https://raw.githubusercontent.com/janiruhansaga/Musuc/master/update/version.json",
             "janiruhansaga/Musuc",
             "https://janiruhansaga.com/version.json",
         )
