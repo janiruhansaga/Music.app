@@ -45,8 +45,10 @@ class AppUpdateChecker @Inject constructor(
     suspend fun checkForUpdate(feedInput: String = BuildConfig.UPDATE_FEED_URL): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val candidates = buildList {
+                // 1. Prefer live GitHub Releases API first so users only see updates once the APK is uploaded (zero 404s)
+                add("janiruhansaga/Musuc")
                 val primary = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
-                if (primary.isNotBlank()) add(primary)
+                if (primary.isNotBlank() && primary !in this) add(primary)
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
                     if (src !in this) add(src)
                 }
@@ -62,7 +64,7 @@ class AppUpdateChecker @Inject constructor(
                     if (bestAvailable == null || info.latestVersionCode > bestAvailable.latestVersionCode) {
                         bestAvailable = info
                     }
-                    // Immediately return once a valid update is found
+                    // Immediately return once a verified, downloadable update is found
                     return@withContext UpdateCheckResult.Available(bestAvailable)
                 }
             }
@@ -106,20 +108,40 @@ class AppUpdateChecker @Inject constructor(
             val latestCode = json.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
             val latestName = json.optString("latestVersionName", BuildConfig.VERSION_NAME)
             val notes = json.optString("releaseNotes", "Bug fixes and improvements.")
-            val downloadUrl = json.optString("downloadUrl", "")
+            val rawDownloadUrl = json.optString("downloadUrl", "")
                 .ifBlank { DEFAULT_APK_DOWNLOAD_URL }
 
             val isNewer = latestCode > BuildConfig.VERSION_CODE ||
                 compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
 
+            // Prevent 404 download pages if version.json was pushed before the GitHub Release APK finished uploading
+            val verifiedUrl = if (isNewer && !isUrlReachable(rawDownloadUrl)) {
+                ""
+            } else {
+                rawDownloadUrl
+            }
+
             return AppUpdateInfo(
                 latestVersionCode = latestCode,
                 latestVersionName = latestName,
                 releaseNotes = notes,
-                downloadUrl = downloadUrl,
-                isUpdateAvailable = isNewer,
+                downloadUrl = verifiedUrl,
+                isUpdateAvailable = isNewer && verifiedUrl.isNotBlank(),
             )
         }
+    }
+
+    private fun isUrlReachable(url: String): Boolean {
+        return runCatching {
+            val headRequest = Request.Builder()
+                .url(url)
+                .head()
+                .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            okHttpClient.newCall(headRequest).execute().use { resp ->
+                resp.code in 200..399
+            }
+        }.getOrDefault(false)
     }
 
     private fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo {
