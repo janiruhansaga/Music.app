@@ -82,6 +82,8 @@ import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
+import com.example.ui.auth.getAppSigningSha1
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleGlassFloatingNavBar
@@ -131,23 +133,28 @@ private data class TopLevelDestination(
 
 @Composable
 fun HidaraRootScreen(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    onResetGuestPromptAfterSignOut: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
 ) {
-    val currentUserId = currentUser.uid
-    val cloudViewModel: CloudLibraryViewModel = viewModel(
-        key = currentUserId,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
+    val cloudViewModel: CloudLibraryViewModel? = if (currentUser != null) {
+        val currentUserId = currentUser.uid
+        viewModel(
+            key = currentUserId,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    CloudLibraryViewModel(CloudLibraryRepository(db), currentUserId)
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                CloudLibraryViewModel(CloudLibraryRepository(db), currentUserId)
-            }
-        },
-    )
+            },
+        )
+    } else {
+        null
+    }
 
     val navController = rememberNavController()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
@@ -165,9 +172,21 @@ fun HidaraRootScreen(
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
-    val cloudFavoritesState by cloudViewModel.cloudFavorites.collectAsStateWithLifecycle()
-    val cloudPlaylistsState by cloudViewModel.cloudPlaylists.collectAsStateWithLifecycle()
-    val isCloudSyncing by cloudViewModel.isSyncing.collectAsStateWithLifecycle()
+    val cloudFavoritesState = if (cloudViewModel != null) {
+        cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val cloudPlaylistsState = if (cloudViewModel != null) {
+        cloudViewModel.cloudPlaylists.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val isCloudSyncing = if (cloudViewModel != null) {
+        cloudViewModel.isSyncing.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
 
     val cloudFavoritesCount = (cloudFavoritesState as? CloudUiState.Success)?.data?.size ?: 0
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
@@ -182,6 +201,8 @@ fun HidaraRootScreen(
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var showQuickCreatePlaylist by remember { mutableStateOf(false) }
+    var isSigningInFromSettings by remember { mutableStateOf(false) }
+    var settingsAuthError by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -202,8 +223,10 @@ fun HidaraRootScreen(
         }
     }
 
-    LaunchedEffect(currentUserId) {
-        cloudViewModel.syncProfile(currentUser)
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null && cloudViewModel != null) {
+            cloudViewModel.syncProfile(currentUser)
+        }
     }
 
     // Automatically restore cloud favorites into local Room library on sign-in
@@ -412,7 +435,7 @@ fun HidaraRootScreen(
                                         onRenamePlaylist = viewModel::renamePlaylist,
                                         onDeletePlaylist = { playlistId ->
                                             viewModel.deletePlaylist(playlistId)
-                                            cloudViewModel.syncPlaylistDeleted(playlistId)
+                                            cloudViewModel?.syncPlaylistDeleted(playlistId)
                                         },
                                         onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
                                         onScanLocalAudio = viewModel::scanLocalAudio,
@@ -429,20 +452,57 @@ fun HidaraRootScreen(
                                         audioEffectsState = audioEffectsState,
                                         cacheSizeBytes = cacheSizeBytes,
                                         updateState = updateState,
-                                        userDisplayName = currentUser.displayName,
-                                        userEmail = currentUser.email,
-                                        userPhotoUrl = currentUser.photoUrl?.toString(),
+                                        isSignedIn = currentUser != null,
+                                        userDisplayName = currentUser?.displayName,
+                                        userEmail = currentUser?.email,
+                                        userPhotoUrl = currentUser?.photoUrl?.toString(),
                                         cloudFavoritesCount = cloudFavoritesCount,
                                         cloudPlaylistsCount = cloudPlaylistsCount,
                                         isCloudSyncing = isCloudSyncing,
+                                        isSigningInWithGoogle = isSigningInFromSettings,
+                                        googleSignInError = settingsAuthError,
+                                        onSignInWithGoogle = {
+                                            if (!isSigningInFromSettings) {
+                                                isSigningInFromSettings = true
+                                                settingsAuthError = null
+                                                onGoogleSignInClicked(
+                                                    context = context,
+                                                    credentialManager = credentialManager,
+                                                    onAuthSuccess = {
+                                                        isSigningInFromSettings = false
+                                                        settingsAuthError = null
+                                                        viewModel.showUserMessage("Signed in with Google")
+                                                    },
+                                                    onAuthError = { msg ->
+                                                        isSigningInFromSettings = false
+                                                        settingsAuthError = msg
+                                                    },
+                                                    onAuthCancelled = { reason ->
+                                                        isSigningInFromSettings = false
+                                                        if (!reason.isNullOrBlank() &&
+                                                            !reason.contains("cancel", ignoreCase = true)
+                                                        ) {
+                                                            val sha1 = getAppSigningSha1(context)
+                                                            settingsAuthError = if (sha1 != null) {
+                                                                "$reason\n\nApp SHA-1: $sha1"
+                                                            } else {
+                                                                reason
+                                                            }
+                                                        }
+                                                    },
+                                                    scope = coroutineScope,
+                                                )
+                                            }
+                                        },
                                         onBackupCloudNow = {
-                                            cloudViewModel.backupLibraryNow(
+                                            cloudViewModel?.backupLibraryNow(
                                                 favorites = libraryState.favorites,
                                                 playlists = libraryState.playlists,
                                                 onComplete = viewModel::showUserMessage,
                                             )
                                         },
                                         onSignOut = {
+                                            onResetGuestPromptAfterSignOut()
                                             signOutGoogle(
                                                 credentialManager = credentialManager,
                                                 scope = coroutineScope,
@@ -499,7 +559,7 @@ fun HidaraRootScreen(
                         onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
                         onToggleFavorite = { track ->
                             viewModel.toggleFavorite(track) { isNowFav ->
-                                cloudViewModel.syncFavoriteChanged(track, isNowFav)
+                                cloudViewModel?.syncFavoriteChanged(track, isNowFav)
                             }
                         },
                         onToggleDownload = viewModel::toggleDownload,
@@ -532,7 +592,7 @@ fun HidaraRootScreen(
                 onDismiss = { optionsTrack = null },
                 onToggleFavorite = {
                     viewModel.toggleFavorite(track) { isNowFav ->
-                        cloudViewModel.syncFavoriteChanged(track, isNowFav)
+                        cloudViewModel?.syncFavoriteChanged(track, isNowFav)
                     }
                 },
                 onToggleDownload = { viewModel.toggleDownload(track) },

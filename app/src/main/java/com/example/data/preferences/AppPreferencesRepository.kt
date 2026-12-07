@@ -28,6 +28,7 @@ data class UserPreferences(
     val bassBoostStrength: Int = 0,
     val updateFeedUrl: String = "",
     val glassUiEnabled: Boolean = false,
+    val guestModeEnabled: Boolean = false,
 )
 
 @Singleton
@@ -44,6 +45,7 @@ class AppPreferencesRepository @Inject constructor(
             bassBoostStrength = (prefs[KEY_BASS_BOOST] ?: 0).coerceIn(0, 1000),
             updateFeedUrl = prefs[KEY_UPDATE_FEED_URL] ?: "",
             glassUiEnabled = prefs[KEY_GLASS_UI] ?: false,
+            guestModeEnabled = prefs[KEY_GUEST_MODE] ?: false,
         )
     }
 
@@ -75,6 +77,10 @@ class AppPreferencesRepository @Inject constructor(
         context.hidaraDataStore.edit { it[KEY_GLASS_UI] = enabled }
     }
 
+    suspend fun setGuestModeEnabled(enabled: Boolean) {
+        context.hidaraDataStore.edit { it[KEY_GUEST_MODE] = enabled }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -83,5 +89,6 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_BASS_BOOST = intPreferencesKey("bass_boost_strength")
         private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         private val KEY_GLASS_UI = booleanPreferencesKey("glass_ui_enabled")
+        private val KEY_GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
     }
 }

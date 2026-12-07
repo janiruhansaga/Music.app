@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 7,
-  "latestVersionName": "1.4.1",
-  "releaseNotes": "JH Music v1.4.1 — Improved Google Sign-In reliability with automatic Credential Manager fallback and clear on-screen diagnostics (including signing SHA-1 verification).",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.4.1/JH-Music-v1.4.1.apk"
+  "latestVersionCode": 8,
+  "latestVersionName": "1.4.2",
+  "releaseNotes": "JH Music v1.4.2 — Optional Google Sign-In & Guest Mode! Use JH Music freely as a Guest without signing in, or sign in with Google anytime from Welcome or Settings to back up your Favorites & Playlists to the cloud.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.4.2/JH-Music-v1.4.2.apk"
 }

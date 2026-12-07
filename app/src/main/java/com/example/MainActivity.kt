@@ -6,10 +6,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.AppPreferencesRepository
 import com.example.ui.HidaraRootScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
@@ -18,9 +25,15 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var preferencesRepository: AppPreferencesRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -29,26 +42,67 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             HidaraTheme(darkTheme = true) {
-                HidaraAppGate()
+                HidaraAppGate(preferencesRepository = preferencesRepository)
             }
         }
     }
 }
 
 @Composable
-private fun HidaraAppGate(auth: FirebaseAuth = Firebase.auth) {
+private fun HidaraAppGate(
+    preferencesRepository: AppPreferencesRepository,
+    auth: FirebaseAuth = Firebase.auth,
+) {
     val currentUser by auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val prefs by preferencesRepository.preferences
+        .collectAsStateWithLifecycle(initialValue = null)
+    val scope = rememberCoroutineScope()
+
     val user = currentUser
-    if (user == null) {
-        // Unauthenticated session: Render Google Sign-In UI only.
-        // Feature screens and Firestore ViewModels are NOT composed until signed in.
-        AuthScreen(onAuthSuccess = { /* authStateFlow automatically advances to authenticated UI */ })
-    } else {
-        // Key composition by uid so signing out or switching Google accounts tears down
-        // and recreates user-scoped ViewModels and Firestore listeners cleanly.
-        key(user.uid) {
-            HidaraRootScreen(currentUser = user)
+    when {
+        user != null -> {
+            // Authenticated session: Key composition by uid so switching Google accounts
+            // or signing out tears down and recreates Firestore listeners cleanly.
+            key(user.uid) {
+                HidaraRootScreen(
+                    currentUser = user,
+                    onResetGuestPromptAfterSignOut = {
+                        scope.launch { preferencesRepository.setGuestModeEnabled(false) }
+                    },
+                )
+            }
+        }
+
+        prefs == null -> {
+            // Brief dark backdrop while DataStore resolves guest preference (avoids auth screen flash)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            )
+        }
+
+        prefs?.guestModeEnabled == true -> {
+            // Guest Mode: Local-only Room/YouTube playback with ZERO Firestore listeners or queries.
+            key("guest") {
+                HidaraRootScreen(
+                    currentUser = null,
+                    onResetGuestPromptAfterSignOut = {},
+                )
+            }
+        }
+
+        else -> {
+            // First launch / signed-out state: Offer optional Google Sign-In or Continue as Guest.
+            AuthScreen(
+                onAuthSuccess = {
+                    scope.launch { preferencesRepository.setGuestModeEnabled(false) }
+                },
+                onContinueAsGuest = {
+                    scope.launch { preferencesRepository.setGuestModeEnabled(true) }
+                },
+            )
         }
     }
 }
