@@ -157,12 +157,24 @@ class MusicRepository @Inject constructor(
         playlistDao.observePlaylistsWithSongs()
 
     // Favorites
-    suspend fun toggleFavorite(track: Track) {
+    suspend fun toggleFavorite(track: Track): Boolean {
+        val existing = songDao.getSongById(track.id)
+        return if (existing == null) {
+            songDao.upsert(SongEntity.fromDomain(track.copy(isFavorite = true)))
+            true
+        } else {
+            val nextFav = !existing.isFavorite
+            songDao.updateFavorite(track.id, nextFav)
+            nextFav
+        }
+    }
+
+    suspend fun restoreCloudFavoriteIfMissing(track: Track) {
         val existing = songDao.getSongById(track.id)
         if (existing == null) {
             songDao.upsert(SongEntity.fromDomain(track.copy(isFavorite = true)))
-        } else {
-            songDao.updateFavorite(track.id, !existing.isFavorite)
+        } else if (!existing.isFavorite) {
+            songDao.updateFavorite(track.id, true)
         }
     }
 

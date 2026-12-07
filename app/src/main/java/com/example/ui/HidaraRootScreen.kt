@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,8 +64,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -72,9 +78,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
+import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleGlassFloatingNavBar
 import com.example.ui.components.AudioEffectsBottomSheet
@@ -94,7 +102,11 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.YouTubeImportDialog
 import com.example.ui.util.rememberDynamicAlbumColors
+import com.example.ui.viewmodel.CloudLibraryViewModel
+import com.example.ui.viewmodel.CloudUiState
 import com.example.ui.viewmodel.MainViewModel
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -119,8 +131,24 @@ private data class TopLevelDestination(
 
 @Composable
 fun HidaraRootScreen(
+    currentUser: FirebaseUser,
     viewModel: MainViewModel = hiltViewModel(),
 ) {
+    val currentUserId = currentUser.uid
+    val cloudViewModel: CloudLibraryViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                CloudLibraryViewModel(CloudLibraryRepository(db), currentUserId)
+            }
+        },
+    )
+
     val navController = rememberNavController()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -137,7 +165,15 @@ fun HidaraRootScreen(
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
+    val cloudFavoritesState by cloudViewModel.cloudFavorites.collectAsStateWithLifecycle()
+    val cloudPlaylistsState by cloudViewModel.cloudPlaylists.collectAsStateWithLifecycle()
+    val isCloudSyncing by cloudViewModel.isSyncing.collectAsStateWithLifecycle()
+
+    val cloudFavoritesCount = (cloudFavoritesState as? CloudUiState.Success)?.data?.size ?: 0
+    val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
+
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
@@ -148,6 +184,8 @@ fun HidaraRootScreen(
     var showQuickCreatePlaylist by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { /* Media playback continues regardless of notification permission */ }
@@ -161,6 +199,18 @@ fun HidaraRootScreen(
             if (!granted) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    LaunchedEffect(currentUserId) {
+        cloudViewModel.syncProfile(currentUser)
+    }
+
+    // Automatically restore cloud favorites into local Room library on sign-in
+    LaunchedEffect(cloudFavoritesState) {
+        val synced = (cloudFavoritesState as? CloudUiState.Success)?.data
+        if (!synced.isNullOrEmpty()) {
+            viewModel.restoreCloudFavorites(synced.map { it.toDomainTrack() })
         }
     }
 
@@ -360,7 +410,10 @@ fun HidaraRootScreen(
                                         onPlayQueue = viewModel::playQueue,
                                         onCreatePlaylist = viewModel::createPlaylist,
                                         onRenamePlaylist = viewModel::renamePlaylist,
-                                        onDeletePlaylist = viewModel::deletePlaylist,
+                                        onDeletePlaylist = { playlistId ->
+                                            viewModel.deletePlaylist(playlistId)
+                                            cloudViewModel.syncPlaylistDeleted(playlistId)
+                                        },
                                         onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
                                         onScanLocalAudio = viewModel::scanLocalAudio,
                                         onClearHistory = viewModel::clearHistory,
@@ -376,6 +429,25 @@ fun HidaraRootScreen(
                                         audioEffectsState = audioEffectsState,
                                         cacheSizeBytes = cacheSizeBytes,
                                         updateState = updateState,
+                                        userDisplayName = currentUser.displayName,
+                                        userEmail = currentUser.email,
+                                        userPhotoUrl = currentUser.photoUrl?.toString(),
+                                        cloudFavoritesCount = cloudFavoritesCount,
+                                        cloudPlaylistsCount = cloudPlaylistsCount,
+                                        isCloudSyncing = isCloudSyncing,
+                                        onBackupCloudNow = {
+                                            cloudViewModel.backupLibraryNow(
+                                                favorites = libraryState.favorites,
+                                                playlists = libraryState.playlists,
+                                                onComplete = viewModel::showUserMessage,
+                                            )
+                                        },
+                                        onSignOut = {
+                                            signOutGoogle(
+                                                credentialManager = credentialManager,
+                                                scope = coroutineScope,
+                                            )
+                                        },
                                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,
                                         onSelectAudioQuality = viewModel::setAudioQuality,
@@ -425,7 +497,11 @@ fun HidaraRootScreen(
                         onSkipPrevious = viewModel.playbackController::skipPrevious,
                         onToggleShuffle = viewModel.playbackController::toggleShuffle,
                         onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
-                        onToggleFavorite = viewModel::toggleFavorite,
+                        onToggleFavorite = { track ->
+                            viewModel.toggleFavorite(track) { isNowFav ->
+                                cloudViewModel.syncFavoriteChanged(track, isNowFav)
+                            }
+                        },
                         onToggleDownload = viewModel::toggleDownload,
                         onAddToPlaylist = { addToPlaylistTrack = it },
                         onPlayQueueIndex = viewModel.playbackController::playQueueIndex,
@@ -454,7 +530,11 @@ fun HidaraRootScreen(
                 isFavorite = libraryState.favoriteIds.contains(track.id),
                 isDownloaded = libraryState.downloadedIds.contains(track.id),
                 onDismiss = { optionsTrack = null },
-                onToggleFavorite = { viewModel.toggleFavorite(track) },
+                onToggleFavorite = {
+                    viewModel.toggleFavorite(track) { isNowFav ->
+                        cloudViewModel.syncFavoriteChanged(track, isNowFav)
+                    }
+                },
                 onToggleDownload = { viewModel.toggleDownload(track) },
                 onPlayNext = { viewModel.playNext(track) },
                 onAddToQueue = { viewModel.addToQueue(track) },

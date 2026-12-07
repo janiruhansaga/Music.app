@@ -132,4 +132,21 @@
     <string name="yt_import_dialog_title">Import YouTube Music Playlist</string>
     <string name="yt_import_url_hint">https://music.youtube.com/playlist?list=…</string>
     <string name="yt_import_action">Collect Full Songs</string>
+
+    <!-- Google Sign-In & Cloud Account -->
+    <string name="auth_welcome_subtitle">Sign in with Google to back up your favorites &amp; playlists across devices — 100% free.</string>
+    <string name="auth_sign_in_with_google">Continue with Google</string>
+    <string name="auth_checking_account">Checking Google account…</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_free_badge_hint">100% Free • No Ads • Secure Google Account Sync</string>
+    <string name="auth_feature_sync_title">Cloud Favorites &amp; Playlists</string>
+    <string name="auth_feature_sync_desc">Keep your liked songs and playlists safely synced to your Google account.</string>
+    <string name="auth_feature_adfree_title">Ad-Free Music Streaming</string>
+    <string name="auth_feature_adfree_desc">Stream full tracks cleanly with Apple Glass UI and 5-band Equalizer.</string>
+    <string name="auth_feature_lyrics_title">Synced Lyrics &amp; Offline Mode</string>
+    <string name="auth_feature_lyrics_desc">Follow time-synced lyrics and save tracks for offline listening.</string>
+    <string name="settings_section_account">Google Account &amp; Cloud Sync</string>
+    <string name="settings_backup_now">Backup Now</string>
+    <string name="settings_backing_up">Syncing…</string>
+    <string name="settings_sign_out">Sign Out</string>
 </resources>

@@ -511,11 +511,20 @@ class MainViewModel @Inject constructor(
     }
 
     // Favorites & Offline Downloads
-    fun toggleFavorite(track: Track) {
+    fun toggleFavorite(track: Track, onToggled: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
-            val wasFav = libraryState.value.favoriteIds.contains(track.id)
-            repository.toggleFavorite(track)
-            showMessage(if (wasFav) "Removed from Favorites" else "Saved to Favorites")
+            val isNowFav = repository.toggleFavorite(track)
+            onToggled?.invoke(isNowFav)
+            showMessage(if (isNowFav) "Saved to Favorites" else "Removed from Favorites")
+        }
+    }
+
+    fun restoreCloudFavorites(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { track ->
+                repository.restoreCloudFavoriteIfMissing(track)
+            }
         }
     }
 
@@ -649,6 +658,10 @@ class MainViewModel @Inject constructor(
 
     fun clearSnackbar() {
         _snackbarMessage.value = null
+    }
+
+    fun showUserMessage(msg: String) {
+        _snackbarMessage.value = msg
     }
 
     private fun showMessage(msg: String) {

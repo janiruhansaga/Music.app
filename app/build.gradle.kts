@@ -98,7 +98,7 @@ dependencies {
   coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
   implementation(platform(libs.androidx.compose.bom))
-  // implementation(platform(libs.firebase.bom))
+  implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)
@@ -149,13 +149,15 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.retrofit)
 
+  // Firebase Auth, Firestore & Google Sign-In (Credential Manager)
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
+
   // Unused dependencies kept commented for APK size optimization:
   // implementation(libs.firebase.ai)
-  // implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   // implementation(libs.play.services.location)

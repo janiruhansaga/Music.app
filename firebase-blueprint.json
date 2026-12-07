@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Google user profile for JH Music cloud sync.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Google account display name (1 to 100 chars)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional Google account email (owner-only PII, max 254 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional Google profile photo URL (max 500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudFavoriteTrack": {
+      "title": "CloudFavoriteTrack",
+      "description": "A user's favorited track synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Original track identifier (e.g., YouTube videoId, 1 to 200 chars)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title (1 to 200 chars)."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist name (1 to 200 chars)."
+        },
+        "album": {
+          "type": "string",
+          "description": "Optional album name (max 200 chars)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds (0 to 86400000)."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional track artwork URL (max 500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "trackId",
+        "title",
+        "artist",
+        "durationMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPlaylist": {
+      "title": "CloudPlaylist",
+      "description": "A user's playlist metadata backed up to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Playlist name (1 to 120 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional playlist description (max 500 chars)."
+        },
+        "coverUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional playlist cover artwork URL (max 500 chars)."
+        },
+        "trackCount": {
+          "type": "integer",
+          "description": "Number of tracks in the playlist (0 to 5000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "trackCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/favorites/{favId}": {
+      "schema": {
+        "$ref": "#/entities/CloudFavoriteTrack"
+      },
+      "description": "User's cloud-synced favorite tracks."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": {
+        "$ref": "#/entities/CloudPlaylist"
+      },
+      "description": "User's cloud-synced playlist metadata."
+    }
+  }
+}

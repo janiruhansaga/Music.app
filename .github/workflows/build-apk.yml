@@ -35,11 +35,13 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
             echo "Restored debug.keystore from GitHub Actions secret DEBUG_KEYSTORE_BASE64"
+            keytool -list -keystore debug.keystore -storepass android
           elif [ -f debug.keystore.base64 ]; then
             tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
+            keytool -list -keystore debug.keystore -storepass android
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set. Generating a temporary keystore (in-place updates over previous installs will fail until the secret is added)."
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set! Generating a temporary keystore — Android will show 'App not installed' when updating over an existing install until DEBUG_KEYSTORE_BASE64 is added in GitHub Secrets."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
