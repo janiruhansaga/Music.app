@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 10,
-  "latestVersionName": "1.5.0",
-  "releaseNotes": "JH Music v1.5.0 — New Bus & Train Stop Alarm! Pick any destination stop and JH Music will track your live GPS distance, automatically pause music within 100m, and announce your approaching stop by voice (Sinhala & English) so you never miss your stop.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.0/JH-Music-v1.5.0.apk"
+  "latestVersionCode": 11,
+  "latestVersionName": "1.5.1",
+  "releaseNotes": "JH Music v1.5.1 — Bus & Train Stop Alarm! Pick any destination stop and JH Music tracks your live GPS distance, automatically pauses music at 100m, and announces your stop by voice (Sinhala & English).",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.1/JH-Music-v1.5.1.apk"
 }
