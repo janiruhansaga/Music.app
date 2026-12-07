@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 9,
-  "latestVersionName": "1.4.3",
-  "releaseNotes": "JH Music v1.4.3 — Optional Google Sign-In & Guest Mode! Use JH Music freely as a Guest without signing in, or sign in with Google anytime from Welcome or Settings to back up your Favorites & Playlists to the cloud.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.4.3/JH-Music-v1.4.3.apk"
+  "latestVersionCode": 10,
+  "latestVersionName": "1.5.0",
+  "releaseNotes": "JH Music v1.5.0 — New Bus & Train Stop Alarm! Pick any destination stop and JH Music will track your live GPS distance, automatically pause music within 100m, and announce your approaching stop by voice (Sinhala & English) so you never miss your stop.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.0/JH-Music-v1.5.0.apk"
 }

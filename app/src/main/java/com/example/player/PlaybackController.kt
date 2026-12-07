@@ -328,6 +328,13 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun pausePlayback() {
+        val controller = mediaController ?: return
+        if (controller.isPlaying || controller.playWhenReady) {
+            controller.pause()
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val controller = mediaController ?: return
         val clamped = positionMs.coerceAtLeast(0L)

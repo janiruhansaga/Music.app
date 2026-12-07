@@ -152,4 +152,24 @@
     <string name="auth_continue_as_guest">Continue as Guest</string>
     <string name="settings_guest_mode_title">Guest Mode</string>
     <string name="settings_guest_mode_subtitle">Sign in with Google anytime to back up favorites &amp; playlists across devices — 100% free.</string>
+
+    <!-- Commute Stop Alarm (Bus / Train Location Alert) -->
+    <string name="commute_title">Stop Alarm</string>
+    <string name="commute_subtitle">Auto-pause music &amp; announce by voice near your bus or train stop</string>
+    <string name="commute_search_hint">Search bus stand, station, town, or paste Google Maps link…</string>
+    <string name="commute_pin_current">Pin Current Location</string>
+    <string name="commute_radius_label">Alert Distance</string>
+    <string name="commute_voice_label">Voice Alert Language</string>
+    <string name="commute_test_voice">Test Voice</string>
+    <string name="commute_start_alarm">Start Stop Alarm</string>
+    <string name="commute_stop_alarm">Turn Off Stop Alarm</string>
+    <string name="commute_recent_stops">Recent Stops</string>
+    <string name="commute_permission_title">Location Permission Needed</string>
+    <string name="commute_permission_desc">Allow precise location access so JH Music can measure your distance to the stop and alert you at 100m even when the screen is off.</string>
+    <string name="commute_grant_permission">Allow Location</string>
+    <string name="commute_channel_name">Commute Stop Alarm</string>
+    <string name="commute_channel_desc">Live distance tracking and voice alert when approaching your bus or train stop</string>
+    <string name="commute_arrived_title">Approaching Your Stop!</string>
+    <string name="commute_arrived_dismiss">I\'m Ready — Dismiss</string>
+    <string name="commute_arrived_replay">Replay Voice</string>
 </resources>

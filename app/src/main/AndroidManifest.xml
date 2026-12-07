@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!-- Commute Stop Alarm: precise GPS for 100m bus/train stop alert & arrival vibration -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Android 13+ runtime notification permission for playback & download controls -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -66,6 +72,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
+
+        <!-- Foreground Location Service for Bus/Train Destination Stop Alarm -->
+        <service
+            android:name=".commute.CommuteAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
     </application>
 

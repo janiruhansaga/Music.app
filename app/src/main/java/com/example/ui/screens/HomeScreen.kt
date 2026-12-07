@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -51,6 +52,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.commute.CommuteAlarmState
+import com.example.commute.formatCommuteDistance
+import com.example.commute.formatCommuteEta
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
@@ -59,6 +63,8 @@ import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.TrackSquareCard
 import com.example.ui.components.liquidGlass
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.viewmodel.HomeMood
 import com.example.ui.viewmodel.HomeUiState
 
@@ -70,9 +76,11 @@ fun HomeScreen(
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
     updateState: UpdateCheckResult,
+    commuteAlarmState: CommuteAlarmState,
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCommuteAlarm: () -> Unit,
     onOpenUpdateBanner: () -> Unit,
     onSelectMood: (HomeMood) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
@@ -173,6 +181,25 @@ fun HomeScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilledTonalIconButton(
+                                onClick = onOpenCommuteAlarm,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (commuteAlarmState.isActive) {
+                                        EmeraldSuccess.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.45f)
+                                    },
+                                    contentColor = if (commuteAlarmState.isActive) Color.Black else Color.White,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_commute_alarm_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DirectionsBus,
+                                    contentDescription = stringResource(R.string.commute_title),
+                                )
+                            }
+                            FilledTonalIconButton(
                                 onClick = onRefresh,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = Color.Black.copy(alpha = 0.45f),
@@ -244,6 +271,63 @@ fun HomeScreen(
                                 text = stringResource(R.string.search_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Commute Stop Alarm Tracking Banner (shown while tracking a bus/train stop)
+        if (commuteAlarmState.isActive && commuteAlarmState.targetStop != null) {
+            item(key = "commute_active_banner") {
+                val distText = commuteAlarmState.currentDistanceMeters?.let { formatCommuteDistance(it) }
+                    ?: "Locating GPS…"
+                val eta = formatCommuteEta(
+                    commuteAlarmState.currentDistanceMeters,
+                    commuteAlarmState.speedMetersPerSecond,
+                )
+                Surface(
+                    onClick = onOpenCommuteAlarm,
+                    shape = RoundedCornerShape(18.dp),
+                    color = EmeraldSuccess.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("home_commute_active_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Stop Alarm: ${commuteAlarmState.targetStop.name}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append("$distText away")
+                                    if (eta != null) append(" • ~$eta")
+                                    append(" • Auto-pause at ${commuteAlarmState.triggerRadiusMeters}m")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = MonoFontFamily,
+                                color = EmeraldSuccess,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

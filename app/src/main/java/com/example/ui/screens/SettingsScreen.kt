@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HighQuality
@@ -67,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import com.example.commute.CommuteAlarmState
+import com.example.commute.formatCommuteDistance
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.UserPreferences
 import com.example.data.update.UpdateCheckResult
@@ -81,6 +84,7 @@ import com.example.ui.theme.MonoFontFamily
 fun SettingsScreen(
     preferences: UserPreferences,
     audioEffectsState: AudioEffectsState,
+    commuteAlarmState: CommuteAlarmState,
     cacheSizeBytes: Long,
     updateState: UpdateCheckResult,
     isSignedIn: Boolean,
@@ -99,6 +103,7 @@ fun SettingsScreen(
     onToggleGlassUi: (Boolean) -> Unit,
     onSelectAudioQuality: (AudioQuality) -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenCommuteAlarm: () -> Unit,
     onOpenYouTubePlaylistImport: () -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearCache: () -> Unit,
@@ -556,6 +561,51 @@ fun SettingsScreen(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+
+                    // Bus / Train Destination Stop Alarm Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenCommuteAlarm)
+                            .padding(vertical = 8.dp)
+                            .testTag("settings_commute_alarm_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = if (commuteAlarmState.isActive) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${stringResource(R.string.commute_title)} (Bus / Train)",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (commuteAlarmState.isActive && commuteAlarmState.targetStop != null) {
+                                    val dist = commuteAlarmState.currentDistanceMeters
+                                        ?.let { formatCommuteDistance(it) } ?: "Locating…"
+                                    "Active • ${commuteAlarmState.targetStop.name} ($dist)"
+                                } else {
+                                    stringResource(R.string.commute_subtitle)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (commuteAlarmState.isActive) {
+                                    EmeraldSuccess
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }

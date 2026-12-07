@@ -89,6 +89,8 @@ import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleGlassFloatingNavBar
 import com.example.ui.components.AudioEffectsBottomSheet
 import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.CommuteArrivalDialog
+import com.example.ui.components.CommuteStopAlarmSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.HidaraMiniPlayer
@@ -167,6 +169,7 @@ fun HidaraRootScreen(
     val userPreferences by viewModel.userPreferences.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val audioEffectsState by viewModel.audioEffectsState.collectAsStateWithLifecycle()
+    val commuteAlarmState by viewModel.commuteAlarmState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
@@ -196,6 +199,7 @@ fun HidaraRootScreen(
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
+    var showCommuteAlarmSheet by remember { mutableStateOf(false) }
     var showYouTubeImportDialog by remember { mutableStateOf(false) }
     var showUpdatePopupManual by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
@@ -395,9 +399,11 @@ fun HidaraRootScreen(
                                         favoriteIds = libraryState.favoriteIds,
                                         downloadedIds = libraryState.downloadedIds,
                                         updateState = updateState,
+                                        commuteAlarmState = commuteAlarmState,
                                         onRefresh = viewModel::loadHomeRecommendations,
                                         onOpenSearch = { navigateTopLevel(SearchRoute) },
                                         onOpenSettings = { navigateTopLevel(SettingsRoute) },
+                                        onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                                         onOpenUpdateBanner = { showUpdatePopupManual = true },
                                         onSelectMood = viewModel::selectHomeMood,
                                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
@@ -450,6 +456,7 @@ fun HidaraRootScreen(
                                     SettingsScreen(
                                         preferences = userPreferences,
                                         audioEffectsState = audioEffectsState,
+                                        commuteAlarmState = commuteAlarmState,
                                         cacheSizeBytes = cacheSizeBytes,
                                         updateState = updateState,
                                         isSignedIn = currentUser != null,
@@ -512,6 +519,7 @@ fun HidaraRootScreen(
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,
                                         onSelectAudioQuality = viewModel::setAudioQuality,
                                         onOpenEqualizer = { showEqualizerSheet = true },
+                                        onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                                         onOpenYouTubePlaylistImport = { showYouTubeImportDialog = true },
                                         onRefreshCacheSize = viewModel::refreshCacheSize,
                                         onClearCache = viewModel::clearAudioCache,
@@ -547,6 +555,7 @@ fun HidaraRootScreen(
                     NowPlayingSheet(
                         playbackState = playbackState,
                         lyricsState = lyricsState,
+                        commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = activeTrackId != null && libraryState.favoriteIds.contains(activeTrackId),
                         isDownloaded = activeTrackId != null && libraryState.downloadedIds.contains(activeTrackId),
@@ -570,6 +579,7 @@ fun HidaraRootScreen(
                         onImportLocalLrc = viewModel::importLocalLrc,
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenEqualizer = { showEqualizerSheet = true },
+                        onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                         onShareTrack = { shareTrack(context, it) },
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                     )
@@ -647,6 +657,44 @@ fun HidaraRootScreen(
                 onBandLevelChange = viewModel::setEqualizerBand,
                 onBassBoostChange = viewModel::setBassBoost,
                 onPlaybackSpeedChange = { viewModel.playbackController.setPlaybackSpeed(it) },
+            )
+        }
+
+        // Bus / Train Destination Stop Alarm Bottom Sheet
+        if (showCommuteAlarmSheet) {
+            CommuteStopAlarmSheet(
+                state = commuteAlarmState,
+                onDismiss = { showCommuteAlarmSheet = false },
+                onSearchQueryChange = viewModel.commuteAlarmManager::onSearchQueryChanged,
+                onSubmitSearch = viewModel.commuteAlarmManager::submitSearchImmediately,
+                onSelectStop = viewModel.commuteAlarmManager::selectStop,
+                onRemoveRecentStop = viewModel.commuteAlarmManager::removeRecentStop,
+                onPinCurrentLocation = viewModel.commuteAlarmManager::pinCurrentLocationAsStop,
+                onRadiusChange = viewModel.commuteAlarmManager::setTriggerRadiusMeters,
+                onLanguageChange = viewModel.commuteAlarmManager::setVoiceLanguage,
+                onTestVoice = viewModel.commuteAlarmManager::testVoiceAlert,
+                onStartAlarm = {
+                    val started = viewModel.commuteAlarmManager.startAlarm()
+                    if (started) {
+                        val stopName = commuteAlarmState.targetStop?.name ?: "your stop"
+                        viewModel.showUserMessage("Stop Alarm active for $stopName (${commuteAlarmState.triggerRadiusMeters}m)")
+                    }
+                },
+                onStopAlarm = {
+                    viewModel.commuteAlarmManager.stopAlarm()
+                    viewModel.showUserMessage("Stop Alarm turned off")
+                },
+            )
+        }
+
+        // High-visibility Arrival Dialog when commuter reaches within alert distance
+        val arrivedStop = commuteAlarmState.targetStop
+        if (commuteAlarmState.hasArrived && arrivedStop != null) {
+            CommuteArrivalDialog(
+                stopName = arrivedStop.name,
+                radiusMeters = commuteAlarmState.triggerRadiusMeters,
+                onReplayVoice = viewModel.commuteAlarmManager::replayArrivalVoice,
+                onDismiss = viewModel.commuteAlarmManager::dismissArrival,
             )
         }
 

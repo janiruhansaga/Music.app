@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.commute.CommuteAlarmManager
+import com.example.commute.CommuteAlarmState
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.preferences.AudioQuality
@@ -89,12 +91,14 @@ class MainViewModel @Inject constructor(
     private val repository: MusicRepository,
     val playbackController: PlaybackController,
     val audioEffectsController: AudioEffectsController,
+    val commuteAlarmManager: CommuteAlarmManager,
     private val preferencesRepository: AppPreferencesRepository,
     private val appUpdateChecker: AppUpdateChecker,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
+    val commuteAlarmState: StateFlow<CommuteAlarmState> = commuteAlarmManager.state
 
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.preferences
         .stateIn(

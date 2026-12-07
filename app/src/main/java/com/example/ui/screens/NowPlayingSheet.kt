@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
@@ -91,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.example.R
+import com.example.commute.CommuteAlarmState
+import com.example.commute.formatCommuteDistanceCompact
 import com.example.data.lyrics.LrcParser
 import com.example.domain.model.LyricLine
 import com.example.domain.model.LyricsState
@@ -115,6 +118,7 @@ private enum class NowPlayingTab(val labelRes: Int) {
 fun NowPlayingSheet(
     playbackState: PlaybackUiState,
     lyricsState: LyricsState,
+    commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
     isDownloaded: Boolean,
@@ -134,6 +138,7 @@ fun NowPlayingSheet(
     onImportLocalLrc: (Uri) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenCommuteAlarm: () -> Unit,
     onShareTrack: (Track) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -264,6 +269,7 @@ fun NowPlayingSheet(
                     NowPlayingTab.PLAYER -> PlayerMainBody(
                         track = track,
                         playbackState = playbackState,
+                        commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = isFavorite,
                         isDownloaded = isDownloaded,
@@ -277,6 +283,7 @@ fun NowPlayingSheet(
                         onToggleDownload = { onToggleDownload(track) },
                         onOpenSleepTimer = onOpenSleepTimer,
                         onOpenEqualizer = onOpenEqualizer,
+                        onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = { onShareTrack(track) },
                     )
 
@@ -311,6 +318,7 @@ fun NowPlayingSheet(
 private fun PlayerMainBody(
     track: Track,
     playbackState: PlaybackUiState,
+    commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
     isDownloaded: Boolean,
@@ -324,6 +332,7 @@ private fun PlayerMainBody(
     onToggleDownload: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
@@ -379,6 +388,7 @@ private fun PlayerMainBody(
                     PlayerControlsStack(
                         track = track,
                         playbackState = playbackState,
+                        commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = isFavorite,
                         isDownloaded = isDownloaded,
@@ -402,6 +412,7 @@ private fun PlayerMainBody(
                         onToggleDownload = onToggleDownload,
                         onOpenSleepTimer = onOpenSleepTimer,
                         onOpenEqualizer = onOpenEqualizer,
+                        onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = onShareTrack,
                     )
                 }
@@ -444,6 +455,7 @@ private fun PlayerMainBody(
                 PlayerControlsStack(
                     track = track,
                     playbackState = playbackState,
+                    commuteAlarmState = commuteAlarmState,
                     paletteColors = paletteColors,
                     isFavorite = isFavorite,
                     isDownloaded = isDownloaded,
@@ -467,6 +479,7 @@ private fun PlayerMainBody(
                     onToggleDownload = onToggleDownload,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onOpenEqualizer = onOpenEqualizer,
+                    onOpenCommuteAlarm = onOpenCommuteAlarm,
                     onShareTrack = onShareTrack,
                 )
             }
@@ -478,6 +491,7 @@ private fun PlayerMainBody(
 private fun PlayerControlsStack(
     track: Track,
     playbackState: PlaybackUiState,
+    commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
     isDownloaded: Boolean,
@@ -495,6 +509,7 @@ private fun PlayerControlsStack(
     onToggleDownload: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -694,8 +709,9 @@ private fun PlayerControlsStack(
             }
         }
 
-        // Utility Row: Sleep Timer, Equalizer/Speed, Share
+        // Utility Row: Stop Alarm, Sleep Timer, Equalizer/Speed, Share
         val glassEnabled = LocalGlassUiEnabled.current
+        val commuteActive = commuteAlarmState.isActive
         val timerActive = playbackState.sleepTimerRemainingMs != null || playbackState.sleepTimerEndOfTrack
         val speedModified = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.01f
         val pillShape = RoundedCornerShape(22.dp)
@@ -703,9 +719,59 @@ private fun PlayerControlsStack(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Surface(
+                onClick = onOpenCommuteAlarm,
+                shape = pillShape,
+                color = if (glassEnabled) {
+                    Color.Transparent
+                } else if (commuteActive) {
+                    EmeraldSuccess.copy(alpha = 0.28f)
+                } else {
+                    Color.White.copy(alpha = 0.10f)
+                },
+                modifier = Modifier
+                    .then(
+                        if (glassEnabled) {
+                            Modifier.liquidGlass(
+                                shape = pillShape,
+                                strong = commuteActive,
+                                accentTint = if (commuteActive) EmeraldSuccess else null,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .testTag("player_commute_alarm_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DirectionsBus,
+                        contentDescription = stringResource(R.string.commute_title),
+                        tint = if (commuteActive) EmeraldSuccess else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (commuteActive) {
+                            commuteAlarmState.currentDistanceMeters
+                                ?.let { formatCommuteDistanceCompact(it) } ?: "GPS"
+                        } else {
+                            "Stop"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = if (commuteActive) MonoFontFamily else OutfitFontFamily,
+                        color = if (commuteActive) EmeraldSuccess else Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+
             Surface(
                 onClick = onOpenSleepTimer,
                 shape = pillShape,
@@ -731,9 +797,9 @@ private fun PlayerControlsStack(
                     .testTag("player_sleep_timer_button"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Bedtime,
@@ -780,9 +846,9 @@ private fun PlayerControlsStack(
                     .testTag("player_equalizer_button"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Equalizer,
@@ -791,7 +857,7 @@ private fun PlayerControlsStack(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = if (speedModified) "${playbackState.playbackSpeed}x • EQ" else "EQ & Speed",
+                        text = if (speedModified) "${playbackState.playbackSpeed}x" else "EQ",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.85f),
                         maxLines = 1,
@@ -808,9 +874,9 @@ private fun PlayerControlsStack(
                     .testTag("player_share_button"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,

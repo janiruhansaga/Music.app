@@ -29,6 +29,8 @@ data class UserPreferences(
     val updateFeedUrl: String = "",
     val glassUiEnabled: Boolean = false,
     val guestModeEnabled: Boolean = false,
+    val recentCommuteStopsJson: String = "",
+    val commuteVoiceLanguage: String = "BOTH",
 )
 
 @Singleton
@@ -46,6 +48,8 @@ class AppPreferencesRepository @Inject constructor(
             updateFeedUrl = prefs[KEY_UPDATE_FEED_URL] ?: "",
             glassUiEnabled = prefs[KEY_GLASS_UI] ?: false,
             guestModeEnabled = prefs[KEY_GUEST_MODE] ?: false,
+            recentCommuteStopsJson = prefs[KEY_RECENT_COMMUTE_STOPS] ?: "",
+            commuteVoiceLanguage = prefs[KEY_COMMUTE_VOICE_LANGUAGE] ?: "BOTH",
         )
     }
 
@@ -81,6 +85,14 @@ class AppPreferencesRepository @Inject constructor(
         context.hidaraDataStore.edit { it[KEY_GUEST_MODE] = enabled }
     }
 
+    suspend fun setRecentCommuteStopsJson(json: String) {
+        context.hidaraDataStore.edit { it[KEY_RECENT_COMMUTE_STOPS] = json }
+    }
+
+    suspend fun setCommuteVoiceLanguage(language: String) {
+        context.hidaraDataStore.edit { it[KEY_COMMUTE_VOICE_LANGUAGE] = language }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -90,5 +102,7 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         private val KEY_GLASS_UI = booleanPreferencesKey("glass_ui_enabled")
         private val KEY_GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
+        private val KEY_RECENT_COMMUTE_STOPS = stringPreferencesKey("recent_commute_stops_json")
+        private val KEY_COMMUTE_VOICE_LANGUAGE = stringPreferencesKey("commute_voice_language")
     }
 }

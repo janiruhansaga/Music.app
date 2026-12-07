@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.hidaramusic.vqmtxr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.4.3"
+    versionCode = 10
+    versionName = "1.5.0"
 
     val builtInUpdateFeed = (System.getenv("UPDATE_FEED_URL")
       ?: "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json").replace("\"", "")
@@ -156,11 +156,13 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
 
+  // Location tracking for Bus/Train Stop Alarm
+  implementation(libs.play.services.location)
+
   // Unused dependencies kept commented for APK size optimization:
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
-  // implementation(libs.play.services.location)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
