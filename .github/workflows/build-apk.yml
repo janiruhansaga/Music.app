@@ -85,7 +85,7 @@ jobs:
                       os.remove("debug.keystore")
 
           if not os.path.exists("debug.keystore"):
-              print("::warning::Generating temporary debug.keystore — set valid DEBUG_KEYSTORE_BASE64 in GitHub Secrets for in-place updates.")
+              print("::warning::Generating temporary debug.keystore — set valid DEBUG_KEYSTORE_BASE64 in GitHub Secrets for in-place updates and Google Sign-In.")
               subprocess.run(
                   [
                       "keytool", "-genkeypair", "-v",
@@ -100,6 +100,14 @@ jobs:
                   ],
                   check=True,
               )
+
+          info = subprocess.check_output(
+              ["keytool", "-list", "-v", "-keystore", "debug.keystore", "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android"],
+              text=True,
+          )
+          for line in info.splitlines():
+              if "SHA1:" in line or "SHA256:" in line:
+                  print("SIGNING_CERT:", line.strip())
           PY
 
       - name: Set up Gradle 9.3.1

@@ -232,6 +232,7 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
+                        isCheckingAutoSignIn = false
                         isSigningIn = true
                         onGoogleSignInClicked(
                             context = context,
@@ -245,8 +246,16 @@ fun AuthScreen(
                                 errorMessage = msg
                             },
                             scope = scope,
-                            onAuthCancelled = {
+                            onAuthCancelled = { cancelReason ->
                                 isSigningIn = false
+                                val sha1 = getAppSigningSha1(context)
+                                val detail = cancelReason?.takeIf { it.isNotBlank() }
+                                    ?: "Sign-In was cancelled or blocked by Google Play Services."
+                                errorMessage = if (sha1 != null) {
+                                    "$detail\n\nApp SHA-1: $sha1"
+                                } else {
+                                    detail
+                                }
                             },
                         )
                     },
