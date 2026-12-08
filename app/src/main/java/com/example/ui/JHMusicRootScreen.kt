@@ -94,6 +94,7 @@ import com.example.ui.components.ArtistDetailOverlay
 import com.example.ui.components.AudioEffectsBottomSheet
 import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.CommuteArrivalDialog
+import com.example.ui.components.CommuteMapPickerOverlay
 import com.example.ui.components.CommuteStopAlarmSheet
 import com.example.ui.components.CustomLyricsEditorSheet
 import com.example.ui.components.GlassAmbientBackdrop
@@ -217,6 +218,7 @@ fun JHMusicRootScreen(
     val audioEffectsState by viewModel.audioEffectsState.collectAsStateWithLifecycle()
     val spatialAudioState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
     val commuteAlarmState by viewModel.commuteAlarmState.collectAsStateWithLifecycle()
+    val commuteShareOpenEvent by viewModel.commuteAlarmManager.openSheetFromShareEvent.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
@@ -247,8 +249,17 @@ fun JHMusicRootScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showCommuteAlarmSheet by remember { mutableStateOf(false) }
+    var showCommuteMapPicker by remember { mutableStateOf(false) }
     var showManualLyricsSearchSheet by remember { mutableStateOf(false) }
     var showCustomLyricsEditorSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(commuteShareOpenEvent) {
+        if (commuteShareOpenEvent > 0L) {
+            showCommuteMapPicker = false
+            showCommuteAlarmSheet = true
+            viewModel.commuteAlarmManager.consumeOpenSheetFromShareEvent()
+        }
+    }
     var showYouTubeImportDialog by remember { mutableStateOf(false) }
     var showUpdatePopupManual by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
@@ -792,6 +803,33 @@ fun JHMusicRootScreen(
                     )
                 }
 
+                // Full-screen Interactive Google Maps Stop Picker Overlay
+                AnimatedVisibility(
+                    visible = showCommuteMapPicker,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    CommuteMapPickerOverlay(
+                        initialStop = commuteAlarmState.targetStop,
+                        currentUserLat = commuteAlarmState.currentLatitude,
+                        currentUserLng = commuteAlarmState.currentLongitude,
+                        triggerRadiusMeters = commuteAlarmState.triggerRadiusMeters,
+                        onReverseGeocode = viewModel.commuteAlarmManager::reverseGeocodeCoordinates,
+                        onSearchPlaces = viewModel.commuteAlarmManager::searchPlacesDirect,
+                        onRequestCurrentCoordinates = viewModel.commuteAlarmManager::fetchCurrentCoordinates,
+                        onConfirmStop = { pickedStop ->
+                            viewModel.commuteAlarmManager.selectStop(pickedStop)
+                            showCommuteMapPicker = false
+                            showCommuteAlarmSheet = true
+                            viewModel.showUserMessage("Selected stop: ${pickedStop.name}")
+                        },
+                        onDismiss = {
+                            showCommuteMapPicker = false
+                            showCommuteAlarmSheet = true
+                        },
+                    )
+                }
+
                 // App-open Christmas snowfall effect: falls for 4 seconds, then smoothly fades out
                 ChristmasSnowOverlay(
                     holdDurationMs = 4_000L,
@@ -886,6 +924,10 @@ fun JHMusicRootScreen(
                 onSelectStop = viewModel.commuteAlarmManager::selectStop,
                 onRemoveRecentStop = viewModel.commuteAlarmManager::removeRecentStop,
                 onPinCurrentLocation = viewModel.commuteAlarmManager::pinCurrentLocationAsStop,
+                onOpenMapPicker = {
+                    showCommuteAlarmSheet = false
+                    showCommuteMapPicker = true
+                },
                 onRadiusChange = viewModel.commuteAlarmManager::setTriggerRadiusMeters,
                 onLanguageChange = viewModel.commuteAlarmManager::setVoiceLanguage,
                 onTestVoice = viewModel.commuteAlarmManager::testVoiceAlert,

@@ -68,6 +68,9 @@ class CommuteAlarmManager @Inject constructor(
     private val _state = MutableStateFlow(CommuteAlarmState())
     val state: StateFlow<CommuteAlarmState> = _state.asStateFlow()
 
+    private val _openSheetFromShareEvent = MutableStateFlow(0L)
+    val openSheetFromShareEvent: StateFlow<Long> = _openSheetFromShareEvent.asStateFlow()
+
     private var searchJob: Job? = null
     private var locationCallback: LocationCallback? = null
     private var fallbackLocationListener: LocationListener? = null
@@ -223,6 +226,68 @@ class CommuteAlarmManager @Inject constructor(
                     currentLatitude = location.latitude,
                     currentLongitude = location.longitude,
                 )
+            }
+        }
+    }
+
+    suspend fun reverseGeocodeCoordinates(latitude: Double, longitude: Double): CommuteStop {
+        return placeSearchClient.reverseGeocodeStop(latitude, longitude)
+    }
+
+    suspend fun searchPlacesDirect(query: String): List<CommuteStop> {
+        return placeSearchClient.searchPlaces(query)
+    }
+
+    suspend fun fetchCurrentCoordinates(): Pair<Double, Double>? {
+        val loc = fetchSingleBestLocation() ?: return null
+        _state.update {
+            it.copy(
+                currentLatitude = loc.latitude,
+                currentLongitude = loc.longitude,
+            )
+        }
+        return loc.latitude to loc.longitude
+    }
+
+    fun consumeOpenSheetFromShareEvent() {
+        _openSheetFromShareEvent.value = 0L
+    }
+
+    /**
+     * Handles a location shared directly from the official Google Maps app via Android Share sheet
+     * (e.g. `https://maps.app.goo.gl/...` or `geo:lat,lng`), resolves coordinates & stop name,
+     * pre-selects the stop, and requests opening the Stop Alarm bottom sheet.
+     */
+    fun handleIncomingGoogleMapsShare(sharedText: String) {
+        val trimmed = sharedText.trim()
+        if (trimmed.isBlank()) return
+        _openSheetFromShareEvent.value = System.currentTimeMillis()
+        scope.launch {
+            _state.update {
+                it.copy(
+                    isSearching = true,
+                    searchError = null,
+                    searchQuery = trimmed.lineSequence().firstOrNull().orEmpty().take(80),
+                )
+            }
+            val resolved = runCatching { placeSearchClient.resolveSharedMapsText(trimmed) }.getOrNull()
+            if (resolved != null) {
+                _state.update {
+                    it.copy(
+                        targetStop = resolved,
+                        searchQuery = resolved.name,
+                        searchResults = emptyList(),
+                        isSearching = false,
+                        searchError = null,
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        isSearching = false,
+                        searchError = "Could not read coordinates from that Google Maps link. Try picking directly on the map!",
+                    )
+                }
             }
         }
     }

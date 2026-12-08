@@ -187,4 +187,6 @@
     <string name="commute_arrived_title">Approaching Your Stop!</string>
     <string name="commute_arrived_dismiss">I\'m Ready — Dismiss</string>
     <string name="commute_arrived_replay">Replay Voice</string>
+    <string name="commute_pick_on_map">Pick on Google Map</string>
+    <string name="commute_confirm_map_stop">Confirm Stop Location</string>
 </resources>

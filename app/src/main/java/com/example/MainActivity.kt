@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -16,6 +17,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.commute.CommuteAlarmManager
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.ui.JHMusicRootScreen
 import com.example.ui.auth.AuthScreen
@@ -34,15 +36,34 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var preferencesRepository: AppPreferencesRepository
 
+    @Inject
+    lateinit var commuteAlarmManager: CommuteAlarmManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        handleIncomingShareIntent(intent)
         setContent {
             JHMusicTheme(darkTheme = true) {
                 JHMusicAppGate(preferencesRepository = preferencesRepository)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (sharedText.isNotBlank()) {
+                commuteAlarmManager.handleIncomingGoogleMapsShare(sharedText)
             }
         }
     }

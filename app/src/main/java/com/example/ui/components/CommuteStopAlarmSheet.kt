@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -109,6 +110,7 @@ fun CommuteStopAlarmSheet(
     onSelectStop: (CommuteStop) -> Unit,
     onRemoveRecentStop: (CommuteStop) -> Unit,
     onPinCurrentLocation: () -> Unit,
+    onOpenMapPicker: () -> Unit,
     onRadiusChange: (Int) -> Unit,
     onLanguageChange: (VoiceAlertLanguage) -> Unit,
     onTestVoice: () -> Unit,
@@ -333,16 +335,40 @@ fun CommuteStopAlarmSheet(
                         .testTag("commute_search_input"),
                 )
 
-                // Quick action: Pin Current Location
+                // Quick actions: Pick on Google Map & Pin Current Location
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Button(
+                        onClick = onOpenMapPicker,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("commute_pick_on_map_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Map,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.commute_pick_on_map),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
                     FilledTonalButton(
                         onClick = { requestLocationAndRun(onPinCurrentLocation) },
                         enabled = !state.isPinningCurrentLocation,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .minimumInteractiveComponentSize()
                             .testTag("commute_pin_current_button"),
                     ) {
@@ -351,16 +377,20 @@ fun CommuteStopAlarmSheet(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Finding your location…")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Locating…", maxLines = 1)
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.MyLocation,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.commute_pin_current))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Pin Here",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

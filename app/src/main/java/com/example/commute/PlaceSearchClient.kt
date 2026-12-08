@@ -31,7 +31,7 @@ class PlaceSearchClient @Inject constructor(
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
 
-        // 1. Check for direct lat/lng coordinates or Google Maps share link
+        // 1. Check for direct lat/lng coordinates or Google Maps share link (including maps.app.goo.gl)
         parseCoordinatesFromText(trimmed)?.let { (lat, lng) ->
             val label = reverseGeocodeName(lat, lng)
             return@withContext listOf(
@@ -42,6 +42,15 @@ class PlaceSearchClient @Inject constructor(
                     longitude = lng,
                 ),
             )
+        }
+        if (trimmed.contains("maps.app.goo.gl", ignoreCase = true) ||
+            trimmed.contains("goo.gl/maps", ignoreCase = true) ||
+            trimmed.contains("google.com/maps", ignoreCase = true) ||
+            trimmed.startsWith("geo:", ignoreCase = true)
+        ) {
+            resolveSharedMapsText(trimmed)?.let { resolved ->
+                return@withContext listOf(resolved)
+            }
         }
 
         // 2. Query OpenStreetMap Nominatim (great coverage for Sri Lankan bus stands & railway stations)
@@ -181,17 +190,78 @@ class PlaceSearchClient @Inject constructor(
         }.getOrNull()
     }
 
+    suspend fun resolveSharedMapsText(sharedText: String): CommuteStop? = withContext(Dispatchers.IO) {
+        val trimmed = sharedText.trim()
+        if (trimmed.isBlank()) return@withContext null
+
+        // 1. Direct coordinates in shared text
+        parseCoordinatesFromText(trimmed)?.let { (lat, lng) ->
+            return@withContext reverseGeocodeStop(lat, lng)
+        }
+
+        // 2. Extract any URL (e.g. https://maps.app.goo.gl/... or https://goo.gl/maps/...) and follow redirects
+        val urlRegex = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+        val foundUrl = urlRegex.find(trimmed)?.value?.trimEnd('.', ',', ')', ']')
+        if (foundUrl != null) {
+            val resolvedUrl = followRedirectUrl(foundUrl)
+            if (resolvedUrl != null) {
+                parseCoordinatesFromText(resolvedUrl)?.let { (lat, lng) ->
+                    return@withContext reverseGeocodeStop(lat, lng)
+                }
+            }
+        }
+
+        // 3. Fallback: search the non-URL place text (Google Maps shares "Place Name\nhttps://maps.app.goo.gl/...")
+        val textWithoutUrls = trimmed.replace(urlRegex, "").trim()
+        if (textWithoutUrls.length >= 2) {
+            val firstLine = textWithoutUrls.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (firstLine.length >= 2) {
+                return@withContext searchPlaces(firstLine).firstOrNull()
+            }
+        }
+        null
+    }
+
+    private fun followRedirectUrl(url: String): String? {
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                )
+                .build()
+            okHttpClient.newCall(request).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                if (parseCoordinatesFromText(finalUrl) != null) {
+                    return@use finalUrl
+                }
+                // Some Google Maps shortlinks embed coordinates in meta/HTML redirect body
+                val bodyPreview = resp.body?.string()?.take(24_000).orEmpty()
+                if (parseCoordinatesFromText(bodyPreview) != null) {
+                    bodyPreview
+                } else {
+                    finalUrl
+                }
+            }
+        }.getOrNull()
+    }
+
     private fun parseCoordinatesFromText(text: String): Pair<Double, Double>? {
         val patterns = listOf(
+            Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)"""),
             Regex("""@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)"""),
-            Regex("""[?&](?:q|ll|destination)=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)"""),
+            Regex("""[?&](?:q|ll|destination|query)=(-?\d{1,2}\.\d+)(?:,|%2C)(-?\d{1,3}\.\d+)"""),
+            Regex("""/search/(-?\d{1,2}\.\d+),\+?(-?\d{1,3}\.\d+)"""),
+            Regex("""geo:(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)"""),
             Regex("""^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$"""),
         )
         for (regex in patterns) {
             val match = regex.find(text) ?: continue
             val lat = match.groupValues[1].toDoubleOrNull() ?: continue
             val lng = match.groupValues[2].toDoubleOrNull() ?: continue
-            if (lat in -90.0..90.0 && lng in -180.0..180.0) {
+            if (lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)) {
                 return lat to lng
             }
         }
