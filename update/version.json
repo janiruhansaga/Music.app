@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 14,
-  "latestVersionName": "1.5.4",
-  "releaseNotes": "JH Music v1.5.4 — New Slowed + Reverb & 8D Spatial Audio (360° surround with live studio controls), plus WhatsApp-style Secure Chat with Biometric/PIN vault lock, friend requests by email, anti-screenshot view-once photos, voice messages, and group chats.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.4/JH-Music-v1.5.4.apk"
+  "latestVersionCode": 15,
+  "latestVersionName": "1.5.5",
+  "releaseNotes": "JH Music v1.5.5 — Upgraded Smart Lyrics with automatic YouTube Music & synced YouTube Captions (CC) fallback for Sinhala & regional songs, Manual Lyrics Search, and Paste/Edit Lyrics with JH Music Community Cloud sharing (plus Slowed + Reverb, 8D Spatial Audio & Secure Chat).",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.5/JH-Music-v1.5.5.apk"
 }
