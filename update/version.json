@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 13,
-  "latestVersionName": "1.5.3",
-  "releaseNotes": "JH Music v1.5.3 — YouTube Music-style Artist Profiles & Library Artists tab, live bass-reactive pulsing artwork & 28-bar beat visualizer matching each song's artwork colors, plus improved stream playback reliability.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.3/JH-Music-v1.5.3.apk"
+  "latestVersionCode": 14,
+  "latestVersionName": "1.5.4",
+  "releaseNotes": "JH Music v1.5.4 — New Slowed + Reverb & 8D Spatial Audio (360° surround with live studio controls), plus WhatsApp-style Secure Chat with Biometric/PIN vault lock, friend requests by email, anti-screenshot view-once photos, voice messages, and group chats.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.4/JH-Music-v1.5.4.apk"
 }
