@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -100,6 +101,7 @@ import com.example.domain.model.LyricsState
 import com.example.domain.model.Track
 import com.example.player.AudioBeatState
 import com.example.player.PlaybackUiState
+import com.example.player.SpatialAudioState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.BeatReactiveArtwork
 import com.example.ui.components.LiveBeatVisualizerStrip
@@ -121,6 +123,7 @@ private enum class NowPlayingTab(val labelRes: Int) {
 fun NowPlayingSheet(
     playbackState: PlaybackUiState,
     beatState: AudioBeatState,
+    spatialAudioState: SpatialAudioState,
     lyricsState: LyricsState,
     commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
@@ -142,6 +145,8 @@ fun NowPlayingSheet(
     onImportLocalLrc: (Uri) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onToggleSlowedReverb: (Boolean) -> Unit,
+    onToggleAudio8d: (Boolean) -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: (Track) -> Unit,
     onArtistClick: (Track) -> Unit,
@@ -278,6 +283,7 @@ fun NowPlayingSheet(
                         track = track,
                         playbackState = playbackState,
                         beatState = beatState,
+                        spatialAudioState = spatialAudioState,
                         commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = isFavorite,
@@ -292,6 +298,8 @@ fun NowPlayingSheet(
                         onToggleDownload = { onToggleDownload(track) },
                         onOpenSleepTimer = onOpenSleepTimer,
                         onOpenEqualizer = onOpenEqualizer,
+                        onToggleSlowedReverb = onToggleSlowedReverb,
+                        onToggleAudio8d = onToggleAudio8d,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = { onShareTrack(track) },
                         onArtistClick = { onArtistClick(track) },
@@ -329,6 +337,7 @@ private fun PlayerMainBody(
     track: Track,
     playbackState: PlaybackUiState,
     beatState: AudioBeatState,
+    spatialAudioState: SpatialAudioState,
     commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
@@ -343,6 +352,8 @@ private fun PlayerMainBody(
     onToggleDownload: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onToggleSlowedReverb: (Boolean) -> Unit,
+    onToggleAudio8d: (Boolean) -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
     onArtistClick: () -> Unit,
@@ -398,6 +409,7 @@ private fun PlayerMainBody(
                     PlayerControlsStack(
                         track = track,
                         playbackState = playbackState,
+                        spatialAudioState = spatialAudioState,
                         commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = isFavorite,
@@ -422,6 +434,8 @@ private fun PlayerMainBody(
                         onToggleDownload = onToggleDownload,
                         onOpenSleepTimer = onOpenSleepTimer,
                         onOpenEqualizer = onOpenEqualizer,
+                        onToggleSlowedReverb = onToggleSlowedReverb,
+                        onToggleAudio8d = onToggleAudio8d,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = onShareTrack,
                         onArtistClick = onArtistClick,
@@ -462,6 +476,7 @@ private fun PlayerMainBody(
                 PlayerControlsStack(
                     track = track,
                     playbackState = playbackState,
+                    spatialAudioState = spatialAudioState,
                     commuteAlarmState = commuteAlarmState,
                     paletteColors = paletteColors,
                     isFavorite = isFavorite,
@@ -486,6 +501,8 @@ private fun PlayerMainBody(
                     onToggleDownload = onToggleDownload,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onOpenEqualizer = onOpenEqualizer,
+                    onToggleSlowedReverb = onToggleSlowedReverb,
+                    onToggleAudio8d = onToggleAudio8d,
                     onOpenCommuteAlarm = onOpenCommuteAlarm,
                     onShareTrack = onShareTrack,
                     onArtistClick = onArtistClick,
@@ -499,6 +516,7 @@ private fun PlayerMainBody(
 private fun PlayerControlsStack(
     track: Track,
     playbackState: PlaybackUiState,
+    spatialAudioState: SpatialAudioState,
     commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
@@ -517,6 +535,8 @@ private fun PlayerControlsStack(
     onToggleDownload: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onToggleSlowedReverb: (Boolean) -> Unit,
+    onToggleAudio8d: (Boolean) -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
     onArtistClick: () -> Unit,
@@ -723,16 +743,120 @@ private fun PlayerControlsStack(
             }
         }
 
-        // Utility Row: Stop Alarm, Sleep Timer, Equalizer/Speed, Share
+        // 1-Tap Audio Vibe Bar: Slowed + Reverb & 8D Spatial Audio
         val glassEnabled = LocalGlassUiEnabled.current
-        val commuteActive = commuteAlarmState.isActive
-        val timerActive = playbackState.sleepTimerRemainingMs != null || playbackState.sleepTimerEndOfTrack
-        val speedModified = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.01f
+        val slowedActive = spatialAudioState.slowedReverbEnabled
+        val audio8dActive = spatialAudioState.audio8dEnabled
+        val slowedViolet = Color(0xFFA855F7)
+        val spatialCyan = Color(0xFF06B6D4)
         val pillShape = RoundedCornerShape(22.dp)
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .padding(top = 2.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = { onToggleSlowedReverb(!slowedActive) },
+                shape = pillShape,
+                color = if (glassEnabled) {
+                    Color.Transparent
+                } else if (slowedActive) {
+                    slowedViolet.copy(alpha = 0.32f)
+                } else {
+                    Color.White.copy(alpha = 0.10f)
+                },
+                modifier = Modifier
+                    .then(
+                        if (glassEnabled) {
+                            Modifier.liquidGlass(
+                                shape = pillShape,
+                                strong = slowedActive,
+                                accentTint = if (slowedActive) slowedViolet else null,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .testTag("player_slowed_reverb_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = stringResource(R.string.audio_fx_slowed_reverb),
+                        tint = if (slowedActive) Color(0xFFE9D5FF) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (slowedActive) "Slowed+Reverb ON" else "Slowed + Reverb",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (slowedActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (slowedActive) Color.White else Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Surface(
+                onClick = { onToggleAudio8d(!audio8dActive) },
+                shape = pillShape,
+                color = if (glassEnabled) {
+                    Color.Transparent
+                } else if (audio8dActive) {
+                    spatialCyan.copy(alpha = 0.32f)
+                } else {
+                    Color.White.copy(alpha = 0.10f)
+                },
+                modifier = Modifier
+                    .then(
+                        if (glassEnabled) {
+                            Modifier.liquidGlass(
+                                shape = pillShape,
+                                strong = audio8dActive,
+                                accentTint = if (audio8dActive) spatialCyan else null,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .testTag("player_8d_audio_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SurroundSound,
+                        contentDescription = stringResource(R.string.audio_fx_8d_spatial),
+                        tint = if (audio8dActive) Color(0xFFA5F3FC) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (audio8dActive) "8D Audio ON" else "8D Audio",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (audio8dActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (audio8dActive) Color.White else Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Utility Row: Stop Alarm, Sleep Timer, Equalizer/Speed, Share
+        val commuteActive = commuteAlarmState.isActive
+        val timerActive = playbackState.sleepTimerRemainingMs != null || playbackState.sleepTimerEndOfTrack
+        val speedModified = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.01f
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {

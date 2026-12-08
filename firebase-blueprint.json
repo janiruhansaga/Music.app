@@ -140,6 +140,338 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChatUser": {
+      "title": "ChatUser",
+      "description": "Discoverable JH Music chat directory entry so users can find and add friends by email.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in chat directory (1 to 100 chars)."
+        },
+        "emailLower": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase email address used to search and add friends (3 to 254 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional profile photo URL (max 500 chars)."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether this user appears in the JH Music friend directory."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "emailLower",
+        "discoverable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request required before two JH Music users can chat directly.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "description": "Sender UID."
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Recipient UID."
+        },
+        "fromName": {
+          "type": "string",
+          "description": "Sender display name."
+        },
+        "fromEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Sender email."
+        },
+        "fromPhotoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional sender photo URL."
+        },
+        "toName": {
+          "type": "string",
+          "description": "Recipient display name."
+        },
+        "toEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Recipient email."
+        },
+        "toPhotoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional recipient photo URL."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Exactly 2 UIDs [fromUid, toUid] for rule-enforced participant queries."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Current status of the friend request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "fromUid",
+        "toUid",
+        "fromName",
+        "fromEmail",
+        "toName",
+        "toEmail",
+        "participantUids",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted mutual friendship unlocking direct chat and group invitations.",
+      "type": "object",
+      "properties": {
+        "userAId": {
+          "type": "string",
+          "description": "Lexicographically smaller UID."
+        },
+        "userAName": {
+          "type": "string",
+          "description": "Display name of user A."
+        },
+        "userAEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of user A."
+        },
+        "userAPhotoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional photo URL of user A."
+        },
+        "userBId": {
+          "type": "string",
+          "description": "Lexicographically larger UID."
+        },
+        "userBName": {
+          "type": "string",
+          "description": "Display name of user B."
+        },
+        "userBEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of user B."
+        },
+        "userBPhotoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional photo URL of user B."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Sorted pair [userAId, userBId]."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the recipient who accepted the friend request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userAId",
+        "userAName",
+        "userAEmail",
+        "userBId",
+        "userBName",
+        "userBEmail",
+        "memberUids",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct 1-on-1 chat (gated by accepted friendship) or Group Chat room.",
+      "type": "object",
+      "properties": {
+        "groupChat": {
+          "type": "boolean",
+          "description": "True for group chats, false for 1-on-1 direct chats."
+        },
+        "name": {
+          "type": "string",
+          "description": "Group name or DM title (1 to 100 chars)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of room creator."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of member UIDs (2 to 30)."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Map of UID to display name for fast UI rendering."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview text of last message (max 300 chars)."
+        },
+        "lastMessageType": {
+          "type": "string",
+          "enum": ["text", "photo", "one_time_photo", "voice", "system"],
+          "description": "Type of last message."
+        },
+        "lastSenderId": {
+          "type": "string",
+          "description": "UID of last sender (or empty)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "groupChat",
+        "name",
+        "createdBy",
+        "memberUids",
+        "lastMessageText",
+        "lastMessageType",
+        "lastSenderId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Encrypted-in-transit chat message supporting text, standard photos, view-once auto-wiping photos, and voice notes.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent chat room ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized room member UIDs for fast flat security rule evaluation."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "photo", "one_time_photo", "voice"],
+          "description": "Message payload type."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text or photo caption (max 2000 chars)."
+        },
+        "mediaBase64": {
+          "type": "string",
+          "description": "Compressed JPEG or AAC Base64 payload (max 400000 chars; wiped to empty string once a view-once photo is opened)."
+        },
+        "mediaDurationMs": {
+          "type": "integer",
+          "description": "Voice message duration in milliseconds (0 to 60000)."
+        },
+        "oneTime": {
+          "type": "boolean",
+          "description": "True when the photo is View-Once and screenshot-protected."
+        },
+        "consumed": {
+          "type": "boolean",
+          "description": "True once a View-Once photo has been opened and wiped."
+        },
+        "viewedBy": {
+          "type": "array",
+          "description": "UIDs that opened the View-Once photo (max 30)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomId",
+        "senderId",
+        "senderName",
+        "memberUids",
+        "type",
+        "text",
+        "mediaBase64",
+        "mediaDurationMs",
+        "oneTime",
+        "consumed",
+        "viewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -160,6 +492,36 @@
         "$ref": "#/entities/CloudPlaylist"
       },
       "description": "User's cloud-synced playlist metadata."
+    },
+    "/chat_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ChatUser"
+      },
+      "description": "Discoverable JH Music chat directory profiles for finding friends by email."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/FriendRequest"
+      },
+      "description": "Pending, accepted, or declined friend requests between users."
+    },
+    "/friendships/{pairId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Accepted mutual friendships unlocking 1-on-1 chat and group invites."
+    },
+    "/chat_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/ChatRoom"
+      },
+      "description": "Direct 1-on-1 and Group chat rooms."
+    },
+    "/chat_rooms/{roomId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Real-time text, photo, view-once photo, and voice messages inside a chat room."
     }
   }
 }

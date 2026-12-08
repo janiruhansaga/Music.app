@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -382,8 +383,15 @@ class PlaybackController @Inject constructor(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
-        mediaController?.setPlaybackSpeed(clamped)
+        mediaController?.setPlaybackParameters(PlaybackParameters(clamped, 1.0f))
         _state.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun setPlaybackParameters(speed: Float, pitch: Float) {
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+        val clampedPitch = pitch.coerceIn(0.5f, 2.0f)
+        mediaController?.setPlaybackParameters(PlaybackParameters(clampedSpeed, clampedPitch))
+        _state.update { it.copy(playbackSpeed = clampedSpeed) }
     }
 
     // MARK: - Sleep Timer

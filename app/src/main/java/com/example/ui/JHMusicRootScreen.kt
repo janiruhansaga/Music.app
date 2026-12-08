@@ -24,11 +24,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -110,6 +112,13 @@ import com.example.ui.util.rememberDynamicAlbumColors
 import com.example.ui.viewmodel.CloudLibraryViewModel
 import com.example.ui.viewmodel.CloudUiState
 import com.example.ui.viewmodel.MainViewModel
+import com.example.chat.ChatLockManager
+import com.example.chat.ChatRepository
+import com.example.chat.ChatViewModel
+import com.example.ui.screens.chat.ChatRoomScreen
+import com.example.ui.screens.chat.GuestChatSignInPrompt
+import com.example.ui.screens.chat.OneTimePhotoViewer
+import com.example.ui.screens.chat.SecureChatTabContent
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.serialization.Serializable
@@ -122,6 +131,9 @@ data object SearchRoute
 
 @Serializable
 data object LibraryRoute
+
+@Serializable
+data object ChatRoute
 
 @Serializable
 data object SettingsRoute
@@ -159,6 +171,31 @@ fun JHMusicRootScreen(
         null
     }
 
+    val chatViewModel: ChatViewModel? = if (currentUser != null) {
+        val currentUserId = currentUser.uid
+        viewModel(
+            key = "chat_$currentUserId",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    ChatViewModel(
+                        appContext = app.applicationContext,
+                        repository = ChatRepository(db),
+                        lockManager = ChatLockManager(app.applicationContext),
+                        currentUserId = currentUserId,
+                        initialFirebaseUser = currentUser,
+                    )
+                }
+            },
+        )
+    } else {
+        null
+    }
+
     val navController = rememberNavController()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -172,6 +209,7 @@ fun JHMusicRootScreen(
     val userPreferences by viewModel.userPreferences.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val audioEffectsState by viewModel.audioEffectsState.collectAsStateWithLifecycle()
+    val spatialAudioState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
     val commuteAlarmState by viewModel.commuteAlarmState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -251,6 +289,29 @@ fun JHMusicRootScreen(
         }
     }
 
+    val chatUiState = if (chatViewModel != null) {
+        chatViewModel.uiState.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val chatRooms = if (chatViewModel != null) {
+        chatViewModel.chatRooms.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+    val chatMessages = if (chatViewModel != null) {
+        chatViewModel.activeMessages.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+
+    LaunchedEffect(chatUiState?.statusMessage) {
+        chatUiState?.statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            chatViewModel?.clearStatusMessage()
+        }
+    }
+
     val paletteColors = rememberDynamicAlbumColors(playbackState.currentTrack?.thumbnailUrl)
     val glassEnabled = userPreferences.glassUiEnabled
 
@@ -259,6 +320,7 @@ fun JHMusicRootScreen(
             TopLevelDestination(HomeRoute, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
             TopLevelDestination(SearchRoute, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
             TopLevelDestination(LibraryRoute, R.string.nav_library, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
+            TopLevelDestination(ChatRoute, R.string.nav_chat, Icons.Rounded.Forum, Icons.Outlined.Forum, "nav_chat"),
             TopLevelDestination(SettingsRoute, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
         )
     }
@@ -458,6 +520,45 @@ fun JHMusicRootScreen(
                                     )
                                 }
 
+                                composable<ChatRoute> {
+                                    if (chatViewModel != null) {
+                                        SecureChatTabContent(chatViewModel = chatViewModel)
+                                    } else {
+                                        GuestChatSignInPrompt(
+                                            isSigningIn = isSigningInFromSettings,
+                                            errorMessage = settingsAuthError,
+                                            onSignInWithGoogle = {
+                                                if (!isSigningInFromSettings) {
+                                                    isSigningInFromSettings = true
+                                                    settingsAuthError = null
+                                                    onGoogleSignInClicked(
+                                                        context = context,
+                                                        credentialManager = credentialManager,
+                                                        onAuthSuccess = {
+                                                            isSigningInFromSettings = false
+                                                            settingsAuthError = null
+                                                            viewModel.showUserMessage("Signed in with Google")
+                                                        },
+                                                        onAuthError = { msg ->
+                                                            isSigningInFromSettings = false
+                                                            settingsAuthError = msg
+                                                        },
+                                                        onAuthCancelled = { reason ->
+                                                            isSigningInFromSettings = false
+                                                            if (!reason.isNullOrBlank() &&
+                                                                !reason.contains("cancel", ignoreCase = true)
+                                                            ) {
+                                                                settingsAuthError = reason
+                                                            }
+                                                        },
+                                                        scope = coroutineScope,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+
                                 composable<SettingsRoute> {
                                     SettingsScreen(
                                         preferences = userPreferences,
@@ -562,6 +663,7 @@ fun JHMusicRootScreen(
                     NowPlayingSheet(
                         playbackState = playbackState,
                         beatState = beatState,
+                        spatialAudioState = spatialAudioState,
                         lyricsState = lyricsState,
                         commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
@@ -587,6 +689,8 @@ fun JHMusicRootScreen(
                         onImportLocalLrc = viewModel::importLocalLrc,
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenEqualizer = { showEqualizerSheet = true },
+                        onToggleSlowedReverb = viewModel::toggleSlowedReverb,
+                        onToggleAudio8d = viewModel::toggleAudio8d,
                         onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                         onShareTrack = { shareTrack(context, it) },
                         onArtistClick = { track ->
@@ -613,6 +717,63 @@ fun JHMusicRootScreen(
                         onPlayQueue = viewModel::playQueue,
                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                         onTrackMoreClick = { optionsTrack = it },
+                    )
+                }
+
+                // Full-screen Secure Chat Room Overlay (active when a conversation is opened)
+                val activeChatRoom = if (chatViewModel != null && chatUiState != null && chatUiState.isUnlocked && chatUiState.activeRoomId != null) {
+                    chatRooms.firstOrNull { it.id == chatUiState.activeRoomId } ?: chatUiState.activeRoomFallback
+                } else {
+                    null
+                }
+                AnimatedVisibility(
+                    visible = activeChatRoom != null && chatViewModel != null && chatUiState != null,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    val room = activeChatRoom
+                    val vm = chatViewModel
+                    val st = chatUiState
+                    if (room != null && vm != null && st != null) {
+                        ChatRoomScreen(
+                            room = room,
+                            currentUserId = vm.currentUserId,
+                            messages = chatMessages,
+                            isSendingMedia = st.isSendingMedia,
+                            isRecordingVoice = st.isRecordingVoice,
+                            recordingElapsedMs = st.recordingElapsedMs,
+                            playingVoiceMessageId = st.playingVoiceMessageId,
+                            playingVoiceProgress = st.playingVoiceProgress,
+                            onBack = vm::closeActiveRoom,
+                            onLockNow = vm::lockVaultNow,
+                            onPauseMusicForVoice = {
+                                if (playbackState.isPlaying) {
+                                    viewModel.playbackController.togglePlayPause()
+                                }
+                            },
+                            onSendText = { text -> vm.sendTextMessage(room, text) },
+                            onSendPhoto = { uri, oneTime, caption ->
+                                vm.sendPhotoFromPicker(room, uri, oneTime, caption)
+                            },
+                            onStartVoiceRecording = { vm.startVoiceRecording(room) },
+                            onStopAndSendVoiceRecording = { vm.stopAndSendVoiceRecording(room) },
+                            onCancelVoiceRecording = vm::cancelVoiceRecording,
+                            onToggleVoicePlayback = vm::toggleVoicePlayback,
+                            onOpenOneTimePhoto = vm::openOneTimePhoto,
+                        )
+                    }
+                }
+
+                // Full-screen Screenshot-Blocked View-Once Photo Viewer (FLAG_SECURE enforced)
+                val viewingOneTimePhoto = if (chatViewModel != null && chatUiState?.isUnlocked == true) {
+                    chatUiState.activeOneTimePhoto
+                } else {
+                    null
+                }
+                if (viewingOneTimePhoto != null && chatViewModel != null) {
+                    OneTimePhotoViewer(
+                        message = viewingOneTimePhoto,
+                        onCloseAndConsume = chatViewModel::dismissAndConsumeOneTimePhoto,
                     )
                 }
 
@@ -680,17 +841,23 @@ fun JHMusicRootScreen(
             )
         }
 
-        // Equalizer, Bass Boost & Playback Speed Bottom Sheet
+        // Equalizer, Slowed+Reverb, 8D Spatial Audio, Bass Boost & Playback Speed Bottom Sheet
         if (showEqualizerSheet) {
             AudioEffectsBottomSheet(
                 audioEffectsState = audioEffectsState,
+                spatialAudioState = spatialAudioState,
                 playbackSpeed = playbackState.playbackSpeed,
                 onDismiss = { showEqualizerSheet = false },
                 onToggleEqualizer = viewModel::setEqualizerEnabled,
                 onSelectPreset = viewModel::applyEqualizerPreset,
                 onBandLevelChange = viewModel::setEqualizerBand,
                 onBassBoostChange = viewModel::setBassBoost,
-                onPlaybackSpeedChange = { viewModel.playbackController.setPlaybackSpeed(it) },
+                onPlaybackSpeedChange = viewModel::setNormalPlaybackSpeed,
+                onToggleSlowedReverb = viewModel::toggleSlowedReverb,
+                onSlowedSpeedChange = viewModel::setSlowedSpeed,
+                onReverbAmountChange = viewModel::setReverbAmount,
+                onToggleAudio8d = viewModel::toggleAudio8d,
+                onAudio8dSpeedChange = viewModel::setAudio8dSpeed,
             )
         }
 

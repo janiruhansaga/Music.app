@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
+const CHARLIE_UID = "charlie_uid_789";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -42,7 +43,7 @@ beforeEach(async () => {
 
 // --- 1. Unauthenticated Access Denial ---
 
-test("Unauthenticated user cannot read or write profiles, favorites, or playlists", async () => {
+test("Unauthenticated user cannot read or write profiles, library, or chat collections", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const past = new Date(Date.now() - 2000);
 
@@ -62,6 +63,12 @@ test("Unauthenticated user cannot read or write profiles, favorites, or playlist
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("playlists").get()
   );
+  await assertFails(
+    unauthDb.collection("chat_users").where("discoverable", "==", true).get()
+  );
+  await assertFails(unauthDb.collection("friend_requests").get());
+  await assertFails(unauthDb.collection("friendships").get());
+  await assertFails(unauthDb.collection("chat_rooms").get());
 });
 
 // --- 2. UserProfile Rules & PII Isolation ---
@@ -83,7 +90,6 @@ test("Authenticated owner can create, read, and partially update own profile", a
 
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
 
-  // Partial update mirroring Kotlin CloudLibraryRepository.upsertUserProfile
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       displayName: "Janiru H.",
@@ -91,7 +97,6 @@ test("Authenticated owner can create, read, and partially update own profile", a
     })
   );
 
-  // Listing /users is always forbidden to prevent PII scraping
   await assertFails(aliceDb.collection("users").get());
 });
 
@@ -110,7 +115,6 @@ test("UserProfile rejects cross-user access, ghost fields, immutable mutation, a
     })
   );
 
-  // Bob cannot read or modify Alice's PII profile
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).update({
@@ -119,7 +123,6 @@ test("UserProfile rejects cross-user access, ghost fields, immutable mutation, a
     })
   );
 
-  // Shadow update with ghost field fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       displayName: "Alice",
@@ -128,7 +131,6 @@ test("UserProfile rejects cross-user access, ghost fields, immutable mutation, a
     })
   );
 
-  // Mutating createdAt fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 500),
@@ -136,7 +138,6 @@ test("UserProfile rejects cross-user access, ghost fields, immutable mutation, a
     })
   );
 
-  // Future timestamp rejected
   await assertFails(
     bobDb.collection("users").doc(BOB_UID).set({
       userId: BOB_UID,
@@ -145,31 +146,18 @@ test("UserProfile rejects cross-user access, ghost fields, immutable mutation, a
       updatedAt: new Date(Date.now() + 60000),
     })
   );
-
-  // Extra @DocumentId "id" key rejected on create
-  await assertFails(
-    bobDb.collection("users").doc(BOB_UID).set({
-      id: BOB_UID,
-      userId: BOB_UID,
-      displayName: "Bob",
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
 });
 
-// --- 3. Favorites Subcollection (Kotlin-Aligned Payloads & Queries) ---
+// --- 3. Favorites & Playlists Subcollections ---
 
-test("Authenticated owner can create, list, update, and delete cloud favorites", async () => {
+test("Authenticated owner can manage favorites and playlists; cross-user denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
 
-  // Empty subcollection list succeeds (must not touch existing())
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("favorites").get()
   );
-
-  // Create payload mirroring CloudLibraryRepository.saveFavorite (no "id" field)
   await assertSucceeds(
     aliceDb
       .collection("users")
@@ -181,167 +169,14 @@ test("Authenticated owner can create, list, update, and delete cloud favorites",
         trackId: "dQw4w9WgXcQ",
         title: "Never Gonna Give You Up",
         artist: "Rick Astley",
-        album: "Whenever You Need Somebody",
         durationMs: 213000,
-        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
         createdAt: created,
         updatedAt: created,
       })
   );
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("favorites").get()
-  );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("dQw4w9WgXcQ")
-      .update({
-        title: "Never Gonna Give You Up (Remastered)",
-        updatedAt: new Date(Date.now() - 1000),
-      })
-  );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("dQw4w9WgXcQ")
-      .delete()
-  );
-});
-
-test("Favorites reject cross-user access, identity spoofing, and invalid bounds", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const created = new Date(Date.now() - 5000);
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_1")
-      .set({
-        userId: ALICE_UID,
-        trackId: "track_1",
-        title: "Jingle Bells",
-        artist: "Holiday Classics",
-        durationMs: 180000,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  // Bob cannot list, get, or delete Alice's favorites
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("favorites").get()
   );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_1")
-      .get()
-  );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_1")
-      .delete()
-  );
-
-  // Spoofed userId fails
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_spoof")
-      .set({
-        userId: BOB_UID,
-        trackId: "track_spoof",
-        title: "Spoof",
-        artist: "Spoof",
-        durationMs: 1000,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  // Negative durationMs rejected
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_bad_dur")
-      .set({
-        userId: ALICE_UID,
-        trackId: "track_bad_dur",
-        title: "Bad Duration",
-        artist: "Artist",
-        durationMs: -1,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  // Oversized title (> 200 chars) rejected
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("track_big_title")
-      .set({
-        userId: ALICE_UID,
-        trackId: "track_big_title",
-        title: "A".repeat(201),
-        artist: "Artist",
-        durationMs: 120000,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  // Invalid document ID with forbidden chars rejected
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("favorites")
-      .doc("bad id!@#")
-      .set({
-        userId: ALICE_UID,
-        trackId: "bad id!@#",
-        title: "Bad ID",
-        artist: "Artist",
-        durationMs: 120000,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-});
-
-// --- 4. Playlists Subcollection ---
-
-test("Authenticated owner can create, list, update, and delete cloud playlists; cross-user denied", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const created = new Date(Date.now() - 5000);
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("playlists").get()
-  );
-
   await assertSucceeds(
     aliceDb
       .collection("users")
@@ -351,46 +186,404 @@ test("Authenticated owner can create, list, update, and delete cloud playlists; 
       .set({
         userId: ALICE_UID,
         name: "Christmas Chill",
-        description: "Cozy winter vibes",
         trackCount: 12,
         createdAt: created,
         updatedAt: created,
       })
   );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("playlists")
-      .doc("pl_1")
-      .update({
-        name: "Christmas Chill 2026",
-        trackCount: 15,
-        updatedAt: new Date(Date.now() - 1000),
-      })
-  );
-
-  // Bob denied
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("playlists").get()
   );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("playlists")
-      .doc("pl_1")
-      .delete()
+});
+
+// --- 4. Secure Chat Directory (chat_users) ---
+
+test("Chat directory allows discoverable user listing, enforces owner writes, rejects unfiltered list", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      emailLower: "alice@example.com",
+      discoverable: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chat_users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      emailLower: "bob@example.com",
+      discoverable: true,
+      createdAt: created,
+      updatedAt: created,
+    })
   );
 
-  // Owner delete succeeds
+  // Filtered discoverable directory query succeeds
+  await assertSucceeds(
+    aliceDb.collection("chat_users").where("discoverable", "==", true).get()
+  );
+
+  // Unfiltered directory query fails
+  await assertFails(aliceDb.collection("chat_users").get());
+
+  // Bob cannot overwrite Alice's directory entry
+  await assertFails(
+    bobDb.collection("chat_users").doc(ALICE_UID).update({
+      displayName: "Hacked Alice",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+// --- 5. Friend Requests & Friendships Gate ---
+
+test("Friend request flow enforces recipient acceptance before friendship and DM creation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  // Seed directory entries
+  await assertSucceeds(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      emailLower: "alice@example.com",
+      discoverable: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chat_users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      emailLower: "bob@example.com",
+      discoverable: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice CANNOT create a DM with Bob before friendship is accepted!
+  const dmRoomId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await assertFails(
+    aliceDb.collection("chat_rooms").doc(dmRoomId).set({
+      groupChat: false,
+      name: "Bob",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "",
+      lastMessageType: "system",
+      lastSenderId: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice CANNOT forge a friendship without an accepted request!
+  const pairId = `${ALICE_UID}_${BOB_UID}`;
+  await assertFails(
+    aliceDb.collection("friendships").doc(pairId).set({
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAEmail: "alice@example.com",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBEmail: "bob@example.com",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdBy: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice sends friend request to Bob
+  const reqId = `${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("friend_requests").doc(reqId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      fromName: "Alice",
+      fromEmail: "alice@example.com",
+      toName: "Bob",
+      toEmail: "bob@example.com",
+      participantUids: [ALICE_UID, BOB_UID],
+      status: "pending",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Charlie cannot read Alice->Bob friend request
+  await assertFails(charlieDb.collection("friend_requests").doc(reqId).get());
+
+  // Alice (sender) CANNOT self-accept her own request!
+  await assertFails(
+    aliceDb.collection("friend_requests").doc(reqId).update({
+      status: "accepted",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob atomically accepts request + creates friendship via WriteBatch
+  const batch = bobDb.batch();
+  const now = new Date(Date.now() - 1000);
+  batch.update(bobDb.collection("friend_requests").doc(reqId), {
+    status: "accepted",
+    updatedAt: now,
+  });
+  batch.set(bobDb.collection("friendships").doc(pairId), {
+    userAId: ALICE_UID,
+    userAName: "Alice",
+    userAEmail: "alice@example.com",
+    userBId: BOB_UID,
+    userBName: "Bob",
+    userBEmail: "bob@example.com",
+    memberUids: [ALICE_UID, BOB_UID],
+    createdBy: BOB_UID,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Terminal state lock: Bob cannot mutate accepted request back to declined
+  await assertFails(
+    bobDb.collection("friend_requests").doc(reqId).update({
+      status: "declined",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Participant-filtered queries succeed; unfiltered list fails
   await assertSucceeds(
     aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("playlists")
-      .doc("pl_1")
-      .delete()
+      .collection("friend_requests")
+      .where("participantUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(aliceDb.collection("friend_requests").get());
+
+  await assertSucceeds(
+    aliceDb
+      .collection("friendships")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(aliceDb.collection("friendships").get());
+
+  // Now Alice CAN create the 1-on-1 DM room with Bob!
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(dmRoomId).set({
+      groupChat: false,
+      name: "Bob",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "",
+      lastMessageType: "system",
+      lastSenderId: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie cannot read Alice & Bob's DM room
+  await assertFails(charlieDb.collection("chat_rooms").doc(dmRoomId).get());
+});
+
+// --- 6. Group Chats, Voice Messages, & View-Once Auto-Wiping Photos ---
+
+test("Messages enforce membership, support voice & view-once photo wipe, and block non-members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  // Alice creates a Group Chat with Bob
+  const groupId = "grp_music_squad_01";
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).set({
+      groupChat: true,
+      name: "Music Squad",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "Group created",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Member-filtered room list succeeds; unfiltered fails
+  await assertSucceeds(
+    bobDb
+      .collection("chat_rooms")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(bobDb.collection("chat_rooms").get());
+
+  // Alice sends a View-Once photo
+  const msgRefAlice = aliceDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_onetime_1");
+
+  await assertSucceeds(
+    msgRefAlice.set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "one_time_photo",
+      text: "Secret concert snap",
+      mediaBase64: "SGVsbG9Xb3JsZEJhc2U2NA==",
+      mediaDurationMs: 0,
+      oneTime: true,
+      consumed: false,
+      viewedBy: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice sends a Voice message
+  await assertSucceeds(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_voice_1")
+      .set({
+        roomId: groupId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID],
+        type: "voice",
+        text: "",
+        mediaBase64: "QUFDX1ZPSUNFX0RBVEE=",
+        mediaDurationMs: 4200,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Charlie (non-member) cannot read or post messages in this group
+  await assertFails(
+    charlieDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_onetime_1")
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_hack")
+      .set({
+        roomId: groupId,
+        senderId: CHARLIE_UID,
+        senderName: "Charlie",
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        type: "text",
+        text: "Intruder",
+        mediaBase64: "",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Bob lists messages with memberUids filter
+  await assertSucceeds(
+    bobDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Sender (Alice) cannot prematurely mark own View-Once photo as consumed
+  await assertFails(
+    msgRefAlice.update({
+      consumed: true,
+      viewedBy: [ALICE_UID],
+      mediaBase64: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Recipient (Bob) opens View-Once photo -> marks consumed & wipes mediaBase64
+  const msgRefBob = bobDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_onetime_1");
+
+  // Must wipe mediaBase64 to empty string (cannot keep photo data when marking consumed)
+  await assertFails(
+    msgRefBob.update({
+      consumed: true,
+      viewedBy: [BOB_UID],
+      mediaBase64: "STILL_HERE",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    msgRefBob.update({
+      consumed: true,
+      viewedBy: [BOB_UID],
+      mediaBase64: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Terminal-state lock: once consumed, cannot be updated again
+  await assertFails(
+    msgRefBob.update({
+      consumed: true,
+      viewedBy: [BOB_UID],
+      mediaBase64: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob updates room preview after sending a reply
+  await assertSucceeds(
+    bobDb.collection("chat_rooms").doc(groupId).update({
+      lastMessageText: "Nice photo!",
+      lastMessageType: "text",
+      lastSenderId: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
   );
 });

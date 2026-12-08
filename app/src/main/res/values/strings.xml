@@ -5,6 +5,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_search">Search</string>
     <string name="nav_library">Library</string>
+    <string name="nav_chat">Chat</string>
 
     <!-- Home -->
     <string name="home_greeting_subtitle">Merry Christmas • Pure, ad-free sound</string>
@@ -111,6 +112,9 @@
     <string name="eq_enable">Enable Equalizer</string>
     <string name="eq_bass_boost">Bass Boost</string>
     <string name="eq_playback_speed">Playback Speed</string>
+    <string name="audio_fx_vibe_studio_title">Slowed + Reverb &amp; 8D Studio</string>
+    <string name="audio_fx_slowed_reverb">Slowed + Reverb</string>
+    <string name="audio_fx_8d_spatial">8D Spatial Audio</string>
     <string name="search_recent_title">Recent Searches</string>
     <string name="search_clear_all">Clear all</string>
     <string name="search_suggestions_title">Suggestions</string>

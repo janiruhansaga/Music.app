@@ -51,13 +51,36 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.R
 import com.example.data.update.AppUpdateInfo
 import com.example.domain.model.Track
 import com.example.player.AudioEffectsState
+import com.example.player.SpatialAudioState
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.util.formatDuration
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 fun shareTrack(context: Context, track: Track) {
     val shareText = if (track.isLocal) {
@@ -252,6 +275,7 @@ fun SleepTimerBottomSheet(
 @Composable
 fun AudioEffectsBottomSheet(
     audioEffectsState: AudioEffectsState,
+    spatialAudioState: SpatialAudioState,
     playbackSpeed: Float,
     onDismiss: () -> Unit,
     onToggleEqualizer: (Boolean) -> Unit,
@@ -259,6 +283,11 @@ fun AudioEffectsBottomSheet(
     onBandLevelChange: (Int, Int) -> Unit,
     onBassBoostChange: (Int) -> Unit,
     onPlaybackSpeedChange: (Float) -> Unit,
+    onToggleSlowedReverb: (Boolean) -> Unit,
+    onSlowedSpeedChange: (Float) -> Unit,
+    onReverbAmountChange: (Float) -> Unit,
+    onToggleAudio8d: (Boolean) -> Unit,
+    onAudio8dSpeedChange: (Float) -> Unit,
 ) {
     val speedOptions = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
@@ -273,6 +302,20 @@ fun AudioEffectsBottomSheet(
                 .padding(bottom = 28.dp)
                 .testTag("audio_effects_sheet"),
         ) {
+            // --- Real-Time Audio Vibe Studio: Slowed + Reverb & 8D Spatial Audio ---
+            SpatialVibeStudioSection(
+                state = spatialAudioState,
+                onToggleSlowedReverb = onToggleSlowedReverb,
+                onSlowedSpeedChange = onSlowedSpeedChange,
+                onReverbAmountChange = onReverbAmountChange,
+                onToggleAudio8d = onToggleAudio8d,
+                onAudio8dSpeedChange = onAudio8dSpeedChange,
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
             // Header + Master Toggle
             Row(
                 modifier = Modifier
@@ -463,6 +506,338 @@ fun AudioEffectsBottomSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SpatialVibeStudioSection(
+    state: SpatialAudioState,
+    onToggleSlowedReverb: (Boolean) -> Unit,
+    onSlowedSpeedChange: (Float) -> Unit,
+    onReverbAmountChange: (Float) -> Unit,
+    onToggleAudio8d: (Boolean) -> Unit,
+    onAudio8dSpeedChange: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.audio_fx_vibe_studio_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+
+        // 1. Slowed + Reverb Card
+        val slowedAccent = Color(0xFFA855F7)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = if (state.slowedReverbEnabled) {
+                slowedAccent.copy(alpha = 0.16f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = if (state.slowedReverbEnabled) {
+                        slowedAccent.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .testTag("slowed_reverb_card"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFA855F7), Color(0xFFEC4899)),
+                                ),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.audio_fx_slowed_reverb),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (state.slowedReverbEnabled) {
+                                "${"%.2f".format(state.slowedSpeed)}x tape pitch • ${(state.reverbAmount * 100).roundToInt()}% hall reverb"
+                            } else {
+                                "Dreamy slowed tempo, deep pitch & lush hall echo"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.slowedReverbEnabled,
+                        onCheckedChange = onToggleSlowedReverb,
+                        modifier = Modifier.testTag("slowed_reverb_switch"),
+                    )
+                }
+
+                if (state.slowedReverbEnabled) {
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Quick Slowed Presets
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        listOf(
+                            "Deep" to 0.78f,
+                            "Dreamy" to 0.85f,
+                            "Subtle" to 0.91f,
+                        ).forEach { (label, presetSpeed) ->
+                            val selected = kotlin.math.abs(state.slowedSpeed - presetSpeed) < 0.02f
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSlowedSpeedChange(presetSpeed) },
+                                label = { Text("$label ${"%.2f".format(presetSpeed)}x", maxLines = 1) },
+                                modifier = Modifier.testTag("slowed_preset_${label.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Slowed Speed & Pitch", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "${"%.2f".format(state.slowedSpeed)}x",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = MonoFontFamily,
+                            color = slowedAccent,
+                        )
+                    }
+                    Slider(
+                        value = state.slowedSpeed,
+                        onValueChange = onSlowedSpeedChange,
+                        valueRange = 0.72f..0.96f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slowed_speed_slider"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Reverb Echo Depth", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "${(state.reverbAmount * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = MonoFontFamily,
+                            color = slowedAccent,
+                        )
+                    }
+                    Slider(
+                        value = state.reverbAmount,
+                        onValueChange = onReverbAmountChange,
+                        valueRange = 0.10f..1.0f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reverb_depth_slider"),
+                    )
+                }
+            }
+        }
+
+        // 2. 8D Spatial Audio Card
+        val spatialAccent = Color(0xFF06B6D4)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = if (state.audio8dEnabled) {
+                spatialAccent.copy(alpha = 0.16f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = if (state.audio8dEnabled) {
+                        spatialAccent.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .testTag("audio_8d_card"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF06B6D4), Color(0xFF3B82F6)),
+                                ),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SurroundSound,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.audio_fx_8d_spatial),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (state.audio8dEnabled) {
+                                "360° binaural orbit active • Best with headphones"
+                            } else {
+                                "360° rotating concert soundstage around your head"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.audio8dEnabled,
+                        onCheckedChange = onToggleAudio8d,
+                        modifier = Modifier.testTag("audio_8d_switch"),
+                    )
+                }
+
+                if (state.audio8dEnabled) {
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Animated 360° Orbit Visualizer + Rotation Speed Slider
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SpatialOrbitVisualizer(
+                            speedHz = state.audio8dSpeedHz,
+                            accentColor = spatialAccent,
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Orbit Speed", style = MaterialTheme.typography.labelMedium)
+                                val orbitSeconds = (1f / state.audio8dSpeedHz.coerceAtLeast(0.05f))
+                                Text(
+                                    text = "${"%.1f".format(orbitSeconds)}s / turn",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = MonoFontFamily,
+                                    color = spatialAccent,
+                                )
+                            }
+                            Slider(
+                                value = state.audio8dSpeedHz,
+                                onValueChange = onAudio8dSpeedChange,
+                                valueRange = 0.08f..0.36f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("audio_8d_speed_slider"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpatialOrbitVisualizer(
+    speedHz: Float,
+    accentColor: Color,
+) {
+    val cycleMs = (1000f / speedHz.coerceIn(0.08f, 0.36f)).roundToInt().coerceIn(2500, 12500)
+    val transition = rememberInfiniteTransition(label = "8d_orbit")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = cycleMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "8d_orbit_phase",
+    )
+
+    Box(
+        modifier = Modifier.size(56.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(56.dp)) {
+            val radius = size.minDimension * 0.42f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                color = accentColor.copy(alpha = 0.30f),
+                radius = radius,
+                center = center,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+            val dotX = center.x + sin(phase) * radius
+            val dotY = center.y - cos(phase) * radius
+            drawCircle(
+                color = accentColor.copy(alpha = 0.35f),
+                radius = 8.dp.toPx(),
+                center = Offset(dotX, dotY),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 4.dp.toPx(),
+                center = Offset(dotX, dotY),
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.Headphones,
+            contentDescription = "8D Headphones",
+            tint = accentColor,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

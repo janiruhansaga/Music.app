@@ -27,6 +27,8 @@ import com.example.player.AudioEffectsController
 import com.example.player.AudioEffectsState
 import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
+import com.example.player.SpatialAudioState
+import com.example.player.SpatialReverbAudioProcessor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -109,6 +111,7 @@ class MainViewModel @Inject constructor(
     val playbackController: PlaybackController,
     val audioEffectsController: AudioEffectsController,
     val audioBeatAnalyzer: AudioBeatAnalyzer,
+    val spatialReverbAudioProcessor: SpatialReverbAudioProcessor,
     val commuteAlarmManager: CommuteAlarmManager,
     private val preferencesRepository: AppPreferencesRepository,
     private val appUpdateChecker: AppUpdateChecker,
@@ -116,6 +119,7 @@ class MainViewModel @Inject constructor(
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
+    val spatialAudioState: StateFlow<SpatialAudioState> = spatialReverbAudioProcessor.state
     val beatState: StateFlow<AudioBeatState> = audioBeatAnalyzer.beatState
     val commuteAlarmState: StateFlow<CommuteAlarmState> = commuteAlarmManager.state
 
@@ -614,6 +618,48 @@ class MainViewModel @Inject constructor(
     fun setBassBoost(strength: Int) {
         audioEffectsController.setBassBoostStrength(strength)
         viewModelScope.launch { preferencesRepository.setBassBoostStrength(strength) }
+    }
+
+    // Slowed + Reverb & 8D Spatial Audio Controls
+    fun toggleSlowedReverb(enabled: Boolean) {
+        spatialReverbAudioProcessor.setSlowedReverbEnabled(enabled)
+        if (enabled) {
+            val speed = spatialAudioState.value.slowedSpeed
+            playbackController.setPlaybackParameters(speed = speed, pitch = speed)
+            showMessage("Slowed + Reverb ON (${"%.2f".format(speed)}x)")
+        } else {
+            playbackController.setPlaybackParameters(speed = 1.0f, pitch = 1.0f)
+            showMessage("Slowed + Reverb OFF")
+        }
+    }
+
+    fun setSlowedSpeed(speed: Float) {
+        spatialReverbAudioProcessor.setSlowedSpeed(speed)
+        if (spatialAudioState.value.slowedReverbEnabled) {
+            playbackController.setPlaybackParameters(speed = speed, pitch = speed)
+        }
+    }
+
+    fun setReverbAmount(amount: Float) {
+        spatialReverbAudioProcessor.setReverbAmount(amount)
+    }
+
+    fun toggleAudio8d(enabled: Boolean) {
+        spatialReverbAudioProcessor.setAudio8dEnabled(enabled)
+        showMessage(
+            if (enabled) "8D Spatial Audio ON — Best with headphones" else "8D Spatial Audio OFF",
+        )
+    }
+
+    fun setAudio8dSpeed(speedHz: Float) {
+        spatialReverbAudioProcessor.setAudio8dSpeedHz(speedHz)
+    }
+
+    fun setNormalPlaybackSpeed(speed: Float) {
+        if (spatialAudioState.value.slowedReverbEnabled) {
+            spatialReverbAudioProcessor.setSlowedReverbEnabled(false)
+        }
+        playbackController.setPlaybackSpeed(speed)
     }
 
     // Cache Management

@@ -39,6 +39,9 @@ class JHMusicPlaybackService : MediaSessionService() {
     @Inject
     lateinit var audioBeatAnalyzer: AudioBeatAnalyzer
 
+    @Inject
+    lateinit var spatialReverbAudioProcessor: SpatialReverbAudioProcessor
+
     private var mediaSession: MediaSession? = null
 
     @OptIn(UnstableApi::class)
@@ -62,7 +65,12 @@ class JHMusicPlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(audioBeatAnalyzer.audioProcessor))
+                    .setAudioProcessors(
+                        arrayOf(
+                            spatialReverbAudioProcessor.audioProcessor,
+                            audioBeatAnalyzer.audioProcessor,
+                        ),
+                    )
                     .build()
             }
         }

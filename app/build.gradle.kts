@@ -159,6 +159,9 @@ dependencies {
   // Location tracking for Bus/Train Stop Alarm
   implementation(libs.play.services.location)
 
+  // Biometric vault lock (Fingerprint / Face Unlock) for Secure Chat
+  implementation(libs.androidx.biometric)
+
   // Unused dependencies kept commented for APK size optimization:
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.appcheck.recaptcha)
