@@ -366,7 +366,7 @@ fun JHMusicMiniPlayer(
                             MiniBeatIndicatorBars(
                                 isPlaying = true,
                                 beatState = beatState,
-                                accentColor = paletteColors.accent,
+                                paletteColors = paletteColors,
                             )
                         }
                     }

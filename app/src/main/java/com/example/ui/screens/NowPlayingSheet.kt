@@ -177,11 +177,12 @@ fun NowPlayingSheet(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            paletteColors.accent.copy(alpha = (0.20f + backdropBass * 0.24f).coerceIn(0f, 0.48f)),
+                            paletteColors.accent.copy(alpha = (0.22f + backdropBass * 0.24f).coerceIn(0f, 0.50f)),
+                            paletteColors.secondaryAccent.copy(alpha = (0.10f + backdropBass * 0.14f).coerceIn(0f, 0.28f)),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.24f),
-                        radius = size.width * (0.82f + backdropBass * 0.16f),
+                        radius = size.width * (0.84f + backdropBass * 0.18f),
                     ),
                 )
             }
@@ -391,7 +392,7 @@ private fun PlayerMainBody(
                     LiveBeatVisualizerStrip(
                         isPlaying = playbackState.isPlaying,
                         beatState = beatState,
-                        accentColor = paletteColors.accent,
+                        paletteColors = paletteColors,
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
                     PlayerControlsStack(
@@ -454,7 +455,7 @@ private fun PlayerMainBody(
                 LiveBeatVisualizerStrip(
                     isPlaying = playbackState.isPlaying,
                     beatState = beatState,
-                    accentColor = paletteColors.accent,
+                    paletteColors = paletteColors,
                     modifier = Modifier.padding(top = 2.dp, bottom = if (isCompactHeight) 6.dp else 10.dp),
                 )
 
