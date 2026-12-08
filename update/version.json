@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 15,
-  "latestVersionName": "1.5.5",
-  "releaseNotes": "JH Music v1.5.5 — Upgraded Smart Lyrics with automatic YouTube Music & synced YouTube Captions (CC) fallback for Sinhala & regional songs, Manual Lyrics Search, and Paste/Edit Lyrics with JH Music Community Cloud sharing (plus Slowed + Reverb, 8D Spatial Audio & Secure Chat).",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.5/JH-Music-v1.5.5.apk"
+  "latestVersionCode": 16,
+  "latestVersionName": "1.5.6",
+  "releaseNotes": "JH Music v1.5.6 — Pick bus/train Stop Alarm locations directly on an interactive Google Map (Road/Satellite view, live alert radius zone & direct Share from Google Maps app), plus upgraded Smart Lyrics (YouTube Music & CC fallback, manual search, community cloud lyrics), Slowed + Reverb, 8D Spatial Audio & Secure Chat.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.6/JH-Music-v1.5.6.apk"
 }
