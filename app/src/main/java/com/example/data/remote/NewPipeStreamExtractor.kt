@@ -115,6 +115,21 @@ class NewPipeStreamExtractor @Inject constructor(
                 }
             }
 
+            // 3) Fallback for LOGIN_REQUIRED / datacenter/VPN IP bot-checks: public Piped & Invidious audio endpoints
+            if (SOURCE_PIPED_INVIDIOUS !in skipped) {
+                val fallbackResult = runCatching {
+                    extractViaPipedOrInvidious(videoId)
+                }.onFailure { err ->
+                    val msg = "$SOURCE_PIPED_INVIDIOUS: ${err.message}"
+                    errors += msg
+                    Log.w(TAG, "Extraction failed [$msg] for $videoId")
+                }.getOrNull()
+
+                if (fallbackResult != null) {
+                    return@withContext cacheAndReturn(videoId, fallbackResult)
+                }
+            }
+
             // If previously skipped sources caused all remaining sources to fail, reset once and retry NewPipe
             if (skipped.isNotEmpty()) {
                 failedSourcesByVideo.remove(videoId)
@@ -238,12 +253,19 @@ class NewPipeStreamExtractor @Inject constructor(
             }
         }
 
+        val contextObj = JSONObject().apply {
+            put("client", clientObj)
+            profile.embedUrl?.let { embed ->
+                put("thirdParty", JSONObject().apply { put("embedUrl", embed) })
+            }
+        }
+
         val payload = JSONObject().apply {
             put("videoId", videoId)
             put("cpn", cpn)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
-            put("context", JSONObject().apply { put("client", clientObj) })
+            put("context", contextObj)
         }
 
         val requestBuilder = Request.Builder()
@@ -327,6 +349,134 @@ class NewPipeStreamExtractor @Inject constructor(
 
             throw IllegalStateException("Candidate stream URLs returned HTTP $lastProbeCode")
         }
+    }
+
+    /**
+     * Fallback extractor for cloud/VPN/carrier-NAT IPs flagged by YouTube with `LOGIN_REQUIRED`.
+     * Queries public Piped and Invidious audio endpoints and verifies the returned stream URL.
+     */
+    private fun extractViaPipedOrInvidious(videoId: String): StreamAudioResult {
+        var lastError = "No fallback instance responded"
+
+        // 1) Try Piped API instances
+        for (baseUrl in PIPED_INSTANCES) {
+            val result = runCatching {
+                val request = Request.Builder()
+                    .url("$baseUrl/streams/$videoId")
+                    .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+
+                probeClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}")
+                    }
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val audioArray = root.optJSONArray("audioStreams")
+                        ?: throw IllegalStateException("No audioStreams")
+                    val candidates = mutableListOf<AudioCandidate>()
+                    for (i in 0 until audioArray.length()) {
+                        val item = audioArray.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        if (url.isBlank()) continue
+                        val mime = item.optString("mimeType", "audio/mp4").substringBefore(";")
+                        val bitrateBps = item.optInt("bitrate", 128_000)
+                        val contentLength = item.optLong("contentLength", -1L)
+                        candidates += AudioCandidate(
+                            url = url,
+                            mimeType = mime.ifBlank { "audio/mp4" },
+                            bitrateKbps = (bitrateBps / 1000).coerceAtLeast(48),
+                            contentLength = contentLength,
+                            isDefaultTrack = true,
+                            isAudioOnly = true,
+                        )
+                    }
+                    pickPlayableFallbackCandidate(videoId, rankCandidates(candidates))
+                }
+            }.onFailure { err ->
+                lastError = "Piped($baseUrl): ${err.message}"
+            }.getOrNull()
+
+            if (result != null) return result
+        }
+
+        // 2) Try Invidious API instances (preferring local proxied stream URLs when IP is flagged)
+        for (baseUrl in INVIDIOUS_INSTANCES) {
+            val result = runCatching {
+                val request = Request.Builder()
+                    .url("$baseUrl/api/v1/videos/$videoId?local=true")
+                    .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+
+                probeClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}")
+                    }
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val formats = root.optJSONArray("adaptiveFormats")
+                        ?: throw IllegalStateException("No adaptiveFormats")
+                    val candidates = mutableListOf<AudioCandidate>()
+                    for (i in 0 until formats.length()) {
+                        val item = formats.optJSONObject(i) ?: continue
+                        val type = item.optString("type")
+                        if (!type.startsWith("audio/", ignoreCase = true)) continue
+                        var url = item.optString("url")
+                        if (url.isBlank()) continue
+                        if (url.startsWith("/")) {
+                            url = "$baseUrl$url"
+                        }
+                        val bitrateBps = item.optString("bitrate").toIntOrNull() ?: 128_000
+                        val contentLength = item.optString("clen").toLongOrNull() ?: -1L
+                        candidates += AudioCandidate(
+                            url = url,
+                            mimeType = type.substringBefore(";").ifBlank { "audio/mp4" },
+                            bitrateKbps = (bitrateBps / 1000).coerceAtLeast(48),
+                            contentLength = contentLength,
+                            isDefaultTrack = true,
+                            isAudioOnly = true,
+                        )
+                    }
+                    pickPlayableFallbackCandidate(videoId, rankCandidates(candidates))
+                }
+            }.onFailure { err ->
+                lastError = "Invidious($baseUrl): ${err.message}"
+            }.getOrNull()
+
+            if (result != null) return result
+        }
+
+        throw IllegalStateException(lastError)
+    }
+
+    private fun pickPlayableFallbackCandidate(
+        videoId: String,
+        candidates: List<AudioCandidate>,
+    ): StreamAudioResult? {
+        for (candidate in candidates.take(3)) {
+            val probeResult = probeStream(
+                url = candidate.url,
+                userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                extraHeaders = emptyMap(),
+            )
+            if (probeResult.playable) {
+                return StreamAudioResult(
+                    videoId = videoId,
+                    audioUrl = candidate.url,
+                    mimeType = candidate.mimeType,
+                    bitrateKbps = candidate.bitrateKbps,
+                    contentLength = candidate.contentLength,
+                    expiresAtMs = System.currentTimeMillis() + DEFAULT_TTL_MS,
+                    userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                    extraHeaders = emptyMap(),
+                    sourceLabel = SOURCE_PIPED_INVIDIOUS,
+                    usePostMethod = probeResult.usePostMethod,
+                )
+            }
+        }
+        return null
     }
 
     private fun parseInnerTubeCandidates(streamingData: JSONObject): List<AudioCandidate> {
@@ -597,11 +747,13 @@ class NewPipeStreamExtractor @Inject constructor(
         val osVersion: String? = null,
         val androidSdkVersion: Int? = null,
         val sendOriginHeaders: Boolean = false,
+        val embedUrl: String? = null,
     )
 
     companion object {
         private const val TAG = "NewPipeStreamExtractor"
         private const val SOURCE_NEWPIPE = "NewPipeV27"
+        private const val SOURCE_PIPED_INVIDIOUS = "FallbackRelay"
         private const val DEFAULT_TTL_MS = 4 * 60 * 60 * 1000L
         private const val EXPIRY_BUFFER_MS = 10 * 60 * 1000L
         private const val VISITOR_TTL_MS = 30 * 60 * 1000L
@@ -706,6 +858,45 @@ class NewPipeStreamExtractor @Inject constructor(
                 sendOriginHeaders = true,
             ),
             InnerTubeProfile(
+                label = "WEB_EMBEDDED_PLAYER",
+                endpointUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                origin = YOUTUBE_ORIGIN,
+                clientName = "WEB_EMBEDDED_PLAYER",
+                clientNameId = "56",
+                clientVersion = "1.20250501.01.00",
+                userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                streamUserAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                clientScreen = "EMBED",
+                sendOriginHeaders = true,
+                embedUrl = "https://www.youtube.com/",
+            ),
+            InnerTubeProfile(
+                label = "TVHTML5_EMBED",
+                endpointUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                origin = YOUTUBE_ORIGIN,
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientNameId = "85",
+                clientVersion = "2.0",
+                userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
+                clientScreen = "EMBED",
+                sendOriginHeaders = true,
+                embedUrl = "https://www.youtube.com/",
+            ),
+            InnerTubeProfile(
+                label = "IOS",
+                endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+                origin = YOUTUBE_ORIGIN,
+                clientName = "IOS",
+                clientNameId = "5",
+                clientVersion = "20.10.4",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                sendOriginHeaders = false,
+            ),
+            InnerTubeProfile(
                 label = "ANDROID_TESTSUITE",
                 endpointUrl = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
                 origin = YOUTUBE_ORIGIN,
@@ -718,6 +909,20 @@ class NewPipeStreamExtractor @Inject constructor(
                 androidSdkVersion = 30,
                 sendOriginHeaders = false,
             ),
+        )
+
+        private val PIPED_INSTANCES = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de",
+            "https://api.piped.private.coffee",
+            "https://pipedapi.leptons.xyz",
+        )
+
+        private val INVIDIOUS_INSTANCES = listOf(
+            "https://inv.nadeko.net",
+            "https://yewtu.be",
+            "https://invidious.nerdvpn.de",
+            "https://inv.tux.pizza",
         )
     }
 }

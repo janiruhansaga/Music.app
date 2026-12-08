@@ -28,6 +28,7 @@
     <!-- Library -->
     <string name="library_title">Your Library</string>
     <string name="library_tab_playlists">Playlists</string>
+    <string name="library_tab_artists">Artists</string>
     <string name="library_tab_favorites">Favorites</string>
     <string name="library_tab_downloads">Downloads</string>
     <string name="library_tab_local">On Device</string>
@@ -42,6 +43,12 @@
     <string name="library_no_downloads">Download songs from the player or track menu to listen offline.</string>
     <string name="library_no_history">Songs you listen to will appear here.</string>
     <string name="library_no_playlists">Create a playlist or import a public Spotify playlist.</string>
+    <string name="library_no_artists">Play, favorite, or download songs to see your artists grouped here.</string>
+    <string name="artist_go_to">Go to Artist</string>
+    <string name="artist_explore_online">All Songs Online</string>
+    <string name="artist_top_songs">Top Songs</string>
+    <string name="artist_latest_songs">Latest</string>
+    <string name="artist_all_songs">All Songs</string>
 
     <!-- Spotify Importer -->
     <string name="spotify_dialog_title">Import Spotify Playlist</string>

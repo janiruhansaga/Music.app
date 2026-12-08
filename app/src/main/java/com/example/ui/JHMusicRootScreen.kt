@@ -87,6 +87,7 @@ import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleGlassFloatingNavBar
+import com.example.ui.components.ArtistDetailOverlay
 import com.example.ui.components.AudioEffectsBottomSheet
 import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.CommuteArrivalDialog
@@ -161,8 +162,10 @@ fun JHMusicRootScreen(
     val navController = rememberNavController()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+    val artistState by viewModel.artistState.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val beatState by viewModel.beatState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val spotifyImportProgress by viewModel.spotifyImportProgress.collectAsStateWithLifecycle()
     val youtubeImportProgress by viewModel.youtubeImportProgress.collectAsStateWithLifecycle()
@@ -298,6 +301,7 @@ fun JHMusicRootScreen(
                                 if (playbackState.currentTrack != null) {
                                     JHMusicMiniPlayer(
                                         playbackState = playbackState,
+                                        beatState = beatState,
                                         paletteColors = paletteColors,
                                         onExpand = { isPlayerExpanded = true },
                                         onTogglePlayPause = viewModel.playbackController::togglePlayPause,
@@ -424,6 +428,7 @@ fun JHMusicRootScreen(
                                         onSelectSuggestionOrHistory = viewModel::selectSearchSuggestionOrHistory,
                                         onDeleteHistoryItem = viewModel::deleteSearchHistoryItem,
                                         onClearHistory = viewModel::clearSearchHistory,
+                                        onArtistClick = viewModel::openArtist,
                                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                                         onTrackMoreClick = { optionsTrack = it },
                                     )
@@ -449,6 +454,7 @@ fun JHMusicRootScreen(
                                         onStartSpotifyImport = viewModel::startSpotifyImport,
                                         onDismissSpotifyImport = viewModel::dismissSpotifyImport,
                                         onOpenYouTubeImport = { showYouTubeImportDialog = true },
+                                        onOpenArtistOnline = viewModel::openArtist,
                                     )
                                 }
 
@@ -532,6 +538,7 @@ fun JHMusicRootScreen(
                             if (useNavRail && playbackState.currentTrack != null) {
                                 JHMusicMiniPlayer(
                                     playbackState = playbackState,
+                                    beatState = beatState,
                                     paletteColors = paletteColors,
                                     onExpand = { isPlayerExpanded = true },
                                     onTogglePlayPause = viewModel.playbackController::togglePlayPause,
@@ -554,6 +561,7 @@ fun JHMusicRootScreen(
                     val activeTrackId = playbackState.currentTrack?.id
                     NowPlayingSheet(
                         playbackState = playbackState,
+                        beatState = beatState,
                         lyricsState = lyricsState,
                         commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
@@ -581,7 +589,30 @@ fun JHMusicRootScreen(
                         onOpenEqualizer = { showEqualizerSheet = true },
                         onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                         onShareTrack = { shareTrack(context, it) },
+                        onArtistClick = { track ->
+                            isPlayerExpanded = false
+                            viewModel.openArtistByName(track.artist, track.thumbnailUrl)
+                        },
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
+                    )
+                }
+
+                // Full-screen Artist Detail Overlay (Top Songs, Latest Releases & All Songs)
+                AnimatedVisibility(
+                    visible = artistState.isOpen && artistState.artist != null,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    ArtistDetailOverlay(
+                        artistState = artistState,
+                        currentPlayingId = playbackState.currentTrack?.id,
+                        favoriteIds = libraryState.favoriteIds,
+                        downloadedIds = libraryState.downloadedIds,
+                        onDismiss = viewModel::closeArtist,
+                        onRetry = viewModel::openArtist,
+                        onPlayQueue = viewModel::playQueue,
+                        onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                        onTrackMoreClick = { optionsTrack = it },
                     )
                 }
 
@@ -609,6 +640,9 @@ fun JHMusicRootScreen(
                 onPlayNext = { viewModel.playNext(track) },
                 onAddToQueue = { viewModel.addToQueue(track) },
                 onAddToPlaylist = { addToPlaylistTrack = track },
+                onGoToArtist = {
+                    viewModel.openArtistByName(track.artist, track.thumbnailUrl)
+                },
                 onStartRadio = { viewModel.playTrackWithRadio(track) },
                 onShareTrack = { shareTrack(context, track) },
             )

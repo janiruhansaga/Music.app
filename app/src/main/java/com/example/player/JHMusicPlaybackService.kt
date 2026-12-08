@@ -1,6 +1,7 @@
 package com.example.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -8,7 +9,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -32,6 +36,9 @@ class JHMusicPlaybackService : MediaSessionService() {
     @Inject
     lateinit var audioEffectsController: AudioEffectsController
 
+    @Inject
+    lateinit var audioBeatAnalyzer: AudioBeatAnalyzer
+
     private var mediaSession: MediaSession? = null
 
     @OptIn(UnstableApi::class)
@@ -46,7 +53,21 @@ class JHMusicPlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(cacheDataSourceFactory)
 
-        val player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(audioBeatAnalyzer.audioProcessor))
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -61,6 +82,12 @@ class JHMusicPlaybackService : MediaSessionService() {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
                     if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                         audioEffectsController.attachToAudioSession(audioSessionId)
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isPlaying) {
+                        audioBeatAnalyzer.resetToSilence()
                     }
                 }
             },
@@ -93,6 +120,7 @@ class JHMusicPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioBeatAnalyzer.resetToSilence()
         audioEffectsController.release()
         mediaSession?.run {
             player.release()

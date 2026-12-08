@@ -20,11 +20,14 @@ import com.example.data.local.SongEntity
 import com.example.data.lyrics.LyricsRepository
 import com.example.data.preferences.AudioQuality
 import com.example.data.remote.NewPipeStreamExtractor
+import com.example.data.remote.YouTubeArtistClient
 import com.example.data.remote.YouTubeImportProgress
 import com.example.data.remote.YouTubeMusicClient
 import com.example.data.remote.YouTubePlaylistImporter
 import com.example.data.spotify.SpotifyImportProgress
 import com.example.data.spotify.SpotifyPlaylistImporter
+import com.example.domain.model.ArtistDetail
+import com.example.domain.model.ArtistItem
 import com.example.domain.model.HomeSection
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
@@ -47,6 +50,7 @@ import javax.inject.Singleton
 class MusicRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val youTubeMusicClient: YouTubeMusicClient,
+    private val youTubeArtistClient: YouTubeArtistClient,
     private val streamExtractor: NewPipeStreamExtractor,
     private val songDao: SongDao,
     private val playlistDao: PlaylistDao,
@@ -114,6 +118,12 @@ class MusicRepository @Inject constructor(
 
     suspend fun searchOnline(query: String, filter: SearchFilter): List<Track> =
         youTubeMusicClient.search(query, filter)
+
+    suspend fun searchArtists(query: String): List<ArtistItem> =
+        youTubeArtistClient.searchArtists(query)
+
+    suspend fun fetchArtistDetail(artist: ArtistItem): ArtistDetail =
+        youTubeArtistClient.getArtistDetail(artist)
 
     suspend fun getSearchSuggestions(input: String): List<String> =
         youTubeMusicClient.getSearchSuggestions(input)

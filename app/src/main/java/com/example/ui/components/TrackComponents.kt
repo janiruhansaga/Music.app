@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Radio
@@ -42,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,9 +57,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Track
+import com.example.player.AudioBeatState
 import com.example.player.PlaybackUiState
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.util.DynamicAlbumColors
@@ -277,9 +283,15 @@ fun JHMusicMiniPlayer(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
+    beatState: AudioBeatState = AudioBeatState.SILENT,
 ) {
     val track = playbackState.currentTrack ?: return
     val glassEnabled = LocalGlassUiEnabled.current
+    val miniBassScale by animateFloatAsState(
+        targetValue = if (playbackState.isPlaying) 1f + beatState.bassLevel * 0.065f else 1f,
+        animationSpec = tween(durationMillis = 85),
+        label = "mini_bass_scale",
+    )
     val progress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -328,18 +340,36 @@ fun JHMusicMiniPlayer(
                 AlbumArtwork(
                     url = track.thumbnailUrl,
                     contentDescription = track.title,
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier
+                        .size(46.dp)
+                        .graphicsLayer {
+                            scaleX = miniBassScale
+                            scaleY = miniBassScale
+                        },
                     cornerRadius = 10.dp,
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (playbackState.isPlaying) {
+                            MiniBeatIndicatorBars(
+                                isPlaying = true,
+                                beatState = beatState,
+                                accentColor = paletteColors.accent,
+                            )
+                        }
+                    }
                     Text(
                         text = track.artist,
                         style = MaterialTheme.typography.bodySmall,
@@ -412,6 +442,7 @@ fun TrackOptionsBottomSheet(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onGoToArtist: () -> Unit,
     onStartRadio: () -> Unit,
     onShareTrack: () -> Unit,
 ) {
@@ -490,6 +521,14 @@ fun TrackOptionsBottomSheet(
                 onClick = {
                     onAddToQueue()
                     onDismiss()
+                },
+            )
+            SheetOptionRow(
+                icon = Icons.Rounded.Person,
+                label = "${stringResource(R.string.artist_go_to)} • ${track.artist}",
+                onClick = {
+                    onDismiss()
+                    onGoToArtist()
                 },
             )
             if (!track.isLocal) {

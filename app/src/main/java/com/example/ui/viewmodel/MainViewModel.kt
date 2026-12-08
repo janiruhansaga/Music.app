@@ -15,16 +15,22 @@ import com.example.data.repository.MusicRepository
 import com.example.data.spotify.SpotifyImportProgress
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.UpdateCheckResult
+import com.example.domain.model.ArtistDetail
+import com.example.domain.model.ArtistItem
 import com.example.domain.model.HomeSection
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.player.AudioBeatAnalyzer
+import com.example.player.AudioBeatState
 import com.example.player.AudioEffectsController
 import com.example.player.AudioEffectsState
 import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,10 +75,20 @@ data class SearchUiState(
     val query: String = "",
     val filter: SearchFilter = SearchFilter.SONGS,
     val isLoading: Boolean = false,
+    val artists: List<ArtistItem> = emptyList(),
     val results: List<Track> = emptyList(),
     val suggestions: List<String> = emptyList(),
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
+)
+
+@Immutable
+data class ArtistUiState(
+    val isOpen: Boolean = false,
+    val isLoading: Boolean = false,
+    val artist: ArtistItem? = null,
+    val detail: ArtistDetail? = null,
+    val errorMessage: String? = null,
 )
 
 @Immutable
@@ -92,6 +108,7 @@ class MainViewModel @Inject constructor(
     private val repository: MusicRepository,
     val playbackController: PlaybackController,
     val audioEffectsController: AudioEffectsController,
+    val audioBeatAnalyzer: AudioBeatAnalyzer,
     val commuteAlarmManager: CommuteAlarmManager,
     private val preferencesRepository: AppPreferencesRepository,
     private val appUpdateChecker: AppUpdateChecker,
@@ -99,6 +116,7 @@ class MainViewModel @Inject constructor(
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
+    val beatState: StateFlow<AudioBeatState> = audioBeatAnalyzer.beatState
     val commuteAlarmState: StateFlow<CommuteAlarmState> = commuteAlarmManager.state
 
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.preferences
@@ -120,6 +138,9 @@ class MainViewModel @Inject constructor(
 
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _artistState = MutableStateFlow(ArtistUiState())
+    val artistState: StateFlow<ArtistUiState> = _artistState.asStateFlow()
 
     private val _localTracks = MutableStateFlow<List<Track>>(emptyList())
     private val _isScanningLocal = MutableStateFlow(false)
@@ -174,6 +195,7 @@ class MainViewModel @Inject constructor(
 
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
+    private var artistJob: Job? = null
     private var moodJob: Job? = null
     private var similarTracksJob: Job? = null
     private var spotifyImportJob: Job? = null
@@ -348,6 +370,7 @@ class MainViewModel @Inject constructor(
         if (newQuery.isBlank()) {
             _searchState.update {
                 it.copy(
+                    artists = emptyList(),
                     results = emptyList(),
                     suggestions = emptyList(),
                     isLoading = false,
@@ -416,9 +439,45 @@ class MainViewModel @Inject constructor(
         if (saveHistory) {
             repository.saveSearchQuery(query)
         }
-        runCatching { repository.searchOnline(query, filter) }
-            .onSuccess { tracks ->
-                _searchState.update { it.copy(isLoading = false, results = tracks) }
+        runCatching {
+            when (filter) {
+                SearchFilter.ARTISTS -> coroutineScope {
+                    val artistsDeferred = async {
+                        runCatching { repository.searchArtists(query) }.getOrDefault(emptyList())
+                    }
+                    val songsDeferred = async {
+                        runCatching { repository.searchOnline(query, SearchFilter.SONGS) }.getOrDefault(emptyList())
+                    }
+                    val matchedArtists = artistsDeferred.await()
+                    val matchedSongs = songsDeferred.await()
+                    matchedArtists to matchedSongs
+                }
+                SearchFilter.SONGS -> coroutineScope {
+                    val artistsDeferred = async {
+                        runCatching { repository.searchArtists(query) }
+                            .getOrDefault(emptyList())
+                            .take(3)
+                    }
+                    val songsDeferred = async {
+                        repository.searchOnline(query, filter)
+                    }
+                    val matchedArtists = artistsDeferred.await()
+                    val matchedSongs = songsDeferred.await()
+                    matchedArtists to matchedSongs
+                }
+                else -> {
+                    emptyList<ArtistItem>() to repository.searchOnline(query, filter)
+                }
+            }
+        }
+            .onSuccess { (artists, tracks) ->
+                _searchState.update {
+                    it.copy(
+                        isLoading = false,
+                        artists = artists,
+                        results = tracks,
+                    )
+                }
             }
             .onFailure { err ->
                 _searchState.update {
@@ -428,6 +487,64 @@ class MainViewModel @Inject constructor(
                     )
                 }
             }
+    }
+
+    // Artist Profile & Songs Browser
+    fun openArtist(artist: ArtistItem) {
+        artistJob?.cancel()
+        _artistState.value = ArtistUiState(
+            isOpen = true,
+            isLoading = true,
+            artist = artist,
+            detail = null,
+            errorMessage = null,
+        )
+        artistJob = viewModelScope.launch {
+            runCatching { repository.fetchArtistDetail(artist) }
+                .onSuccess { detail ->
+                    _artistState.update {
+                        it.copy(
+                            isLoading = false,
+                            artist = detail.artist,
+                            detail = detail,
+                            errorMessage = if (detail.allSongs.isEmpty()) "No songs found for ${detail.artist.name}" else null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _artistState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Could not load artist songs",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openArtistByName(artistName: String, thumbnailUrl: String? = null) {
+        val cleanName = artistName
+            .split(Regex("\\s*(?:,|&|feat\\.?|ft\\.?|x|•|·)\\s*", RegexOption.IGNORE_CASE))
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+            .orEmpty()
+            .ifBlank { artistName.trim() }
+        if (cleanName.isBlank() || cleanName.equals("Unknown Artist", ignoreCase = true)) {
+            showMessage("Artist info not available for this track")
+            return
+        }
+        openArtist(
+            ArtistItem(
+                browseId = "",
+                name = cleanName,
+                thumbnailUrl = thumbnailUrl,
+            ),
+        )
+    }
+
+    fun closeArtist() {
+        artistJob?.cancel()
+        _artistState.value = ArtistUiState()
     }
 
     // Playback Actions

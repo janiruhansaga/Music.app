@@ -98,8 +98,11 @@ import com.example.data.lyrics.LrcParser
 import com.example.domain.model.LyricLine
 import com.example.domain.model.LyricsState
 import com.example.domain.model.Track
+import com.example.player.AudioBeatState
 import com.example.player.PlaybackUiState
 import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.BeatReactiveArtwork
+import com.example.ui.components.LiveBeatVisualizerStrip
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.EmeraldSuccess
@@ -117,6 +120,7 @@ private enum class NowPlayingTab(val labelRes: Int) {
 @Composable
 fun NowPlayingSheet(
     playbackState: PlaybackUiState,
+    beatState: AudioBeatState,
     lyricsState: LyricsState,
     commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
@@ -140,6 +144,7 @@ fun NowPlayingSheet(
     onOpenEqualizer: () -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: (Track) -> Unit,
+    onArtistClick: (Track) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -153,6 +158,8 @@ fun NowPlayingSheet(
     ) { uri ->
         if (uri != null) onImportLocalLrc(uri)
     }
+
+    val backdropBass = if (playbackState.isPlaying) beatState.bassLevel else 0f
 
     Box(
         modifier = modifier
@@ -170,11 +177,11 @@ fun NowPlayingSheet(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            paletteColors.accent.copy(alpha = 0.22f),
+                            paletteColors.accent.copy(alpha = (0.20f + backdropBass * 0.24f).coerceIn(0f, 0.48f)),
                             Color.Transparent,
                         ),
-                        center = Offset(size.width * 0.5f, size.height * 0.22f),
-                        radius = size.width * 0.85f,
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        radius = size.width * (0.82f + backdropBass * 0.16f),
                     ),
                 )
             }
@@ -269,6 +276,7 @@ fun NowPlayingSheet(
                     NowPlayingTab.PLAYER -> PlayerMainBody(
                         track = track,
                         playbackState = playbackState,
+                        beatState = beatState,
                         commuteAlarmState = commuteAlarmState,
                         paletteColors = paletteColors,
                         isFavorite = isFavorite,
@@ -285,6 +293,7 @@ fun NowPlayingSheet(
                         onOpenEqualizer = onOpenEqualizer,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = { onShareTrack(track) },
+                        onArtistClick = { onArtistClick(track) },
                     )
 
                     NowPlayingTab.LYRICS -> SyncedLyricsBody(
@@ -318,6 +327,7 @@ fun NowPlayingSheet(
 private fun PlayerMainBody(
     track: Track,
     playbackState: PlaybackUiState,
+    beatState: AudioBeatState,
     commuteAlarmState: CommuteAlarmState,
     paletteColors: DynamicAlbumColors,
     isFavorite: Boolean,
@@ -334,6 +344,7 @@ private fun PlayerMainBody(
     onOpenEqualizer: () -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableFloatStateOf(0f) }
@@ -352,31 +363,23 @@ private fun PlayerMainBody(
 
         if (isLandscape) {
             // Responsive 2-column landscape layout for phones in horizontal mode
-            val artSize = (maxHeight * 0.78f).coerceIn(132.dp, 260.dp)
+            val artSize = (maxHeight * 0.68f).coerceIn(124.dp, 232.dp)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(artSize)
-                        .shadow(
-                            elevation = 24.dp,
-                            shape = RoundedCornerShape(22.dp),
-                            ambientColor = paletteColors.accent,
-                            spotColor = paletteColors.accent,
-                        ),
-                ) {
-                    AlbumArtwork(
-                        url = track.thumbnailUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 22.dp,
-                    )
-                }
+                BeatReactiveArtwork(
+                    artworkUrl = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    artSize = artSize,
+                    cornerRadius = 22.dp,
+                    isPlaying = playbackState.isPlaying,
+                    beatState = beatState,
+                    paletteColors = paletteColors,
+                )
 
                 Column(
                     modifier = Modifier
@@ -385,6 +388,12 @@ private fun PlayerMainBody(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center,
                 ) {
+                    LiveBeatVisualizerStrip(
+                        isPlaying = playbackState.isPlaying,
+                        beatState = beatState,
+                        accentColor = paletteColors.accent,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
                     PlayerControlsStack(
                         track = track,
                         playbackState = playbackState,
@@ -414,43 +423,40 @@ private fun PlayerMainBody(
                         onOpenEqualizer = onOpenEqualizer,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = onShareTrack,
+                        onArtistClick = onArtistClick,
                     )
                 }
             }
         } else {
             // Responsive portrait layout scaling smoothly from 320dp mini phones to large flagships
-            val artSize = minOf(maxWidth - (horizontalPad * 2), maxHeight * 0.44f)
-                .coerceIn(148.dp, 320.dp)
+            val artSize = minOf(maxWidth - (horizontalPad * 2) - 24.dp, maxHeight * 0.39f)
+                .coerceIn(144.dp, 296.dp)
             val playButtonSize = if (isCompactHeight) 62.dp else 72.dp
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = horizontalPad, vertical = if (isCompactHeight) 8.dp else 14.dp),
+                    .padding(horizontal = horizontalPad, vertical = if (isCompactHeight) 6.dp else 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceEvenly,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(artSize)
-                        .shadow(
-                            elevation = 26.dp,
-                            shape = RoundedCornerShape(24.dp),
-                            ambientColor = paletteColors.accent,
-                            spotColor = paletteColors.accent,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AlbumArtwork(
-                        url = track.thumbnailUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 24.dp,
-                    )
-                }
+                BeatReactiveArtwork(
+                    artworkUrl = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    artSize = artSize,
+                    cornerRadius = 24.dp,
+                    isPlaying = playbackState.isPlaying,
+                    beatState = beatState,
+                    paletteColors = paletteColors,
+                )
 
-                Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 22.dp))
+                LiveBeatVisualizerStrip(
+                    isPlaying = playbackState.isPlaying,
+                    beatState = beatState,
+                    accentColor = paletteColors.accent,
+                    modifier = Modifier.padding(top = 2.dp, bottom = if (isCompactHeight) 6.dp else 10.dp),
+                )
 
                 PlayerControlsStack(
                     track = track,
@@ -481,6 +487,7 @@ private fun PlayerMainBody(
                     onOpenEqualizer = onOpenEqualizer,
                     onOpenCommuteAlarm = onOpenCommuteAlarm,
                     onShareTrack = onShareTrack,
+                    onArtistClick = onArtistClick,
                 )
             }
         }
@@ -511,6 +518,7 @@ private fun PlayerControlsStack(
     onOpenEqualizer: () -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -529,9 +537,14 @@ private fun PlayerControlsStack(
                 Text(
                     text = track.artist,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = Color.White.copy(alpha = 0.80f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onArtistClick)
+                        .padding(vertical = 2.dp)
+                        .testTag("player_artist_button"),
                 )
             }
 

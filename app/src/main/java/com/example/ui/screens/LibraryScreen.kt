@@ -76,6 +76,7 @@ import com.example.R
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.remote.YouTubeImportProgress
 import com.example.data.spotify.SpotifyImportProgress
+import com.example.domain.model.ArtistItem
 import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
@@ -84,6 +85,7 @@ import com.example.ui.viewmodel.LibraryUiState
 
 enum class LibrarySection(val labelRes: Int) {
     PLAYLISTS(R.string.library_tab_playlists),
+    ARTISTS(R.string.library_tab_artists),
     FAVORITES(R.string.library_tab_favorites),
     DOWNLOADS(R.string.library_tab_downloads),
     LOCAL(R.string.library_tab_local),
@@ -107,10 +109,12 @@ fun LibraryScreen(
     onStartSpotifyImport: (String) -> Unit,
     onDismissSpotifyImport: () -> Unit,
     onOpenYouTubeImport: () -> Unit,
+    onOpenArtistOnline: (ArtistItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var activeSection by remember { mutableStateOf(LibrarySection.PLAYLISTS) }
     var selectedPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var selectedArtistName by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<PlaylistWithSongs?>(null) }
     var showSpotifyDialog by remember { mutableStateOf(false) }
@@ -141,6 +145,12 @@ fun LibraryScreen(
         }
     }
 
+    val libraryArtistGroups = remember(libraryState) { buildLibraryArtistGroups(libraryState) }
+    val selectedArtistGroup = remember(libraryArtistGroups, selectedArtistName) {
+        selectedArtistName?.let { name ->
+            libraryArtistGroups.find { it.artist.name.equals(name, ignoreCase = true) }
+        }
+    }
     val selectedPlaylist = libraryState.playlists.find { it.playlist.playlistId == selectedPlaylistId }
     if (selectedPlaylist != null) {
         BackHandler { selectedPlaylistId = null }
@@ -160,6 +170,19 @@ fun LibraryScreen(
                 onDeletePlaylist(selectedPlaylist.playlist.playlistId)
                 selectedPlaylistId = null
             },
+            modifier = modifier,
+        )
+    } else if (selectedArtistGroup != null) {
+        LibraryArtistDetailView(
+            group = selectedArtistGroup,
+            currentPlayingId = currentPlayingId,
+            favoriteIds = libraryState.favoriteIds,
+            downloadedIds = libraryState.downloadedIds,
+            onBack = { selectedArtistName = null },
+            onPlayQueue = onPlayQueue,
+            onTrackClick = onTrackClick,
+            onTrackMoreClick = onTrackMoreClick,
+            onExploreOnline = { artist -> onOpenArtistOnline(artist) },
             modifier = modifier,
         )
     } else {
@@ -246,6 +269,11 @@ fun LibraryScreen(
                         onCreatePlaylist = { showCreatePlaylistDialog = true },
                         onImportYouTubeMusic = onOpenYouTubeImport,
                         onImportSpotify = { showSpotifyDialog = true },
+                    )
+
+                    LibrarySection.ARTISTS -> LibraryArtistsTabContent(
+                        artistGroups = libraryArtistGroups,
+                        onArtistClick = { selectedArtistName = it.artist.name },
                     )
 
                     LibrarySection.FAVORITES -> TrackListTabContent(

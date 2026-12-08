@@ -51,8 +51,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.model.ArtistItem
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.SearchUiState
@@ -70,6 +72,7 @@ fun SearchScreen(
     onSelectSuggestionOrHistory: (String) -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
     onClearHistory: () -> Unit,
+    onArtistClick: (ArtistItem) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
@@ -313,7 +316,11 @@ fun SearchScreen(
                     }
                 }
 
-                searchState.hasSearched && !searchState.isLoading && searchState.results.isEmpty() && searchState.suggestions.isEmpty() -> {
+                searchState.hasSearched &&
+                    !searchState.isLoading &&
+                    searchState.artists.isEmpty() &&
+                    searchState.results.isEmpty() &&
+                    searchState.suggestions.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = stringResource(R.string.search_no_results),
@@ -393,6 +400,39 @@ fun SearchScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(28.dp),
                                         color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (searchState.artists.isNotEmpty()) {
+                            item(key = "artists_section_header") {
+                                Text(
+                                    text = stringResource(R.string.search_filter_artists),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                            items(
+                                items = searchState.artists,
+                                key = { "artist_${it.browseId.ifBlank { it.name }}" },
+                            ) { artist ->
+                                ArtistRowItem(
+                                    artist = artist,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        onArtistClick(artist)
+                                    },
+                                )
+                            }
+                            if (searchState.results.isNotEmpty()) {
+                                item(key = "songs_section_header") {
+                                    Text(
+                                        text = stringResource(R.string.search_filter_songs),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
                                     )
                                 }
                             }

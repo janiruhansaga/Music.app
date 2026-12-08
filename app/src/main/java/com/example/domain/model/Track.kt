@@ -48,6 +48,24 @@ data class HomeSection(
 )
 
 @Immutable
+data class ArtistItem(
+    val browseId: String = "",
+    val name: String,
+    val subscribers: String = "",
+    val thumbnailUrl: String? = null,
+)
+
+@Immutable
+data class ArtistDetail(
+    val artist: ArtistItem,
+    val description: String = "",
+    val bannerUrl: String? = null,
+    val topSongs: List<Track> = emptyList(),
+    val latestSongs: List<Track> = emptyList(),
+    val allSongs: List<Track> = emptyList(),
+)
+
+@Immutable
 data class StreamAudioResult(
     val videoId: String,
     val audioUrl: String,
