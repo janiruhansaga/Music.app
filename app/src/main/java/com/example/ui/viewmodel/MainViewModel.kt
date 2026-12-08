@@ -18,6 +18,7 @@ import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.ArtistDetail
 import com.example.domain.model.ArtistItem
 import com.example.domain.model.HomeSection
+import com.example.domain.model.LyricsCandidate
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
@@ -178,6 +179,16 @@ class MainViewModel @Inject constructor(
 
     private val _lyricsState = MutableStateFlow<LyricsState>(LyricsState.Idle)
     val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
+
+    private val _manualLyricsSearchResults = MutableStateFlow<List<LyricsCandidate>>(emptyList())
+    val manualLyricsSearchResults: StateFlow<List<LyricsCandidate>> =
+        _manualLyricsSearchResults.asStateFlow()
+
+    private val _isSearchingManualLyrics = MutableStateFlow(false)
+    val isSearchingManualLyrics: StateFlow<Boolean> = _isSearchingManualLyrics.asStateFlow()
+
+    private val _isSavingCustomLyrics = MutableStateFlow(false)
+    val isSavingCustomLyrics: StateFlow<Boolean> = _isSavingCustomLyrics.asStateFlow()
 
     private val _spotifyImportProgress = MutableStateFlow<SpotifyImportProgress?>(null)
     val spotifyImportProgress: StateFlow<SpotifyImportProgress?> = _spotifyImportProgress.asStateFlow()
@@ -803,8 +814,62 @@ class MainViewModel @Inject constructor(
             val state = repository.loadLocalLrc(currentTrack.id, uri)
             _lyricsState.value = state
             if (state is LyricsState.Synced || state is LyricsState.Plain) {
-                showMessage("Loaded local .lrc lyrics")
+                showMessage("Loaded & saved local .lrc lyrics")
             }
+        }
+    }
+
+    fun buildDefaultLyricsQuery(track: Track): String = repository.buildDefaultLyricsQuery(track)
+
+    fun isCloudLyricsSignedIn(): Boolean = repository.isCloudLyricsSignedIn()
+
+    fun clearManualLyricsResults() {
+        _manualLyricsSearchResults.value = emptyList()
+        _isSearchingManualLyrics.value = false
+    }
+
+    fun searchLyricsManual(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _manualLyricsSearchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingManualLyrics.value = true
+            val results = runCatching { repository.searchLyricsManual(trimmed) }
+                .getOrDefault(emptyList())
+            _manualLyricsSearchResults.value = results
+            _isSearchingManualLyrics.value = false
+        }
+    }
+
+    fun applyLyricsCandidate(candidate: LyricsCandidate) {
+        val currentTrack = playbackState.value.currentTrack ?: return
+        viewModelScope.launch {
+            _lyricsState.value = LyricsState.Loading
+            val state = repository.applyLyricsCandidate(currentTrack, candidate)
+            _lyricsState.value = state
+            showMessage("Matched lyrics: ${candidate.trackName}")
+        }
+    }
+
+    fun saveCustomLyrics(
+        rawText: String,
+        shareWithCommunity: Boolean,
+        onFinished: () -> Unit = {},
+    ) {
+        val currentTrack = playbackState.value.currentTrack ?: return
+        viewModelScope.launch {
+            _isSavingCustomLyrics.value = true
+            val outcome = repository.saveCustomLyrics(
+                track = currentTrack,
+                rawText = rawText,
+                shareWithCommunity = shareWithCommunity,
+            )
+            _lyricsState.value = outcome.lyricsState
+            _isSavingCustomLyrics.value = false
+            showMessage(outcome.message)
+            onFinished()
         }
     }
 

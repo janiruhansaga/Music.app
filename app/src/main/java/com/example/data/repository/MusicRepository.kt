@@ -284,6 +284,26 @@ class MusicRepository @Inject constructor(
     suspend fun loadLocalLrc(trackId: String, uri: Uri): LyricsState =
         lyricsRepository.loadLocalLrcFile(trackId, uri)
 
+    suspend fun searchLyricsManual(query: String): List<com.example.domain.model.LyricsCandidate> =
+        lyricsRepository.searchManualCandidates(query)
+
+    suspend fun applyLyricsCandidate(
+        track: Track,
+        candidate: com.example.domain.model.LyricsCandidate,
+    ): LyricsState = lyricsRepository.applyManualCandidate(track, candidate)
+
+    suspend fun saveCustomLyrics(
+        track: Track,
+        rawText: String,
+        shareWithCommunity: Boolean,
+    ): com.example.data.lyrics.SaveLyricsOutcome =
+        lyricsRepository.saveCustomLyrics(track, rawText, shareWithCommunity)
+
+    fun buildDefaultLyricsQuery(track: Track): String =
+        lyricsRepository.buildDefaultSearchQuery(track)
+
+    fun isCloudLyricsSignedIn(): Boolean = lyricsRepository.isCloudLyricsSignedIn()
+
     // Public Spotify Playlist Import -> Saved as Local Room Playlist
     fun importSpotifyPlaylist(url: String): Flow<SpotifyImportProgress> {
         return spotifyImporter.importPublicPlaylist(url).onEach { progress ->

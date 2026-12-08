@@ -587,3 +587,65 @@ test("Messages enforce membership, support voice & view-once photo wipe, and blo
     })
   );
 });
+
+// --- 8. Community Shared Lyrics Rules ---
+
+test("Shared lyrics: unauthenticated blocked, signed-in can read & contribute, only contributor can edit/delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 3000);
+  const lyricsId = "dQw4w9WgXcQ";
+
+  const validLyrics = {
+    trackId: lyricsId,
+    trackTitle: "Sanda Renu",
+    artistName: "Kasun Kalhara",
+    lyricsText: "[00:12.00] Sanda renu galana\n[00:18.50] Me raa yame",
+    synced: true,
+    contributorUid: ALICE_UID,
+    contributorName: "Alice",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated read & write denied
+  await assertFails(unauthDb.collection("shared_lyrics").doc(lyricsId).get());
+  await assertFails(unauthDb.collection("shared_lyrics").doc(lyricsId).set(validLyrics));
+
+  // Spoofed contributorUid denied
+  await assertFails(
+    bobDb.collection("shared_lyrics").doc(lyricsId).set(validLyrics)
+  );
+
+  // Alice contributes lyrics cleanly
+  await assertSucceeds(
+    aliceDb.collection("shared_lyrics").doc(lyricsId).set(validLyrics)
+  );
+
+  // Bob (another signed-in JH Music user) can read by trackId, but cannot bulk-list
+  await assertSucceeds(bobDb.collection("shared_lyrics").doc(lyricsId).get());
+  await assertFails(bobDb.collection("shared_lyrics").get());
+
+  // Bob cannot overwrite or delete Alice's contribution
+  await assertFails(
+    bobDb.collection("shared_lyrics").doc(lyricsId).update({
+      lyricsText: "Vandalized",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("shared_lyrics").doc(lyricsId).delete());
+
+  // Alice can update her own contributed lyrics
+  await assertSucceeds(
+    aliceDb.collection("shared_lyrics").doc(lyricsId).update({
+      lyricsText: "[00:12.00] Sanda renu galana\n[00:18.50] Me raa yame (edited)",
+      synced: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice can delete her own contribution
+  await assertSucceeds(aliceDb.collection("shared_lyrics").doc(lyricsId).delete());
+});
+

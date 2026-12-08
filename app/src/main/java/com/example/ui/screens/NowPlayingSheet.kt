@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -62,6 +64,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -143,6 +146,8 @@ fun NowPlayingSheet(
     onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit,
     onImportLocalLrc: (Uri) -> Unit,
+    onOpenManualLyricsSearch: () -> Unit,
+    onOpenCustomLyricsEditor: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onToggleSlowedReverb: (Boolean) -> Unit,
@@ -313,6 +318,8 @@ fun NowPlayingSheet(
                         onPickLocalLrc = {
                             lrcPickerLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
                         },
+                        onOpenManualSearch = onOpenManualLyricsSearch,
+                        onOpenPasteEditor = onOpenCustomLyricsEditor,
                     )
 
                     NowPlayingTab.QUEUE -> UpNextQueueBody(
@@ -1041,6 +1048,8 @@ private fun SyncedLyricsBody(
     accentColor: Color,
     onSeekToLine: (Long) -> Unit,
     onPickLocalLrc: () -> Unit,
+    onOpenManualSearch: () -> Unit,
+    onOpenPasteEditor: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1056,31 +1065,63 @@ private fun SyncedLyricsBody(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val badgeText = when (lyricsState) {
-                is LyricsState.Synced -> "${stringResource(R.string.lyrics_synced_badge)} (${lyricsState.source})"
-                is LyricsState.Plain -> "${stringResource(R.string.lyrics_plain_badge)} (${lyricsState.source})"
-                else -> "LRCLIB • Sinhala, Tamil, Hindi & English"
+                is LyricsState.Synced -> "${stringResource(R.string.lyrics_synced_badge)} • ${lyricsState.source}"
+                is LyricsState.Plain -> "${stringResource(R.string.lyrics_plain_badge)} • ${lyricsState.source}"
+                else -> "LRCLIB • YouTube CC • Community"
             }
             Text(
                 text = badgeText,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.72f),
+                color = Color.White.copy(alpha = 0.74f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 8.dp),
+                    .padding(end = 6.dp),
             )
-            FilledTonalButton(
-                onClick = onPickLocalLrc,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("load_local_lrc_button"),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.lyrics_load_local),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                IconButton(
+                    onClick = onOpenManualSearch,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lyrics_manual_search_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.lyrics_manual_search_title),
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onOpenPasteEditor,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lyrics_paste_edit_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EditNote,
+                        contentDescription = stringResource(R.string.lyrics_add_edit_title),
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onPickLocalLrc,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("load_local_lrc_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = stringResource(R.string.lyrics_load_local),
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -1133,19 +1174,61 @@ private fun SyncedLyricsBody(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(24.dp),
+                            .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
                             text = stringResource(R.string.lyrics_not_found),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.90f),
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        FilledTonalButton(onClick = onPickLocalLrc) {
-                            Text(stringResource(R.string.lyrics_load_local))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Try searching with a shorter title, or paste lyrics once to save & share with everyone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.68f),
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenManualSearch,
+                                modifier = Modifier.testTag("lyrics_empty_search_button"),
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Search Lyrics")
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenPasteEditor,
+                                modifier = Modifier.testTag("lyrics_empty_paste_button"),
+                            ) {
+                                Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add Lyrics")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onPickLocalLrc,
+                            modifier = Modifier.testTag("lyrics_empty_lrc_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.lyrics_load_local),
+                                color = Color.White.copy(alpha = 0.90f),
+                            )
                         }
                     }
                 }

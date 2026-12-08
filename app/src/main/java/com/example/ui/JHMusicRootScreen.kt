@@ -83,6 +83,7 @@ import com.example.R
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.update.UpdateCheckResult
+import com.example.domain.model.LyricsState
 import com.example.domain.model.Track
 import com.example.ui.auth.getAppSigningSha1
 import com.example.ui.auth.onGoogleSignInClicked
@@ -94,10 +95,12 @@ import com.example.ui.components.AudioEffectsBottomSheet
 import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.CommuteArrivalDialog
 import com.example.ui.components.CommuteStopAlarmSheet
+import com.example.ui.components.CustomLyricsEditorSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
 import com.example.ui.components.LocalGlassUiEnabled
+import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.TrackOptionsBottomSheet
 import com.example.ui.components.shareTrack
@@ -204,6 +207,9 @@ fun JHMusicRootScreen(
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val beatState by viewModel.beatState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val manualLyricsResults by viewModel.manualLyricsSearchResults.collectAsStateWithLifecycle()
+    val isSearchingManualLyrics by viewModel.isSearchingManualLyrics.collectAsStateWithLifecycle()
+    val isSavingCustomLyrics by viewModel.isSavingCustomLyrics.collectAsStateWithLifecycle()
     val spotifyImportProgress by viewModel.spotifyImportProgress.collectAsStateWithLifecycle()
     val youtubeImportProgress by viewModel.youtubeImportProgress.collectAsStateWithLifecycle()
     val userPreferences by viewModel.userPreferences.collectAsStateWithLifecycle()
@@ -241,6 +247,8 @@ fun JHMusicRootScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showCommuteAlarmSheet by remember { mutableStateOf(false) }
+    var showManualLyricsSearchSheet by remember { mutableStateOf(false) }
+    var showCustomLyricsEditorSheet by remember { mutableStateOf(false) }
     var showYouTubeImportDialog by remember { mutableStateOf(false) }
     var showUpdatePopupManual by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
@@ -687,6 +695,13 @@ fun JHMusicRootScreen(
                         onMoveQueueItem = viewModel.playbackController::moveQueueItem,
                         onRemoveQueueItem = viewModel.playbackController::removeQueueItem,
                         onImportLocalLrc = viewModel::importLocalLrc,
+                        onOpenManualLyricsSearch = {
+                            viewModel.clearManualLyricsResults()
+                            showManualLyricsSearchSheet = true
+                        },
+                        onOpenCustomLyricsEditor = {
+                            showCustomLyricsEditorSheet = true
+                        },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenEqualizer = { showEqualizerSheet = true },
                         onToggleSlowedReverb = viewModel::toggleSlowedReverb,
@@ -936,6 +951,51 @@ fun JHMusicRootScreen(
                     showQuickCreatePlaylist = false
                 },
             )
+        }
+
+        // Manual Lyrics Search Sheet
+        if (showManualLyricsSearchSheet) {
+            val activeTrack = playbackState.currentTrack
+            if (activeTrack != null) {
+                ManualLyricsSearchSheet(
+                    track = activeTrack,
+                    initialQuery = viewModel.buildDefaultLyricsQuery(activeTrack),
+                    results = manualLyricsResults,
+                    isSearching = isSearchingManualLyrics,
+                    onSearch = viewModel::searchLyricsManual,
+                    onSelectCandidate = viewModel::applyLyricsCandidate,
+                    onOpenPasteEditor = { showCustomLyricsEditorSheet = true },
+                    onDismiss = { showManualLyricsSearchSheet = false },
+                )
+            }
+        }
+
+        // Paste / Edit & Cloud-Share Custom Lyrics Sheet
+        if (showCustomLyricsEditorSheet) {
+            val activeTrack = playbackState.currentTrack
+            if (activeTrack != null) {
+                val initialLyricsText = when (val state = lyricsState) {
+                    is LyricsState.Plain -> state.text
+                    is LyricsState.Synced -> state.rawText.ifBlank {
+                        state.lines.joinToString("\n") { it.text }
+                    }
+                    else -> ""
+                }
+                CustomLyricsEditorSheet(
+                    track = activeTrack,
+                    initialText = initialLyricsText,
+                    isSignedIn = currentUser != null && viewModel.isCloudLyricsSignedIn(),
+                    isSaving = isSavingCustomLyrics,
+                    onSave = { rawText, shareToCommunity ->
+                        viewModel.saveCustomLyrics(
+                            rawText = rawText,
+                            shareWithCommunity = shareToCommunity,
+                            onFinished = { showCustomLyricsEditorSheet = false },
+                        )
+                    },
+                    onDismiss = { showCustomLyricsEditorSheet = false },
+                )
+            }
         }
     }
 }

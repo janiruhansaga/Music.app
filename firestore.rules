@@ -143,6 +143,20 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // --- Community Shared Lyrics Validator ---
+
+    function isValidSharedLyrics(data) {
+      return data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 200 &&
+             data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 200 &&
+             data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 200 &&
+             data.lyricsText is string && data.lyricsText.size() >= 1 && data.lyricsText.size() <= 25000 &&
+             data.synced is bool &&
+             data.contributorUid is string && isValidId(data.contributorUid) &&
+             data.contributorName is string && data.contributorName.size() >= 1 && data.contributorName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Collection: /users/{userId} (strictly owner-isolated PII; no listing) ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -373,6 +387,31 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && existing().senderId == request.auth.uid;
       }
+    }
+
+    // --- Collection: /shared_lyrics/{lyricsId} (Community-Contributed Track Lyrics) ---
+    match /shared_lyrics/{lyricsId} {
+      // Single-document lookup by sanitized trackId for signed-in users; bulk listing blocked
+      allow get: if isSignedIn() && isValidId(lyricsId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(lyricsId) &&
+                       isValidSharedLyrics(incoming()) &&
+                       incoming().contributorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['trackId', 'trackTitle', 'artistName', 'lyricsText', 'synced', 'contributorUid', 'contributorName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['trackId', 'trackTitle', 'artistName', 'lyricsText', 'synced', 'contributorUid', 'contributorName', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(lyricsId) &&
+                       existing().contributorUid == request.auth.uid &&
+                       isValidSharedLyrics(incoming()) &&
+                       incoming().contributorUid == existing().contributorUid &&
+                       incoming().trackId == existing().trackId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['trackTitle', 'artistName', 'lyricsText', 'synced', 'contributorName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(lyricsId) && existing().contributorUid == request.auth.uid;
     }
   }
 }

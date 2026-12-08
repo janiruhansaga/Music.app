@@ -85,10 +85,14 @@
     <string name="player_add_queue">Add to queue</string>
     <string name="player_more_options">Track options</string>
     <string name="lyrics_loading">Fetching synced lyrics…</string>
-    <string name="lyrics_not_found">No lyrics found on LRCLIB or local storage.</string>
+    <string name="lyrics_not_found">No lyrics found automatically for this song.</string>
     <string name="lyrics_load_local">Load .lrc file</string>
     <string name="lyrics_synced_badge">Synced • Tap line to seek</string>
     <string name="lyrics_plain_badge">Plain Lyrics</string>
+    <string name="lyrics_manual_search_title">Search Lyrics Manually</string>
+    <string name="lyrics_add_edit_title">Add / Edit Lyrics</string>
+    <string name="lyrics_share_community_title">Share with JH Music Community</string>
+    <string name="lyrics_save_action">Save Lyrics</string>
     <string name="queue_empty">Queue is empty</string>
     <string name="queue_move_up">Move up</string>
     <string name="queue_move_down">Move down</string>

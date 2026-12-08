@@ -472,6 +472,62 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SharedLyrics": {
+      "title": "SharedLyrics",
+      "description": "Community-contributed synced (.lrc) or plain lyrics keyed by sanitized track ID so JH Music users share lyrics for songs missing from LRCLIB.",
+      "type": "object",
+      "properties": {
+        "trackId": {
+          "type": "string",
+          "description": "Original track identifier (1 to 200 chars)."
+        },
+        "trackTitle": {
+          "type": "string",
+          "description": "Song title (1 to 200 chars)."
+        },
+        "artistName": {
+          "type": "string",
+          "description": "Artist name (1 to 200 chars)."
+        },
+        "lyricsText": {
+          "type": "string",
+          "description": "Plain or LRC-formatted lyrics text (1 to 25000 chars)."
+        },
+        "synced": {
+          "type": "boolean",
+          "description": "True if lyricsText contains valid [mm:ss] LRC timestamps."
+        },
+        "contributorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the contributor."
+        },
+        "contributorName": {
+          "type": "string",
+          "description": "Display name of the contributor (1 to 100 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "trackId",
+        "trackTitle",
+        "artistName",
+        "lyricsText",
+        "synced",
+        "contributorUid",
+        "contributorName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -522,6 +578,12 @@
         "$ref": "#/entities/ChatMessage"
       },
       "description": "Real-time text, photo, view-once photo, and voice messages inside a chat room."
+    },
+    "/shared_lyrics/{lyricsId}": {
+      "schema": {
+        "$ref": "#/entities/SharedLyrics"
+      },
+      "description": "Community-contributed lyrics keyed by sanitized track ID."
     }
   }
 }
