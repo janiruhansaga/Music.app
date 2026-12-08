@@ -5,6 +5,8 @@ import com.example.domain.model.HomeSection
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -12,13 +14,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Direct HTTP client for YouTube Music's internal `youtubei/v1` endpoints:
- * - `/youtubei/v1/search` (Songs, Albums, Artists)
- * - `/youtubei/v1/browse` (`FEmusic_home` and `FEmusic_explore` for Home recommendations)
+ * Direct HTTP client for YouTube Music & YouTube internal `youtubei/v1` endpoints:
+ * - `/youtubei/v1/browse` (`FEmusic_new_releases_videos`, `FEmusic_new_releases`,
+ *   `FEmusic_explore`, `FEmusic_home`) for live New Releases & Home recommendations
+ * - `/youtubei/v1/search` (YouTube Music Songs/Videos/Albums/Artists + YouTube upload-date
+ *   sorted search so songs released today/yesterday appear immediately)
  * - `/youtubei/v1/next` (Radio / Up-Next related tracks for a given `videoId`)
  *
  * Runs 100% on-device with no API keys or external servers.
@@ -32,70 +37,206 @@ class YouTubeMusicClient @Inject constructor(
         query: String,
         filter: SearchFilter = SearchFilter.SONGS,
     ): List<Track> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
-        val body = buildBaseContext().apply {
-            put("query", query.trim())
-            put("params", filter.ytMusicParams)
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+
+        when (filter) {
+            SearchFilter.LATEST -> searchLatestUploads(trimmed)
+            SearchFilter.SONGS -> searchSongsWithFreshUploads(trimmed)
+            SearchFilter.VIDEOS -> searchVideosWithFallback(trimmed)
+            SearchFilter.ALBUMS,
+            SearchFilter.ARTISTS,
+            -> searchYouTubeMusicOnly(trimmed, filter.ytMusicParams)
         }
-        val responseJson = postYouTubeMusic("search", body)
-        val parsed = parseSearchTracks(responseJson)
-        if (parsed.isNotEmpty()) {
-            parsed
-        } else {
-            // Broaden query without strict filter params if filtered tab returned empty
-            val fallbackBody = buildBaseContext().apply {
-                put("query", query.trim())
+    }
+
+    /**
+     * Fetches brand-new songs & official music videos from YouTube Music's New Releases
+     * browse endpoints (`FEmusic_new_releases_videos`, `FEmusic_new_releases`, `FEmusic_explore`)
+     * combined with today/this-week upload-date-sorted YouTube music drops.
+     */
+    suspend fun getNewReleases(): List<Track> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val country = deviceCountryCode()
+            val newVideosDeferred = async {
+                runCatching { extractTracksFromBrowse(BROWSE_NEW_RELEASES_VIDEOS, country) }
+                    .onFailure { Log.w(TAG, "$BROWSE_NEW_RELEASES_VIDEOS failed: ${it.message}") }
+                    .getOrDefault(emptyList())
             }
-            parseSearchTracks(postYouTubeMusic("search", fallbackBody))
+            val newReleasesDeferred = async {
+                runCatching { extractTracksFromBrowse(BROWSE_NEW_RELEASES, country) }
+                    .onFailure { Log.w(TAG, "$BROWSE_NEW_RELEASES failed: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val exploreDeferred = async {
+                runCatching {
+                    browseMusicSections(BROWSE_EXPLORE, country)
+                        .filter { section ->
+                            val lower = section.title.lowercase(Locale.US)
+                            lower.contains("new") ||
+                                lower.contains("release") ||
+                                lower.contains("video") ||
+                                lower.contains("chart") ||
+                                lower.contains("trending")
+                        }
+                        .flatMap { it.tracks }
+                }.getOrDefault(emptyList())
+            }
+            val todayGlobalDeferred = async {
+                runCatching {
+                    searchWebVideos(
+                        query = "new song official music video",
+                        sp = SP_THIS_WEEK_UPLOAD_DATE,
+                        gl = country,
+                        strictSongDuration = true,
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val todayLocalDeferred = async {
+                runCatching {
+                    searchWebVideos(
+                        query = "new sinhala song official music video",
+                        sp = SP_THIS_WEEK_UPLOAD_DATE,
+                        gl = "LK",
+                        strictSongDuration = true,
+                    )
+                }.getOrDefault(emptyList())
+            }
+
+            val merged = LinkedHashMap<String, Track>()
+            // 1. Official YouTube Music New Releases & New Music Videos
+            newVideosDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            newReleasesDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            // 2. Ultra-fresh songs uploaded today / this week
+            todayLocalDeferred.await().take(12).forEach { merged.putIfAbsent(it.id, it) }
+            todayGlobalDeferred.await().take(12).forEach { merged.putIfAbsent(it.id, it) }
+            // 3. Explore New Releases / Trending Music Videos
+            exploreDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+
+            merged.values.take(36).toList()
+        }
+    }
+
+    /**
+     * Fetches the newest Sinhala songs uploaded today & this week via upload-date-sorted search
+     * so brand-new releases appear even before YouTube Music's algorithm indexes them.
+     */
+    suspend fun getLatestSinhalaReleases(): List<Track> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val todayDeferred = async {
+                runCatching {
+                    searchWebVideos(
+                        query = "new sinhala song official music video",
+                        sp = SP_THIS_WEEK_UPLOAD_DATE,
+                        gl = "LK",
+                        strictSongDuration = true,
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val newestAudioDeferred = async {
+                runCatching {
+                    searchWebVideos(
+                        query = "sinhala new song official",
+                        sp = SP_UPLOAD_DATE,
+                        gl = "LK",
+                        strictSongDuration = true,
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val ytmSinhalaDeferred = async {
+                runCatching {
+                    searchYouTubeMusicOnly("new sinhala song official", SearchFilter.SONGS.ytMusicParams)
+                }.getOrDefault(emptyList())
+            }
+
+            val merged = LinkedHashMap<String, Track>()
+            todayDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            newestAudioDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            ytmSinhalaDeferred.await().take(10).forEach { merged.putIfAbsent(it.id, it) }
+            merged.values.take(28).toList()
         }
     }
 
     suspend fun getHomeRecommendations(): List<HomeSection> = withContext(Dispatchers.IO) {
-        val sections = mutableListOf<HomeSection>()
-        runCatching {
-            val homeBody = buildBaseContext().apply {
-                put("browseId", "FEmusic_home")
+        coroutineScope {
+            val country = deviceCountryCode()
+            val newReleasesDeferred = async {
+                runCatching { getNewReleases() }.getOrDefault(emptyList())
             }
-            val homeJson = postYouTubeMusic("browse", homeBody)
-            sections += parseBrowseSections(homeJson)
-        }.onFailure { err ->
-            Log.w(TAG, "FEmusic_home browse failed: ${err.message}")
-        }
+            val latestSinhalaDeferred = async {
+                runCatching { getLatestSinhalaReleases() }.getOrDefault(emptyList())
+            }
+            val homeDeferred = async {
+                runCatching { browseMusicSections(BROWSE_HOME, country) }
+                    .onFailure { Log.w(TAG, "$BROWSE_HOME browse failed: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val exploreDeferred = async {
+                runCatching { browseMusicSections(BROWSE_EXPLORE, country) }
+                    .onFailure { Log.w(TAG, "$BROWSE_EXPLORE browse failed: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
 
-        if (sections.isEmpty()) {
-            // Fallback to FEmusic_explore or live trending search queries so Home is always populated
-            runCatching {
-                val exploreBody = buildBaseContext().apply {
-                    put("browseId", "FEmusic_explore")
+            val sections = mutableListOf<HomeSection>()
+            val seenTitles = HashSet<String>()
+
+            val newReleases = newReleasesDeferred.await()
+            if (newReleases.isNotEmpty()) {
+                sections += HomeSection(
+                    title = "New Releases",
+                    subtitle = "Latest songs & official videos dropped today and this week",
+                    tracks = newReleases.take(18),
+                )
+                seenTitles += "new releases"
+            }
+
+            val freshSinhala = latestSinhalaDeferred.await()
+            if (freshSinhala.isNotEmpty()) {
+                sections += HomeSection(
+                    title = "Just Dropped • Sinhala",
+                    subtitle = "Newest Sinhala songs uploaded today & this week",
+                    tracks = freshSinhala.take(16),
+                )
+                seenTitles += "just dropped • sinhala"
+            }
+
+            for (section in exploreDeferred.await()) {
+                val key = section.title.trim().lowercase(Locale.US)
+                if (section.tracks.isNotEmpty() && seenTitles.add(key)) {
+                    sections += section
                 }
-                sections += parseBrowseSections(postYouTubeMusic("browse", exploreBody))
-            }.onFailure { err ->
-                Log.w(TAG, "FEmusic_explore browse failed: ${err.message}")
             }
-        }
 
-        if (sections.isEmpty()) {
-            val quickPicks = runCatching { search("top global hits 2026 official audio", SearchFilter.SONGS) }
-                .getOrDefault(emptyList())
-            val chillMix = runCatching { search("lo-fi chill acoustic hits", SearchFilter.SONGS) }
-                .getOrDefault(emptyList())
-            if (quickPicks.isNotEmpty()) {
-                sections += HomeSection(
-                    title = "Quick Picks",
-                    subtitle = "Popular right now on YouTube Music",
-                    tracks = quickPicks.take(12),
-                )
+            for (section in homeDeferred.await()) {
+                val key = section.title.trim().lowercase(Locale.US)
+                if (section.tracks.isNotEmpty() && seenTitles.add(key)) {
+                    sections += section
+                }
             }
-            if (chillMix.isNotEmpty()) {
-                sections += HomeSection(
-                    title = "Focus & Chill",
-                    subtitle = "Curated ambient & acoustic sessions",
-                    tracks = chillMix.take(10),
-                )
-            }
-        }
 
-        sections.filter { it.tracks.isNotEmpty() }
+            if (sections.isEmpty()) {
+                val quickPicks = runCatching { search("top global hits official audio", SearchFilter.SONGS) }
+                    .getOrDefault(emptyList())
+                val chillMix = runCatching { search("lo-fi chill acoustic hits", SearchFilter.SONGS) }
+                    .getOrDefault(emptyList())
+                if (quickPicks.isNotEmpty()) {
+                    sections += HomeSection(
+                        title = "Quick Picks",
+                        subtitle = "Popular right now on YouTube Music",
+                        tracks = quickPicks.take(12),
+                    )
+                }
+                if (chillMix.isNotEmpty()) {
+                    sections += HomeSection(
+                        title = "Focus & Chill",
+                        subtitle = "Curated ambient & acoustic sessions",
+                        tracks = chillMix.take(10),
+                    )
+                }
+            }
+
+            sections.filter { it.tracks.isNotEmpty() }
+        }
     }
 
     suspend fun getRelatedTracks(videoId: String): List<Track> = withContext(Dispatchers.IO) {
@@ -129,6 +270,208 @@ class YouTubeMusicClient @Inject constructor(
         search(moodQuery, SearchFilter.SONGS)
     }
 
+    /**
+     * Searches sorted strictly by Upload Date (`sp = CAI%3D`) so songs released minutes,
+     * hours, or days ago appear right at the top.
+     */
+    private suspend fun searchLatestUploads(query: String): List<Track> = coroutineScope {
+        val country = deviceCountryCode()
+        val byDateDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = SP_UPLOAD_DATE,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.onFailure { Log.w(TAG, "YouTube upload-date search failed: ${it.message}") }
+                .getOrDefault(emptyList())
+        }
+        val thisWeekDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = SP_THIS_WEEK_UPLOAD_DATE,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val merged = LinkedHashMap<String, Track>()
+        byDateDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+        thisWeekDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+        if (merged.isEmpty()) {
+            searchYouTubeMusicOnly(query, SearchFilter.VIDEOS.ytMusicParams)
+                .forEach { merged.putIfAbsent(it.id, it) }
+        }
+        merged.values.toList()
+    }
+
+    /**
+     * Merges YouTube Music catalog songs with fresh YouTube uploads so searching for a brand-new
+     * song released today/yesterday finds it immediately even on the default "Songs" tab.
+     */
+    private suspend fun searchSongsWithFreshUploads(query: String): List<Track> = coroutineScope {
+        val country = deviceCountryCode()
+        val ytmSongsDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, SearchFilter.SONGS.ytMusicParams) }
+                .getOrDefault(emptyList())
+        }
+        val ytmVideosDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, SearchFilter.VIDEOS.ytMusicParams) }
+                .getOrDefault(emptyList())
+        }
+        val freshWebDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = SP_THIS_WEEK_UPLOAD_DATE,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+        val webRelevanceDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = null,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val ytmSongs = ytmSongsDeferred.await()
+        val ytmVideos = ytmVideosDeferred.await()
+        val freshWeb = freshWebDeferred.await()
+        val webRelevance = webRelevanceDeferred.await()
+
+        val merged = LinkedHashMap<String, Track>()
+        // Keep top 3 YTM catalog matches first for high-relevance classic searches
+        ytmSongs.take(3).forEach { merged.putIfAbsent(it.id, it) }
+        // Inject brand-new releases uploaded recently (hours/days/week ago) near the top
+        freshWeb.filter { isRecentUpload(it.album) }.take(6).forEach { merged.putIfAbsent(it.id, it) }
+        // Then web relevance matches that are recent uploads (captures exact new song titles)
+        webRelevance.filter { isRecentUpload(it.album) }.take(6).forEach { merged.putIfAbsent(it.id, it) }
+        // Remaining YTM songs & official music videos
+        ytmSongs.drop(3).forEach { merged.putIfAbsent(it.id, it) }
+        ytmVideos.take(10).forEach { merged.putIfAbsent(it.id, it) }
+        // Remaining YouTube matches as catch-all for newly released/unindexed tracks
+        webRelevance.forEach { merged.putIfAbsent(it.id, it) }
+
+        merged.values.take(35).toList()
+    }
+
+    private suspend fun searchVideosWithFallback(query: String): List<Track> = coroutineScope {
+        val country = deviceCountryCode()
+        val ytmVideosDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, SearchFilter.VIDEOS.ytMusicParams) }
+                .getOrDefault(emptyList())
+        }
+        val webDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = null,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val merged = LinkedHashMap<String, Track>()
+        ytmVideosDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+        webDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+        merged.values.take(35).toList()
+    }
+
+    private fun searchYouTubeMusicOnly(query: String, params: String): List<Track> {
+        val body = buildBaseContext().apply {
+            put("query", query)
+            if (params.isNotBlank()) put("params", params)
+        }
+        val responseJson = postYouTubeMusic("search", body)
+        val parsed = parseSearchTracks(responseJson)
+        if (parsed.isNotEmpty()) return parsed
+
+        val fallbackBody = buildBaseContext().apply {
+            put("query", query)
+        }
+        return parseSearchTracks(postYouTubeMusic("search", fallbackBody))
+    }
+
+    private fun browseMusicSections(
+        browseId: String,
+        gl: String = deviceCountryCode(),
+    ): List<HomeSection> {
+        val body = buildBaseContext(gl).apply {
+            put("browseId", browseId)
+        }
+        val json = postYouTubeMusic("browse", body)
+        return parseBrowseSections(json)
+    }
+
+    private fun extractTracksFromBrowse(
+        browseId: String,
+        gl: String = deviceCountryCode(),
+    ): List<Track> {
+        val body = buildBaseContext(gl).apply {
+            put("browseId", browseId)
+        }
+        val json = postYouTubeMusic("browse", body)
+        val tracks = LinkedHashMap<String, Track>()
+
+        parseBrowseSections(json).forEach { section ->
+            section.tracks.forEach { tracks.putIfAbsent(it.id, it) }
+        }
+
+        // Also scan directly for any two-row or responsive items (e.g., FEmusic_new_releases_videos grids)
+        val twoRowItems = mutableListOf<JSONObject>()
+        collectObjectsByKey(json, "musicTwoRowItemRenderer", twoRowItems)
+        for (item in twoRowItems) {
+            parseTwoRowItem(item)?.let { tracks.putIfAbsent(it.id, it) }
+        }
+        val responsiveItems = mutableListOf<JSONObject>()
+        collectObjectsByKey(json, "musicResponsiveListItemRenderer", responsiveItems)
+        for (item in responsiveItems) {
+            parseResponsiveListItem(item)?.let { tracks.putIfAbsent(it.id, it) }
+        }
+
+        return tracks.values.toList()
+    }
+
+    private fun searchWebVideos(
+        query: String,
+        sp: String?,
+        gl: String = deviceCountryCode(),
+        strictSongDuration: Boolean,
+    ): List<Track> {
+        val payload = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().apply {
+                    put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_CLIENT_VERSION)
+                            put("hl", "en")
+                            put("gl", gl)
+                        },
+                    )
+                },
+            )
+            put("query", query)
+            if (!sp.isNullOrBlank()) {
+                put("params", sp)
+            }
+        }
+        val json = postYouTubeWeb("search", payload)
+        return parseWebVideoRenderers(json, strictSongDuration)
+    }
+
     private fun postYouTubeMusic(endpoint: String, payload: JSONObject): JSONObject {
         val request = Request.Builder()
             .url("$BASE_URL/$endpoint?prettyPrint=false")
@@ -149,7 +492,27 @@ class YouTubeMusicClient @Inject constructor(
         }
     }
 
-    private fun buildBaseContext(): JSONObject = JSONObject().apply {
+    private fun postYouTubeWeb(endpoint: String, payload: JSONObject): JSONObject {
+        val request = Request.Builder()
+            .url("$WEB_BASE_URL/$endpoint?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", WEB_REMIX_USER_AGENT)
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/")
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .build()
+
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("YouTube $endpoint failed with HTTP ${response.code}")
+            }
+            return JSONObject(response.body?.string().orEmpty())
+        }
+    }
+
+    private fun buildBaseContext(gl: String = deviceCountryCode()): JSONObject = JSONObject().apply {
         put(
             "context",
             JSONObject().apply {
@@ -159,11 +522,18 @@ class YouTubeMusicClient @Inject constructor(
                         put("clientName", "WEB_REMIX")
                         put("clientVersion", WEB_REMIX_VERSION)
                         put("hl", "en")
-                        put("gl", "US")
+                        put("gl", gl)
                     },
                 )
             },
         )
+    }
+
+    private fun deviceCountryCode(): String {
+        return Locale.getDefault().country
+            .uppercase(Locale.US)
+            .takeIf { it.length == 2 }
+            ?: "LK"
     }
 
     private fun parseSearchTracks(root: JSONObject): List<Track> {
@@ -179,12 +549,61 @@ class YouTubeMusicClient @Inject constructor(
         return results.values.toList()
     }
 
-    private fun parseBrowseSections(root: JSONObject): List<HomeSection> {
-        val shelves = mutableListOf<JSONObject>()
-        collectObjectsByKey(root, "musicCarouselShelfRenderer", shelves)
+    private fun parseWebVideoRenderers(
+        root: JSONObject,
+        strictSongDuration: Boolean,
+    ): List<Track> {
+        val renderers = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "videoRenderer", renderers)
 
+        val tracks = LinkedHashMap<String, Track>()
+        for (video in renderers) {
+            val videoId = video.optString("videoId")
+            if (videoId.isBlank()) continue
+
+            val title = extractRunsText(video.optJSONObject("title")).ifBlank { continue }
+            val lengthText = extractRunsText(video.optJSONObject("lengthText"))
+            val durationMs = parseDurationText(lengthText)
+            // Skip livestreams & upcoming premieres that have no playable duration yet
+            if (durationMs <= 0L) continue
+            if (strictSongDuration) {
+                // Keep real full songs (1 min to 12 min), skip Shorts & hour-long compilations
+                if (durationMs !in 60_000L..720_000L) continue
+            } else {
+                // For user searches, only skip ultra-short non-song snippets (< 25s)
+                if (durationMs < 25_000L) continue
+            }
+
+            val artist = extractRunsText(video.optJSONObject("ownerText"))
+                .ifBlank { extractRunsText(video.optJSONObject("longBylineText")) }
+                .ifBlank { extractRunsText(video.optJSONObject("shortBylineText")) }
+                .ifBlank { "YouTube" }
+            val publishedTime = extractRunsText(video.optJSONObject("publishedTimeText"))
+            val thumb = extractBestThumbnail(video.optJSONObject("thumbnail"))
+                ?: highResThumbnailUrl(videoId)
+
+            tracks.putIfAbsent(
+                videoId,
+                Track(
+                    id = videoId,
+                    title = title,
+                    artist = artist,
+                    album = publishedTime,
+                    durationMs = durationMs,
+                    thumbnailUrl = upgradeThumbnailResolution(thumb),
+                ),
+            )
+        }
+        return tracks.values.toList()
+    }
+
+    private fun parseBrowseSections(root: JSONObject): List<HomeSection> {
         val sections = mutableListOf<HomeSection>()
-        for (shelf in shelves) {
+
+        // 1. Standard carousel shelves (FEmusic_home, FEmusic_explore, FEmusic_new_releases)
+        val carousels = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "musicCarouselShelfRenderer", carousels)
+        for (shelf in carousels) {
             val headerTitle = shelf
                 .optJSONObject("header")
                 ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
@@ -194,24 +613,58 @@ class YouTubeMusicClient @Inject constructor(
                 .ifBlank { "Recommended" }
 
             val contents = shelf.optJSONArray("contents") ?: continue
-            val tracks = LinkedHashMap<String, Track>()
-            for (i in 0 until contents.length()) {
-                val entry = contents.optJSONObject(i) ?: continue
-                entry.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
-                    parseResponsiveListItem(r)?.let { tracks.putIfAbsent(it.id, it) }
-                }
-                entry.optJSONObject("musicTwoRowItemRenderer")?.let { r ->
-                    parseTwoRowItem(r)?.let { tracks.putIfAbsent(it.id, it) }
-                }
-            }
+            val tracks = parseShelfItemsArray(contents)
             if (tracks.isNotEmpty()) {
-                sections += HomeSection(
-                    title = headerTitle,
-                    tracks = tracks.values.toList(),
-                )
+                sections += HomeSection(title = headerTitle, tracks = tracks)
             }
         }
+
+        // 2. Vertical musicShelfRenderer sections
+        val musicShelves = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "musicShelfRenderer", musicShelves)
+        for (shelf in musicShelves) {
+            val headerTitle = extractRunsText(shelf.optJSONObject("title"))
+                .ifBlank { "New Releases" }
+            val contents = shelf.optJSONArray("contents") ?: continue
+            val tracks = parseShelfItemsArray(contents)
+            if (tracks.isNotEmpty()) {
+                sections += HomeSection(title = headerTitle, tracks = tracks)
+            }
+        }
+
+        // 3. Grid sections (used by FEmusic_new_releases_videos & FEmusic_new_releases)
+        val grids = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "gridRenderer", grids)
+        for (grid in grids) {
+            val headerTitle = grid
+                .optJSONObject("header")
+                ?.optJSONObject("gridHeaderRenderer")
+                ?.optJSONObject("title")
+                ?.let { extractRunsText(it) }
+                .orEmpty()
+                .ifBlank { "New Releases" }
+            val items = grid.optJSONArray("items") ?: continue
+            val tracks = parseShelfItemsArray(items)
+            if (tracks.isNotEmpty()) {
+                sections += HomeSection(title = headerTitle, tracks = tracks)
+            }
+        }
+
         return sections
+    }
+
+    private fun parseShelfItemsArray(items: JSONArray): List<Track> {
+        val tracks = LinkedHashMap<String, Track>()
+        for (i in 0 until items.length()) {
+            val entry = items.optJSONObject(i) ?: continue
+            entry.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
+                parseResponsiveListItem(r)?.let { tracks.putIfAbsent(it.id, it) }
+            }
+            entry.optJSONObject("musicTwoRowItemRenderer")?.let { r ->
+                parseTwoRowItem(r)?.let { tracks.putIfAbsent(it.id, it) }
+            }
+        }
+        return tracks.values.toList()
     }
 
     private fun parseUpNextTracks(root: JSONObject): List<Track> {
@@ -306,6 +759,7 @@ class YouTubeMusicClient @Inject constructor(
                 ?.optJSONObject("watchEndpoint")
                 ?.optString("videoId")
                 ?.takeIf { it.isNotBlank() }
+            ?: extractVideoId(item)
             ?: return null
 
         val title = extractRunsText(item.optJSONObject("title"))
@@ -314,6 +768,7 @@ class YouTubeMusicClient @Inject constructor(
         val subtitleParts = extractCleanMetadataParts(item.optJSONObject("subtitle")?.optJSONArray("runs"))
             .filterNot { isNoiseLabel(it) }
         val artist = subtitleParts.firstOrNull() ?: "YouTube Music"
+        val album = subtitleParts.getOrNull(1).orEmpty()
         val thumbnail = extractBestThumbnail(
             item.optJSONObject("thumbnailRenderer")
                 ?.optJSONObject("musicThumbnailRenderer")
@@ -324,6 +779,7 @@ class YouTubeMusicClient @Inject constructor(
             id = videoId,
             title = title,
             artist = artist,
+            album = album,
             thumbnailUrl = upgradeThumbnailResolution(thumbnail),
         )
     }
@@ -397,7 +853,7 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     private fun isNoiseLabel(text: String): Boolean {
-        val lower = text.lowercase()
+        val lower = text.lowercase(Locale.US)
         return lower == "song" ||
             lower == "video" ||
             lower == "album" ||
@@ -407,6 +863,18 @@ class YouTubeMusicClient @Inject constructor(
             lower.endsWith("plays") ||
             lower.endsWith("views") ||
             lower.endsWith("subscribers")
+    }
+
+    private fun isRecentUpload(publishedTimeText: String): Boolean {
+        if (publishedTimeText.isBlank()) return false
+        val lower = publishedTimeText.lowercase(Locale.US)
+        return lower.contains("second") ||
+            lower.contains("minute") ||
+            lower.contains("hour") ||
+            lower.contains("day") ||
+            lower.contains("week") ||
+            lower.contains("today") ||
+            lower.contains("yesterday")
     }
 
     private fun extractBestThumbnail(thumbnailObj: JSONObject?): String? {
@@ -448,9 +916,22 @@ class YouTubeMusicClient @Inject constructor(
     companion object {
         private const val TAG = "YouTubeMusicClient"
         private const val BASE_URL = "https://music.youtube.com/youtubei/v1"
+        private const val WEB_BASE_URL = "https://www.youtube.com/youtubei/v1"
         private const val WEB_REMIX_VERSION = "1.20260804.16.00"
+        private const val WEB_CLIENT_VERSION = "2.20250501.00.00"
         private const val WEB_REMIX_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+
+        // YouTube Music Explore & New Releases Browse IDs
+        private const val BROWSE_HOME = "FEmusic_home"
+        private const val BROWSE_EXPLORE = "FEmusic_explore"
+        private const val BROWSE_NEW_RELEASES = "FEmusic_new_releases"
+        private const val BROWSE_NEW_RELEASES_VIDEOS = "FEmusic_new_releases_videos"
+
+        // YouTube InnerTube Search Sort/Filter Params (`sp`)
+        private const val SP_UPLOAD_DATE = "CAI%3D"             // Sort by Upload Date (newest first)
+        private const val SP_THIS_WEEK_UPLOAD_DATE = "CAISBAgDEAE%3D" // This Week + Sort by Upload Date
+
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

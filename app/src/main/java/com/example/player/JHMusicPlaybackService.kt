@@ -24,7 +24,7 @@ import javax.inject.Inject
  * - Hardware Equalizer & BassBoost attached to ExoPlayer's active audioSessionId
  */
 @AndroidEntryPoint
-class HidaraPlaybackService : MediaSessionService() {
+class JHMusicPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var cacheDataSourceFactory: CacheDataSource.Factory

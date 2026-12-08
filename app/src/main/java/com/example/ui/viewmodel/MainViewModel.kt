@@ -40,8 +40,9 @@ import javax.inject.Inject
 
 enum class HomeMood(val label: String, val searchQuery: String?) {
     ALL("All", null),
-    CHRISTMAS("Christmas", "cozy christmas hits holiday songs official audio"),
+    NEW_RELEASES("New Releases", null),
     SINHALA("Sinhala", "new sinhala trending songs official audio"),
+    CHRISTMAS("Christmas", "cozy christmas hits holiday songs official audio"),
     TAMIL("Tamil", "trending tamil hit songs official audio"),
     HINDI("Hindi", "trending bollywood hindi songs official audio"),
     CHILL("Chill", "chill vibes relax acoustic songs"),
@@ -306,10 +307,30 @@ class MainViewModel @Inject constructor(
     fun selectHomeMood(mood: HomeMood) {
         moodJob?.cancel()
         _homeState.update { it.copy(selectedMood = mood) }
-        val query = mood.searchQuery ?: return
+        if (mood == HomeMood.ALL) return
+
         moodJob = viewModelScope.launch {
             _homeState.update { it.copy(isMoodLoading = true) }
-            runCatching { repository.fetchMoodTracks(query) }
+            runCatching {
+                when (mood) {
+                    HomeMood.NEW_RELEASES -> repository.fetchNewReleases()
+                    HomeMood.SINHALA -> {
+                        val latest = runCatching { repository.fetchLatestSinhalaReleases() }
+                            .getOrDefault(emptyList())
+                        val trending = mood.searchQuery?.let { q ->
+                            runCatching { repository.fetchMoodTracks(q) }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        val merged = LinkedHashMap<String, Track>()
+                        latest.forEach { merged.putIfAbsent(it.id, it) }
+                        trending.forEach { merged.putIfAbsent(it.id, it) }
+                        merged.values.toList()
+                    }
+                    else -> {
+                        val query = mood.searchQuery ?: return@runCatching emptyList()
+                        repository.fetchMoodTracks(query)
+                    }
+                }
+            }
                 .onSuccess { tracks ->
                     _homeState.update { it.copy(isMoodLoading = false, moodTracks = tracks) }
                 }

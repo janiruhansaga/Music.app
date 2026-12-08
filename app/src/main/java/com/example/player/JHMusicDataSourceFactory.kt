@@ -21,13 +21,13 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Builds the Media3 [DataSource.Factory] chain:
  * `CacheDataSource` (reads offline downloads & 512MB LRU audio cache first)
- *   -> `ResolvingDataSource` (resolves `hidara://yt/{videoId}` using official NewPipe
+ *   -> `ResolvingDataSource` (resolves `jhmusic://yt/{videoId}` using official NewPipe
  *      `YoutubeHttpDataSource` protocol: `POST {0x78, 0}`, `&rn=`, `TE: trailers`,
  *      `Sec-Fetch-*` for WEB, and `getVisionOsUserAgent(null)` for VISIONOS)
  *   -> `DefaultDataSource` (supports both `content://` local MediaStore tracks and `https://` OkHttp streams)
  */
 @OptIn(UnstableApi::class)
-object HidaraDataSourceFactory {
+object JHMusicDataSourceFactory {
 
     private val requestNumberCounter = AtomicLong(0L)
 
@@ -43,7 +43,7 @@ object HidaraDataSourceFactory {
 
         return ResolvingDataSource.Factory(defaultFactory) { dataSpec: DataSpec ->
             val uri = dataSpec.uri
-            if (uri.scheme == "hidara" && uri.host == "yt") {
+            if (uri.scheme == "jhmusic" && uri.host == "yt") {
                 val videoId = uri.lastPathSegment
                     ?: throw IOException("Missing YouTube videoId in URI: $uri")
                 val resolved = try {

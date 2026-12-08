@@ -12,13 +12,13 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.room.Room
-import com.example.data.local.HidaraDatabase
+import com.example.data.local.JHMusicDatabase
 import com.example.data.local.HistoryDao
 import com.example.data.local.PlaylistDao
 import com.example.data.local.SongDao
 import com.example.data.lyrics.LrcLibApi
 import com.example.data.remote.NewPipeStreamExtractor
-import com.example.player.HidaraDataSourceFactory
+import com.example.player.JHMusicDataSourceFactory
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import dagger.Module
@@ -79,28 +79,28 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideHidaraDatabase(
+    fun provideJHMusicDatabase(
         @ApplicationContext context: Context,
-    ): HidaraDatabase {
+    ): JHMusicDatabase {
         return Room.databaseBuilder(
             context,
-            HidaraDatabase::class.java,
-            "hidara_music.db",
+            JHMusicDatabase::class.java,
+            "jhmusic_music.db",
         ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
 
     @Provides
-    fun provideSongDao(db: HidaraDatabase): SongDao = db.songDao()
+    fun provideSongDao(db: JHMusicDatabase): SongDao = db.songDao()
 
     @Provides
-    fun providePlaylistDao(db: HidaraDatabase): PlaylistDao = db.playlistDao()
+    fun providePlaylistDao(db: JHMusicDatabase): PlaylistDao = db.playlistDao()
 
     @Provides
-    fun provideHistoryDao(db: HidaraDatabase): HistoryDao = db.historyDao()
+    fun provideHistoryDao(db: JHMusicDatabase): HistoryDao = db.historyDao()
 
     @Provides
-    fun provideSearchHistoryDao(db: HidaraDatabase): com.example.data.local.SearchHistoryDao =
+    fun provideSearchHistoryDao(db: JHMusicDatabase): com.example.data.local.SearchHistoryDao =
         db.searchHistoryDao()
 }
 
@@ -123,7 +123,7 @@ object PlayerModule {
         @ApplicationContext context: Context,
         databaseProvider: DatabaseProvider,
     ): Cache {
-        val cacheDir = File(context.filesDir, "hidara_audio_cache")
+        val cacheDir = File(context.filesDir, "jhmusic_audio_cache")
         return SimpleCache(
             cacheDir,
             LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
@@ -138,7 +138,7 @@ object PlayerModule {
         okHttpClient: OkHttpClient,
         streamExtractor: NewPipeStreamExtractor,
     ): DataSource.Factory {
-        return HidaraDataSourceFactory.createUpstreamResolvingFactory(
+        return JHMusicDataSourceFactory.createUpstreamResolvingFactory(
             context = context,
             okHttpClient = okHttpClient,
             streamExtractor = streamExtractor,
@@ -151,7 +151,7 @@ object PlayerModule {
         cache: Cache,
         upstreamFactory: DataSource.Factory,
     ): CacheDataSource.Factory {
-        return HidaraDataSourceFactory.createCacheDataSourceFactory(
+        return JHMusicDataSourceFactory.createCacheDataSourceFactory(
             cache = cache,
             upstreamFactory = upstreamFactory,
         )

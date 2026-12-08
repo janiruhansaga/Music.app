@@ -409,9 +409,14 @@ fun HomeScreen(
         // If a specific Mood / Genre chip is active, display its live curated tracks
         if (homeState.selectedMood != HomeMood.ALL) {
             item(key = "mood_header") {
+                val (headerTitle, headerSubtitle) = when (homeState.selectedMood) {
+                    HomeMood.NEW_RELEASES -> "New Releases" to "Latest singles & videos dropped today and this week"
+                    HomeMood.SINHALA -> "Sinhala New & Trending" to "Brand-new Sinhala releases & trending hits"
+                    else -> "${homeState.selectedMood.label} Mix" to "Hand-picked YouTube Music tracks for your vibe"
+                }
                 SectionHeader(
-                    title = "${homeState.selectedMood.label} Mix",
-                    subtitle = "Hand-picked YouTube Music tracks for your vibe",
+                    title = headerTitle,
+                    subtitle = headerSubtitle,
                 )
             }
             if (homeState.isMoodLoading) {

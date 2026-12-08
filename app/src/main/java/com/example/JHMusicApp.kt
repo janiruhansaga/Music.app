@@ -5,7 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.example.data.remote.OkHttpNewPipeDownloader
-import com.example.player.HidaraDownloadService
+import com.example.player.JHMusicDownloadService
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
@@ -14,7 +14,7 @@ import org.schabi.newpipe.extractor.localization.Localization
 import javax.inject.Inject
 
 @HiltAndroidApp
-class HidaraApp : Application() {
+class JHMusicApp : Application() {
 
     @Inject
     lateinit var okHttpClient: OkHttpClient
@@ -32,7 +32,7 @@ class HidaraApp : Application() {
     private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                HidaraDownloadService.DOWNLOAD_CHANNEL_ID,
+                JHMusicDownloadService.DOWNLOAD_CHANNEL_ID,
                 getString(R.string.download_channel_name),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {

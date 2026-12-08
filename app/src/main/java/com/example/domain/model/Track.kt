@@ -16,8 +16,8 @@ data class Track(
     val isDownloaded: Boolean = false,
 ) {
     /**
-     * Playback URI passed to Media3. Online tracks use the custom `hidara://yt/{videoId}` scheme
-     * which [com.example.player.HidaraDataSourceFactory] resolves transparently via NewPipe Extractor
+     * Playback URI passed to Media3. Online tracks use the custom `jhmusic://yt/{videoId}` scheme
+     * which [com.example.player.JHMusicDataSourceFactory] resolves transparently via NewPipe Extractor
      * while preserving a stable cache key for [androidx.media3.datasource.cache.SimpleCache].
      */
     val playbackUri: String
@@ -28,12 +28,14 @@ data class Track(
         }
 
     companion object {
-        const val YT_SCHEME_PREFIX = "hidara://yt/"
+        const val YT_SCHEME_PREFIX = "jhmusic://yt/"
     }
 }
 
 enum class SearchFilter(val label: String, val ytMusicParams: String) {
     SONGS("Songs", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
+    LATEST("Latest", ""),
+    VIDEOS("Videos", "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D"),
     ALBUMS("Albums", "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"),
     ARTISTS("Artists", "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D"),
 }

@@ -28,7 +28,7 @@
         android:maxSdkVersion="32" />
 
     <application
-        android:name=".HidaraApp"
+        android:name=".JHMusicApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -53,7 +53,7 @@
 
         <!-- Media3 MediaSessionService for background, lock-screen, and Bluetooth/headset playback -->
         <service
-            android:name=".player.HidaraPlaybackService"
+            android:name=".player.JHMusicPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
@@ -64,7 +64,7 @@
 
         <!-- Media3 DownloadService for offline track caching/downloads -->
         <service
-            android:name=".player.HidaraDownloadService"
+            android:name=".player.JHMusicDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync">
             <intent-filter>

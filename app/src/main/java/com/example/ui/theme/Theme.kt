@@ -9,7 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val HidaraDarkColorScheme = darkColorScheme(
+private val JHMusicDarkColorScheme = darkColorScheme(
     primary = CoralPrimary,
     onPrimary = Color.White,
     primaryContainer = CoralContainer,
@@ -33,7 +33,7 @@ private val HidaraDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF222E4B),
 )
 
-private val HidaraLightColorScheme = lightColorScheme(
+private val JHMusicLightColorScheme = lightColorScheme(
     primary = CoralPrimary,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E0),
@@ -48,7 +48,7 @@ private val HidaraLightColorScheme = lightColorScheme(
     onSurfaceVariant = TextSecondaryLight,
 )
 
-private val HidaraShapes = Shapes(
+private val JHMusicShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(24.dp),
@@ -56,16 +56,16 @@ private val HidaraShapes = Shapes(
 )
 
 @Composable
-fun HidaraTheme(
+fun JHMusicTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) HidaraDarkColorScheme else HidaraLightColorScheme
+    val colorScheme = if (darkTheme) JHMusicDarkColorScheme else JHMusicLightColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = HidaraTypography,
-        shapes = HidaraShapes,
+        typography = JHMusicTypography,
+        shapes = JHMusicShapes,
         content = content,
     )
 }

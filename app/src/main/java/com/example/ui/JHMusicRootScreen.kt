@@ -52,8 +52,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -93,7 +93,7 @@ import com.example.ui.components.CommuteArrivalDialog
 import com.example.ui.components.CommuteStopAlarmSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
-import com.example.ui.components.HidaraMiniPlayer
+import com.example.ui.components.JHMusicMiniPlayer
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.TrackOptionsBottomSheet
@@ -134,7 +134,7 @@ private data class TopLevelDestination(
 )
 
 @Composable
-fun HidaraRootScreen(
+fun JHMusicRootScreen(
     currentUser: FirebaseUser?,
     onResetGuestPromptAfterSignOut: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
@@ -296,7 +296,7 @@ fun HidaraRootScreen(
                         if (!useNavRail) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 if (playbackState.currentTrack != null) {
-                                    HidaraMiniPlayer(
+                                    JHMusicMiniPlayer(
                                         playbackState = playbackState,
                                         paletteColors = paletteColors,
                                         onExpand = { isPlayerExpanded = true },
@@ -530,7 +530,7 @@ fun HidaraRootScreen(
 
                             // Tablet/Expanded Mini-Player pinned cleanly at bottom
                             if (useNavRail && playbackState.currentTrack != null) {
-                                HidaraMiniPlayer(
+                                JHMusicMiniPlayer(
                                     playbackState = playbackState,
                                     paletteColors = paletteColors,
                                     onExpand = { isPlayerExpanded = true },

@@ -21,7 +21,7 @@ import javax.inject.Inject
  */
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
-class HidaraDownloadService : DownloadService(
+class JHMusicDownloadService : DownloadService(
     FOREGROUND_NOTIFICATION_ID,
     DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL,
     DOWNLOAD_CHANNEL_ID,
@@ -58,7 +58,7 @@ class HidaraDownloadService : DownloadService(
     }
 
     companion object {
-        const val DOWNLOAD_CHANNEL_ID = "hidara_offline_downloads"
+        const val DOWNLOAD_CHANNEL_ID = "jhmusic_offline_downloads"
         private const val FOREGROUND_NOTIFICATION_ID = 4042
 
         fun enqueueTrackDownload(context: Context, track: Track) {
@@ -69,7 +69,7 @@ class HidaraDownloadService : DownloadService(
                 .build()
             sendAddDownload(
                 context,
-                HidaraDownloadService::class.java,
+                JHMusicDownloadService::class.java,
                 request,
                 /* foreground = */ false,
             )
@@ -78,7 +78,7 @@ class HidaraDownloadService : DownloadService(
         fun removeTrackDownload(context: Context, trackId: String) {
             sendRemoveDownload(
                 context,
-                HidaraDownloadService::class.java,
+                JHMusicDownloadService::class.java,
                 trackId,
                 /* foreground = */ false,
             )

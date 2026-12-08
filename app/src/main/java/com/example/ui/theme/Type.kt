@@ -27,7 +27,7 @@ val MonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium),
 )
 
-val HidaraTypography = Typography(
+val JHMusicTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = OutfitFontFamily,
         fontWeight = FontWeight.Bold,

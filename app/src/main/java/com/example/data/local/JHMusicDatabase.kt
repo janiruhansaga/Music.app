@@ -14,7 +14,7 @@ import androidx.room.RoomDatabase
     version = 2,
     exportSchema = false,
 )
-abstract class HidaraDatabase : RoomDatabase() {
+abstract class JHMusicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun historyDao(): HistoryDao

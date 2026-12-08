@@ -29,7 +29,7 @@ import com.example.domain.model.HomeSection
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
-import com.example.player.HidaraDownloadService
+import com.example.player.JHMusicDownloadService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +102,12 @@ class MusicRepository @Inject constructor(
     // Online YouTube Music
     suspend fun fetchHomeRecommendations(): List<HomeSection> =
         youTubeMusicClient.getHomeRecommendations()
+
+    suspend fun fetchNewReleases(): List<Track> =
+        youTubeMusicClient.getNewReleases()
+
+    suspend fun fetchLatestSinhalaReleases(): List<Track> =
+        youTubeMusicClient.getLatestSinhalaReleases()
 
     suspend fun fetchMoodTracks(moodQuery: String): List<Track> =
         youTubeMusicClient.getMoodTracks(moodQuery)
@@ -186,10 +192,10 @@ class MusicRepository @Inject constructor(
             songDao.insertIgnore(SongEntity.fromDomain(track))
         }
         if (existing?.isDownloaded == true) {
-            HidaraDownloadService.removeTrackDownload(context, track.id)
+            JHMusicDownloadService.removeTrackDownload(context, track.id)
             songDao.updateDownloaded(track.id, false)
         } else {
-            HidaraDownloadService.enqueueTrackDownload(context, track)
+            JHMusicDownloadService.enqueueTrackDownload(context, track)
         }
     }
 

@@ -270,7 +270,7 @@ fun TrackSquareCard(
 }
 
 @Composable
-fun HidaraMiniPlayer(
+fun JHMusicMiniPlayer(
     playbackState: PlaybackUiState,
     paletteColors: DynamicAlbumColors,
     onExpand: () -> Unit,

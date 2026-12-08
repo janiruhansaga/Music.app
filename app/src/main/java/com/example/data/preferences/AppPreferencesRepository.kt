@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.hidaraDataStore by preferencesDataStore(name = "jh_music_prefs")
+private val Context.jhMusicDataStore by preferencesDataStore(name = "jh_music_prefs")
 
 enum class AudioQuality(val label: String, val targetMaxKbps: Int) {
     LOW("Data Saver (~64 kbps)", 72),
@@ -37,7 +37,7 @@ data class UserPreferences(
 class AppPreferencesRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    val preferences: Flow<UserPreferences> = context.hidaraDataStore.data.map { prefs ->
+    val preferences: Flow<UserPreferences> = context.jhMusicDataStore.data.map { prefs ->
         UserPreferences(
             autoplayEnabled = prefs[KEY_AUTOPLAY] ?: true,
             audioQuality = AudioQuality.entries.find { it.name == prefs[KEY_AUDIO_QUALITY] }
@@ -54,43 +54,43 @@ class AppPreferencesRepository @Inject constructor(
     }
 
     suspend fun setAutoplayEnabled(enabled: Boolean) {
-        context.hidaraDataStore.edit { it[KEY_AUTOPLAY] = enabled }
+        context.jhMusicDataStore.edit { it[KEY_AUTOPLAY] = enabled }
     }
 
     suspend fun setAudioQuality(quality: AudioQuality) {
-        context.hidaraDataStore.edit { it[KEY_AUDIO_QUALITY] = quality.name }
+        context.jhMusicDataStore.edit { it[KEY_AUDIO_QUALITY] = quality.name }
     }
 
     suspend fun setEqualizerEnabled(enabled: Boolean) {
-        context.hidaraDataStore.edit { it[KEY_EQ_ENABLED] = enabled }
+        context.jhMusicDataStore.edit { it[KEY_EQ_ENABLED] = enabled }
     }
 
     suspend fun setEqualizerPreset(preset: String) {
-        context.hidaraDataStore.edit { it[KEY_EQ_PRESET] = preset }
+        context.jhMusicDataStore.edit { it[KEY_EQ_PRESET] = preset }
     }
 
     suspend fun setBassBoostStrength(strength: Int) {
-        context.hidaraDataStore.edit { it[KEY_BASS_BOOST] = strength.coerceIn(0, 1000) }
+        context.jhMusicDataStore.edit { it[KEY_BASS_BOOST] = strength.coerceIn(0, 1000) }
     }
 
     suspend fun setUpdateFeedUrl(url: String) {
-        context.hidaraDataStore.edit { it[KEY_UPDATE_FEED_URL] = url.trim() }
+        context.jhMusicDataStore.edit { it[KEY_UPDATE_FEED_URL] = url.trim() }
     }
 
     suspend fun setGlassUiEnabled(enabled: Boolean) {
-        context.hidaraDataStore.edit { it[KEY_GLASS_UI] = enabled }
+        context.jhMusicDataStore.edit { it[KEY_GLASS_UI] = enabled }
     }
 
     suspend fun setGuestModeEnabled(enabled: Boolean) {
-        context.hidaraDataStore.edit { it[KEY_GUEST_MODE] = enabled }
+        context.jhMusicDataStore.edit { it[KEY_GUEST_MODE] = enabled }
     }
 
     suspend fun setRecentCommuteStopsJson(json: String) {
-        context.hidaraDataStore.edit { it[KEY_RECENT_COMMUTE_STOPS] = json }
+        context.jhMusicDataStore.edit { it[KEY_RECENT_COMMUTE_STOPS] = json }
     }
 
     suspend fun setCommuteVoiceLanguage(language: String) {
-        context.hidaraDataStore.edit { it[KEY_COMMUTE_VOICE_LANGUAGE] = language }
+        context.jhMusicDataStore.edit { it[KEY_COMMUTE_VOICE_LANGUAGE] = language }
     }
 
     companion object {

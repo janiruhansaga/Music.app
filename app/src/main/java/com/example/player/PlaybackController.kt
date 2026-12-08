@@ -58,7 +58,7 @@ data class PlaybackUiState(
 
 /**
  * Application-scoped controller wrapping Media3 [MediaController] connected to
- * [HidaraPlaybackService]. Supports Smart Autoplay (endless YouTube Music radio),
+ * [JHMusicPlaybackService]. Supports Smart Autoplay (endless YouTube Music radio),
  * Play Next, Playback Speed, Sleep Timer, Queue reordering, and Play History persistence.
  */
 @Singleton
@@ -105,7 +105,7 @@ class PlaybackController @Inject constructor(
             runCatching {
                 val token = SessionToken(
                     context,
-                    ComponentName(context, HidaraPlaybackService::class.java),
+                    ComponentName(context, JHMusicPlaybackService::class.java),
                 )
                 val controller = MediaController.Builder(context, token).buildAsync().await()
                 mediaController = controller
@@ -477,7 +477,7 @@ class PlaybackController @Inject constructor(
         return runCatching {
             val token = SessionToken(
                 context,
-                ComponentName(context, HidaraPlaybackService::class.java),
+                ComponentName(context, JHMusicPlaybackService::class.java),
             )
             val controller = MediaController.Builder(context, token).buildAsync().await()
             mediaController = controller
@@ -543,10 +543,10 @@ class PlaybackController @Inject constructor(
     }
 
     companion object {
-        private const val EXTRA_ALBUM = "hidara_album"
-        private const val EXTRA_DURATION_MS = "hidara_duration_ms"
-        private const val EXTRA_IS_LOCAL = "hidara_is_local"
-        private const val EXTRA_LOCAL_URI = "hidara_local_uri"
-        private const val EXTRA_THUMBNAIL = "hidara_thumbnail"
+        private const val EXTRA_ALBUM = "jhmusic_album"
+        private const val EXTRA_DURATION_MS = "jhmusic_duration_ms"
+        private const val EXTRA_IS_LOCAL = "jhmusic_is_local"
+        private const val EXTRA_LOCAL_URI = "jhmusic_local_uri"
+        private const val EXTRA_THUMBNAIL = "jhmusic_thumbnail"
     }
 }

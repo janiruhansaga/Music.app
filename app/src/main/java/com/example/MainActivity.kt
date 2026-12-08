@@ -17,10 +17,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.preferences.AppPreferencesRepository
-import com.example.ui.HidaraRootScreen
+import com.example.ui.JHMusicRootScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
-import com.example.ui.theme.HidaraTheme
+import com.example.ui.theme.JHMusicTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -41,15 +41,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            HidaraTheme(darkTheme = true) {
-                HidaraAppGate(preferencesRepository = preferencesRepository)
+            JHMusicTheme(darkTheme = true) {
+                JHMusicAppGate(preferencesRepository = preferencesRepository)
             }
         }
     }
 }
 
 @Composable
-private fun HidaraAppGate(
+private fun JHMusicAppGate(
     preferencesRepository: AppPreferencesRepository,
     auth: FirebaseAuth = Firebase.auth,
 ) {
@@ -65,7 +65,7 @@ private fun HidaraAppGate(
             // Authenticated session: Key composition by uid so switching Google accounts
             // or signing out tears down and recreates Firestore listeners cleanly.
             key(user.uid) {
-                HidaraRootScreen(
+                JHMusicRootScreen(
                     currentUser = user,
                     onResetGuestPromptAfterSignOut = {
                         scope.launch { preferencesRepository.setGuestModeEnabled(false) }
@@ -86,7 +86,7 @@ private fun HidaraAppGate(
         prefs?.guestModeEnabled == true -> {
             // Guest Mode: Local-only Room/YouTube playback with ZERO Firestore listeners or queries.
             key("guest") {
-                HidaraRootScreen(
+                JHMusicRootScreen(
                     currentUser = null,
                     onResetGuestPromptAfterSignOut = {},
                 )
