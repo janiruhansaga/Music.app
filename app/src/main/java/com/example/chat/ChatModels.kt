@@ -179,6 +179,7 @@ data class ChatMessage(
     val oneTime: Boolean = false,
     val consumed: Boolean = false,
     val viewedBy: List<String> = emptyList(),
+    val archivedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

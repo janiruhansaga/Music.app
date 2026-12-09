@@ -387,6 +387,40 @@ fun ChatRoomScreen(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            if (!room.community) {
+                item(key = "private_drive_storage_pill") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF182229),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFCD34D),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Saved to your device & personal Google Drive • View-Once photos are never saved",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFCD34D).copy(alpha = 0.92f),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (room.description.isNotBlank()) {
                 item(key = "room_description_pill") {
                     Box(

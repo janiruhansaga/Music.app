@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -128,6 +130,7 @@ fun MemberTagBadge(
 fun ChatProfilePrivacyDialog(
     currentUser: ChatUser,
     hideNotificationPreview: Boolean,
+    isDriveConnected: Boolean = false,
     onSaveProfilePrivacy: (
         nickname: String,
         memberTag: String,
@@ -136,6 +139,7 @@ fun ChatProfilePrivacyDialog(
         allowGroupInvites: String,
     ) -> Unit,
     onToggleHideNotificationPreview: (Boolean) -> Unit,
+    onOpenDriveBackup: () -> Unit = {},
     onOpenVaultLockSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -265,6 +269,32 @@ fun ChatProfilePrivacyDialog(
                             label = { Text("Friends", fontSize = 11.sp) },
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenDriveBackup()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_open_drive_backup_button"),
+                ) {
+                    Icon(
+                        imageVector = if (isDriveConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                        contentDescription = null,
+                        tint = WhatsAppGreen,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isDriveConnected) {
+                            "Google Drive Chat Storage (Connected)"
+                        } else {
+                            "Set Up Google Drive Chat Storage"
+                        },
+                    )
                 }
 
                 OutlinedButton(

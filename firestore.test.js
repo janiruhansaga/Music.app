@@ -833,6 +833,174 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
       .where("publicCommunity", "==", true)
       .get()
   );
+
+  // Public community messages CANNOT be deleted by non-sender via relay auto-cleanup
+  await assertFails(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(officialId)
+      .collection("messages")
+      .doc("msg_feedback_1")
+      .delete()
+  );
 });
+
+// --- 10. Private Relay Auto-Cleanup (Google Drive Archive Flow) & View-Once Exclusion ---
+
+test("Private group relay auto-cleanup allows deletion only after all members archive, and blocks View-Once archival", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 4000);
+
+  const groupId = "grp_private_drive_sync";
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).set({
+      groupChat: true,
+      community: false,
+      officialCommunity: false,
+      publicJoin: false,
+      name: "Private Trio",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      memberNames: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CHARLIE_UID]: "Charlie",
+      },
+      lastMessageText: "Group created",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice sends a normal message pre-marked archivedBy: [ALICE_UID]
+  const msgPath = aliceDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_private_1");
+  await assertSucceeds(
+    msgPath.set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "text",
+      text: "Backed up to our own Google Drives!",
+      mediaBase64: "",
+      mediaDurationMs: 0,
+      oneTime: false,
+      consumed: false,
+      viewedBy: [],
+      archivedBy: [ALICE_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob CANNOT delete before Charlie has received & archived it
+  const bobMsgRef = bobDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_private_1");
+  await assertFails(bobMsgRef.delete());
+
+  // Bob acknowledges saving locally / to Google Drive
+  await assertSucceeds(
+    bobMsgRef.update({
+      archivedBy: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Bob CANNOT duplicate-append himself
+  await assertFails(
+    bobMsgRef.update({
+      archivedBy: [ALICE_UID, BOB_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Now Charlie (the final member) archives locally and cleans up the Firestore relay doc!
+  const charlieMsgRef = charlieDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_private_1");
+  await assertSucceeds(charlieMsgRef.delete());
+
+  // View-Once photo MUST NOT allow archivedBy on create or update, and recipient CANNOT delete it via relay cleanup
+  await assertFails(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_once_bad")
+      .set({
+        roomId: groupId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        type: "one_time_photo",
+        text: "",
+        mediaBase64: "U0VDUkVU",
+        mediaDurationMs: 0,
+        oneTime: true,
+        consumed: false,
+        viewedBy: [],
+        archivedBy: [ALICE_UID],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_once_ok")
+      .set({
+        roomId: groupId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        type: "one_time_photo",
+        text: "",
+        mediaBase64: "U0VDUkVU",
+        mediaDurationMs: 0,
+        oneTime: true,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertFails(
+    bobDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_once_ok")
+      .update({
+        archivedBy: [BOB_UID],
+        updatedAt: new Date(Date.now() - 1000),
+      })
+  );
+  await assertFails(
+    bobDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_once_ok")
+      .delete()
+  );
+});
+
 
 

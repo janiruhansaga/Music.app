@@ -155,6 +155,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.play.services.auth)
 
   // Location tracking for Bus/Train Stop Alarm
   implementation(libs.play.services.location)

@@ -1010,7 +1010,7 @@ class ChatRepository(
         oneTime: Boolean = false,
         replyTo: ChatMessage? = null,
         mentionedUids: List<String> = emptyList(),
-    ): Result<Unit> {
+    ): Result<ChatMessage> {
         val roomRef = db.collection("chat_rooms").document(room.id)
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
         val msgRef = roomRef.collection("messages").document(msgId)
@@ -1063,6 +1063,13 @@ class ChatRepository(
                 }
             }.orEmpty()
 
+            val cleanMentions = mentionedUids.distinct().filter { it.isNotBlank() }.take(30)
+            val initialArchivedBy = if (!isOneTime && !room.publicJoin && !room.community) {
+                listOf(uid)
+            } else {
+                emptyList()
+            }
+
             val msgPayload = buildMap<String, Any> {
                 put("roomId", room.id)
                 put("senderId", uid)
@@ -1077,7 +1084,6 @@ class ChatRepository(
                     put("replyToSenderName", replyTo.senderName.ifBlank { "Member" }.take(100))
                     put("replyToText", replyPreviewText.take(300))
                 }
-                val cleanMentions = mentionedUids.distinct().filter { it.isNotBlank() }.take(30)
                 if (cleanMentions.isNotEmpty()) {
                     put("mentionedUids", cleanMentions)
                 }
@@ -1086,6 +1092,9 @@ class ChatRepository(
                 put("oneTime", isOneTime)
                 put("consumed", false)
                 put("viewedBy", emptyList<String>())
+                if (initialArchivedBy.isNotEmpty()) {
+                    put("archivedBy", initialArchivedBy)
+                }
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -1102,11 +1111,87 @@ class ChatRepository(
                 ),
             )
             batch.commit().await()
-            Result.success(Unit)
+
+            val nowTs = com.google.firebase.Timestamp.now()
+            Result.success(
+                ChatMessage(
+                    id = msgId,
+                    roomId = room.id,
+                    senderId = uid,
+                    senderName = sender.effectiveName.take(100),
+                    senderTag = resolvedTag,
+                    memberUids = room.memberUids,
+                    publicCommunity = room.publicJoin,
+                    type = resolvedType.wireValue,
+                    text = safeText,
+                    replyToMessageId = replyTo?.id?.take(128).orEmpty(),
+                    replyToSenderName = replyTo?.senderName?.ifBlank { "Member" }?.take(100).orEmpty(),
+                    replyToText = replyPreviewText.take(300),
+                    mentionedUids = cleanMentions,
+                    mediaBase64 = mediaBase64,
+                    mediaDurationMs = mediaDurationMs.coerceIn(0, 60_000),
+                    oneTime = isOneTime,
+                    consumed = false,
+                    viewedBy = emptyList(),
+                    archivedBy = initialArchivedBy,
+                    createdAt = nowTs,
+                    updatedAt = nowTs,
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks a private non-View-Once message as safely saved in the user's local archive / Google Drive.
+     * Once every member in the private room has archived their own copy, deletes the temporary relay
+     * document from Firestore so Firebase storage stays near zero.
+     *
+     * NEVER runs for View-Once (`oneTime`) photos or Public Communities.
+     */
+    suspend fun acknowledgeArchivedAndCleanupRelay(
+        room: ChatRoom,
+        message: ChatMessage,
+    ): Result<Boolean> {
+        if (room.community || room.publicJoin || message.publicCommunity) return Result.success(false)
+        if (message.oneTime || message.parsedType == ChatMessageType.ONE_TIME_PHOTO) return Result.success(false)
+        if (message.id.isBlank() || room.id.isBlank()) return Result.success(false)
+
+        val msgRef = db.collection("chat_rooms")
+            .document(room.id)
+            .collection("messages")
+            .document(message.id)
+
+        return try {
+            val uid = requireUserId()
+            if (!message.memberUids.contains(uid)) return Result.success(false)
+
+            val updatedArchivedBy = (message.archivedBy + uid).distinct()
+            val allMembersArchived = message.memberUids.isNotEmpty() &&
+                message.memberUids.all { updatedArchivedBy.contains(it) }
+
+            if (allMembersArchived) {
+                msgRef.delete().await()
+                Result.success(true)
+            } else if (!message.archivedBy.contains(uid)) {
+                msgRef.update(
+                    mapOf(
+                        "archivedBy" to updatedArchivedBy,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+                Result.success(false)
+            } else {
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Relay cleanup is best-effort (e.g., if peer already cleaned it up concurrently)
             Result.failure(e)
         }
     }

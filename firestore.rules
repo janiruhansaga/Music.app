@@ -172,6 +172,7 @@ service cloud.firestore {
              data.consumed is bool &&
              data.viewedBy is list && data.viewedBy.size() <= 30 &&
              (data.viewedBy.size() == 0 || data.viewedBy[0] is string) &&
+             (!('archivedBy' in data) || (data.archivedBy is list && data.archivedBy.size() <= 30 && (data.archivedBy.size() == 0 || data.archivedBy[0] is string))) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -444,7 +445,12 @@ service cloud.firestore {
                          incoming().consumed == false &&
                          incoming().viewedBy.size() == 0 &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaBase64', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderTag', 'memberUids', 'publicCommunity', 'type', 'text', 'replyToMessageId', 'replyToSenderName', 'replyToText', 'mentionedUids', 'mediaBase64', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderTag', 'memberUids', 'publicCommunity', 'type', 'text', 'replyToMessageId', 'replyToSenderName', 'replyToText', 'mentionedUids', 'mediaBase64', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'archivedBy', 'createdAt', 'updatedAt']) &&
+                         (!('archivedBy' in incoming()) || (
+                           incoming().oneTime == false &&
+                           incoming().archivedBy.size() <= 1 &&
+                           (incoming().archivedBy.size() == 0 || incoming().archivedBy[0] == request.auth.uid)
+                         )) &&
                          exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids &&
                          (!('onlyAdminsCanMessage' in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data &&
@@ -463,18 +469,10 @@ service cloud.firestore {
                            )
                          );
 
-        // Action: Recipient consumes a View-Once photo and wipes mediaBase64 permanently
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(messageId) &&
                          isValidChatMessage(incoming()) &&
-                         (request.auth.uid in existing().memberUids || ('publicCommunity' in existing() && existing().publicCommunity == true)) &&
-                         request.auth.uid != existing().senderId &&
-                         existing().oneTime == true &&
-                         existing().consumed == false &&
-                         incoming().consumed == true &&
-                         incoming().mediaBase64 == '' &&
-                         request.auth.uid in incoming().viewedBy &&
                          incoming().roomId == existing().roomId &&
                          incoming().senderId == existing().senderId &&
                          incoming().senderName == existing().senderName &&
@@ -484,9 +482,54 @@ service cloud.firestore {
                          incoming().mediaDurationMs == existing().mediaDurationMs &&
                          incoming().oneTime == existing().oneTime &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'viewedBy', 'mediaBase64', 'updatedAt']);
+                         (
+                           // Action 1: Recipient consumes a View-Once photo and wipes mediaBase64 permanently
+                           (
+                             (request.auth.uid in existing().memberUids || ('publicCommunity' in existing() && existing().publicCommunity == true)) &&
+                             request.auth.uid != existing().senderId &&
+                             existing().oneTime == true &&
+                             existing().consumed == false &&
+                             incoming().consumed == true &&
+                             incoming().mediaBase64 == '' &&
+                             request.auth.uid in incoming().viewedBy &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'viewedBy', 'mediaBase64', 'updatedAt'])
+                           ) ||
+                           // Action 2: Private chat member acknowledges saving non-one-time message locally / to Google Drive
+                           (
+                             request.auth.uid in existing().memberUids &&
+                             !('publicCommunity' in existing() && existing().publicCommunity == true) &&
+                             existing().oneTime == false &&
+                             incoming().consumed == existing().consumed &&
+                             incoming().viewedBy == existing().viewedBy &&
+                             incoming().mediaBase64 == existing().mediaBase64 &&
+                             'archivedBy' in incoming() &&
+                             request.auth.uid in incoming().archivedBy &&
+                             (!('archivedBy' in existing()) || !(request.auth.uid in existing().archivedBy)) &&
+                             (!('archivedBy' in existing()) || incoming().archivedBy.hasAll(existing().archivedBy)) &&
+                             incoming().archivedBy.size() == (('archivedBy' in existing()) ? existing().archivedBy.size() + 1 : 1) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['archivedBy', 'updatedAt'])
+                           )
+                         );
 
-        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && existing().senderId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && (
+          existing().senderId == request.auth.uid ||
+          (
+            // Relay auto-cleanup: non-public, non-one-time message already archived by every other member;
+            // the final member deletes the temporary relay copy after saving it locally / to Google Drive.
+            !('publicCommunity' in existing() && existing().publicCommunity == true) &&
+            existing().oneTime == false &&
+            request.auth.uid in existing().memberUids &&
+            'archivedBy' in existing() &&
+            existing().archivedBy.size() >= existing().memberUids.size() - 1 &&
+            (
+              existing().archivedBy.hasAll(existing().memberUids) ||
+              (
+                !(request.auth.uid in existing().archivedBy) &&
+                existing().memberUids.hasAll(existing().archivedBy)
+              )
+            )
+          )
+        );
       }
     }
 

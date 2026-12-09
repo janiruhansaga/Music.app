@@ -523,6 +523,10 @@
           "type": "array",
           "description": "UIDs that opened the View-Once photo (max 30)."
         },
+        "archivedBy": {
+          "type": "array",
+          "description": "UIDs of private-room members whose device has saved this non-one-time message locally/to Google Drive for relay auto-cleanup (max 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

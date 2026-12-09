@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -97,6 +99,7 @@ fun ChatHubScreen(
     chatRooms: List<ChatRoom>,
     publicCommunities: List<ChatRoom>,
     incomingPendingCount: Int,
+    isDriveBackupConnected: Boolean = false,
     onSelectTab: (ChatHubTab) -> Unit,
     onPeopleSearchChange: (String) -> Unit,
     onSendFriendRequest: (ChatUser) -> Unit,
@@ -113,6 +116,7 @@ fun ChatHubScreen(
         onlyAdminsCanMessage: Boolean,
     ) -> Unit,
     onOpenCreateCommunity: () -> Unit,
+    onOpenDriveBackup: () -> Unit,
     onOpenProfilePrivacy: () -> Unit,
     onLockNow: () -> Unit,
 ) {
@@ -194,6 +198,16 @@ fun ChatHubScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenDriveBackup,
+                    modifier = Modifier.testTag("chat_drive_backup_button"),
+                ) {
+                    Icon(
+                        imageVector = if (isDriveBackupConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                        contentDescription = "Google Drive Chat Backup",
+                        tint = if (isDriveBackupConnected) HubAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 IconButton(
                     onClick = { showCreateGroupDialog = true },
                     modifier = Modifier.testTag("chat_new_group_button"),

@@ -1,9 +1,15 @@
 package com.example.chat
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.chat.archive.ChatArchiveStore
+import com.example.chat.archive.ChatDriveBackupConfig
+import com.example.chat.archive.DriveAuthOutcome
+import com.example.chat.archive.GoogleDriveChatBackupManager
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -15,13 +21,29 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+enum class DrivePendingAction { CONNECT_AND_CHECK, BACKUP, RESTORE, DELETE_REMOTE }
+
+data class DriveBackupUiState(
+    val config: ChatDriveBackupConfig = ChatDriveBackupConfig(),
+    val localArchivedMessageCount: Int = 0,
+    val isWorking: Boolean = false,
+    val pendingConsentIntent: PendingIntent? = null,
+    val pendingAction: DrivePendingAction? = null,
+    val pendingPassphrase: String? = null,
+    val lastError: String? = null,
+    val lastSuccessNote: String? = null,
+    val remoteBackupFoundBytes: Long? = null,
+)
 
 enum class ChatHubTab { CHATS, COMMUNITIES, PEOPLE, REQUESTS }
 
@@ -56,8 +78,16 @@ class ChatViewModel(
 
     private val voiceRecorder = VoiceNoteRecorder(appContext)
     private val voicePlayer = VoiceNotePlayer(appContext)
+    private val archiveStore = ChatArchiveStore(appContext)
+    private val driveBackupManager = GoogleDriveChatBackupManager(appContext)
     private var recordTimerJob: Job? = null
     private var voiceProgressJob: Job? = null
+    private var autoDriveBackupJob: Job? = null
+    private val relayCleanupInFlight = HashSet<String>()
+    private var sessionDrivePassphrase: String? = null
+
+    private val _driveBackupState = MutableStateFlow(DriveBackupUiState())
+    val driveBackupState: StateFlow<DriveBackupUiState> = _driveBackupState.asStateFlow()
 
     private val _currentChatUser = MutableStateFlow(
         ChatUser(
@@ -129,16 +159,40 @@ class ChatViewModel(
             if (target == null || target.first.isBlank()) {
                 flowOf(emptyList())
             } else {
-                repository.observeMessages(
-                    roomId = target.first,
+                val roomId = target.first
+                val isPublicCommunity = target.second
+                val liveFlow = repository.observeMessages(
+                    roomId = roomId,
                     currentUserId = currentUserId,
-                    isPublicCommunity = target.second,
-                ).catch { error ->
+                    isPublicCommunity = isPublicCommunity,
+                ).onEach { liveList ->
+                    if (liveList.isNotEmpty()) {
+                        viewModelScope.launch {
+                            archiveAndCleanupLiveMessages(roomId, liveList)
+                        }
+                    }
+                }.catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
                     emit(emptyList())
+                }
+                val archivedFlow = archiveStore.observeRoomMessages(
+                    ownerUid = currentUserId,
+                    roomId = roomId,
+                ).catch { emit(emptyList()) }
+
+                combine(archivedFlow, liveFlow) { archived, live ->
+                    val merged = LinkedHashMap<String, ChatMessage>(archived.size + live.size)
+                    archived.forEach { msg ->
+                        if (!msg.oneTime && msg.parsedType != ChatMessageType.ONE_TIME_PHOTO) {
+                            merged[msg.id] = msg
+                        }
+                    }
+                    // Live Firestore entries overlay archived copies (preserves live View-Once consumed state)
+                    live.forEach { msg -> merged[msg.id] = msg }
+                    merged.values.sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
             }
         }
@@ -157,6 +211,16 @@ class ChatViewModel(
                         biometricAvailable = lockManager.isBiometricAvailable(appContext),
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            driveBackupManager.observeConfig(currentUserId).collect { driveCfg ->
+                _driveBackupState.update { it.copy(config = driveCfg) }
+            }
+        }
+        viewModelScope.launch {
+            archiveStore.observeArchivedCount(currentUserId).collect { count ->
+                _driveBackupState.update { it.copy(localArchivedMessageCount = count) }
             }
         }
         viewModelScope.launch {
@@ -676,7 +740,9 @@ class ChatViewModel(
                 text = clean,
                 replyTo = replyTarget,
                 mentionedUids = detectedMentions,
-            ).onFailure { err ->
+            ).onSuccess { sentMsg ->
+                persistOwnSentMessageAndScheduleBackup(sentMsg)
+            }.onFailure { err ->
                 _uiState.update { it.copy(statusMessage = err.localizedMessage ?: "Message failed to send.") }
             }
         }
@@ -698,11 +764,13 @@ class ChatViewModel(
                         mediaBase64 = b64,
                         oneTime = oneTime,
                         replyTo = replyTarget,
-                    ).onSuccess {
+                    ).onSuccess { sentMsg ->
+                        // View-Once photos are strictly excluded inside persistOwnSentMessageAndScheduleBackup
+                        persistOwnSentMessageAndScheduleBackup(sentMsg)
                         _uiState.update {
                             it.copy(
                                 isSendingMedia = false,
-                                statusMessage = if (oneTime) "View-Once photo sent" else null,
+                                statusMessage = if (oneTime) "View-Once photo sent (never saved to Drive)" else null,
                             )
                         }
                     }.onFailure { err ->
@@ -793,7 +861,9 @@ class ChatViewModel(
                         mediaBase64 = b64,
                         mediaDurationMs = durationMs,
                         replyTo = replyTarget,
-                    ).onFailure { err ->
+                    ).onSuccess { sentMsg ->
+                        persistOwnSentMessageAndScheduleBackup(sentMsg)
+                    }.onFailure { err ->
                         _uiState.update { it.copy(statusMessage = err.localizedMessage ?: "Failed to send voice note.") }
                     }
                     _uiState.update { it.copy(isSendingMedia = false, recordingElapsedMs = 0) }
@@ -864,6 +934,337 @@ class ChatViewModel(
         _uiState.update { it.copy(playingVoiceMessageId = null, playingVoiceProgress = 0f) }
     }
 
+    // --- Personal Google Drive Storage (appDataFolder) & Private Relay Auto-Cleanup ---
+
+    private suspend fun persistOwnSentMessageAndScheduleBackup(msg: ChatMessage) {
+        if (msg.oneTime || msg.parsedType == ChatMessageType.ONE_TIME_PHOTO) return
+        val persisted = archiveStore.archiveNonOneTimeMessages(currentUserId, listOf(msg))
+        if (persisted.isNotEmpty()) {
+            scheduleSilentDriveAutoBackupIfEnabled()
+        }
+    }
+
+    private suspend fun archiveAndCleanupLiveMessages(
+        roomId: String,
+        liveMessages: List<ChatMessage>,
+    ) {
+        val persisted = archiveStore.archiveNonOneTimeMessages(currentUserId, liveMessages)
+        if (persisted.isEmpty()) return
+
+        val room = chatRooms.value.firstOrNull { it.id == roomId }
+            ?: _uiState.value.activeRoomFallback?.takeIf { it.id == roomId }
+
+        val cfg = _driveBackupState.value.config
+        if (room != null && !room.community && !room.publicJoin && cfg.autoCleanRelayEnabled) {
+            persisted.forEach { msg ->
+                if (!msg.oneTime && !msg.publicCommunity && msg.memberUids.contains(currentUserId)) {
+                    val alreadyArchivedByMe = msg.archivedBy.contains(currentUserId)
+                    val allAlreadyArchived = msg.memberUids.isNotEmpty() &&
+                        msg.memberUids.all { msg.archivedBy.contains(it) }
+                    if (!alreadyArchivedByMe || allAlreadyArchived) {
+                        val dedupeKey = "${msg.id}_${msg.archivedBy.size}"
+                        if (relayCleanupInFlight.add(dedupeKey)) {
+                            repository.acknowledgeArchivedAndCleanupRelay(room, msg)
+                        }
+                    }
+                }
+            }
+        }
+
+        scheduleSilentDriveAutoBackupIfEnabled()
+    }
+
+    private fun scheduleSilentDriveAutoBackupIfEnabled() {
+        val cfg = _driveBackupState.value.config
+        if (!cfg.driveConnected || !cfg.autoBackupEnabled) return
+        // If user previously encrypted their Drive backup with a passphrase and hasn't unlocked it
+        // in this session, skip silent overwrite so we never downgrade their encryption.
+        if (cfg.lastBackupEncrypted && sessionDrivePassphrase.isNullOrBlank()) return
+
+        autoDriveBackupJob?.cancel()
+        autoDriveBackupJob = viewModelScope.launch {
+            delay(8_000L)
+            val outcome = driveBackupManager.requestDriveAuthorization()
+            if (outcome is DriveAuthOutcome.Authorized) {
+                val exportable = archiveStore.getAllExportableMessages(currentUserId)
+                if (exportable.isNotEmpty()) {
+                    driveBackupManager.uploadBackup(
+                        accessToken = outcome.accessToken,
+                        ownerUid = currentUserId,
+                        messages = exportable,
+                        passphrase = sessionDrivePassphrase,
+                    )
+                }
+            }
+        }
+    }
+
+    fun connectGoogleDrive() {
+        triggerDriveAction(DrivePendingAction.CONNECT_AND_CHECK, passphrase = null)
+    }
+
+    fun backupChatsToGoogleDrive(passphrase: String? = null) {
+        val cleanPass = passphrase?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPass != null) sessionDrivePassphrase = cleanPass
+        triggerDriveAction(DrivePendingAction.BACKUP, passphrase = cleanPass)
+    }
+
+    fun restoreChatsFromGoogleDrive(passphrase: String? = null) {
+        val cleanPass = passphrase?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPass != null) sessionDrivePassphrase = cleanPass
+        triggerDriveAction(DrivePendingAction.RESTORE, passphrase = cleanPass)
+    }
+
+    fun deleteGoogleDriveBackup() {
+        triggerDriveAction(DrivePendingAction.DELETE_REMOTE, passphrase = null)
+    }
+
+    fun toggleDriveAutoBackup(enabled: Boolean) {
+        viewModelScope.launch {
+            driveBackupManager.setAutoBackupEnabled(currentUserId, enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Auto-backup to your Google Drive enabled"
+                    } else {
+                        "Auto-backup paused (manual backup still available)"
+                    },
+                )
+            }
+        }
+    }
+
+    fun toggleRelayAutoCleanup(enabled: Boolean) {
+        viewModelScope.launch {
+            driveBackupManager.setAutoCleanRelayEnabled(currentUserId, enabled)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (enabled) {
+                        "Private chats auto-clear from Firebase once saved to each member's device"
+                    } else {
+                        "Firebase relay cleanup paused"
+                    },
+                )
+            }
+        }
+    }
+
+    fun clearDriveFeedback() {
+        _driveBackupState.update { it.copy(lastError = null, lastSuccessNote = null) }
+    }
+
+    fun onDriveConsentLaunched() {
+        _driveBackupState.update { it.copy(pendingConsentIntent = null) }
+    }
+
+    fun onDriveConsentResult(data: Intent?) {
+        val pendingAction = _driveBackupState.value.pendingAction ?: DrivePendingAction.CONNECT_AND_CHECK
+        val pendingPass = _driveBackupState.value.pendingPassphrase
+        _driveBackupState.update {
+            it.copy(pendingConsentIntent = null, pendingAction = null, pendingPassphrase = null)
+        }
+
+        val tokenResult = driveBackupManager.extractAccessTokenFromConsentResult(data)
+        tokenResult.fold(
+            onSuccess = { token ->
+                viewModelScope.launch {
+                    executeDriveActionWithToken(token, pendingAction, pendingPass)
+                }
+            },
+            onFailure = { err ->
+                _driveBackupState.update {
+                    it.copy(
+                        isWorking = false,
+                        lastError = err.localizedMessage ?: "Google Drive permission was not granted.",
+                    )
+                }
+            },
+        )
+    }
+
+    private fun triggerDriveAction(action: DrivePendingAction, passphrase: String?) {
+        if (_driveBackupState.value.isWorking) return
+        _driveBackupState.update {
+            it.copy(
+                isWorking = true,
+                lastError = null,
+                lastSuccessNote = null,
+                pendingAction = action,
+                pendingPassphrase = passphrase,
+            )
+        }
+        viewModelScope.launch {
+            when (val authOutcome = driveBackupManager.requestDriveAuthorization()) {
+                is DriveAuthOutcome.Authorized -> {
+                    _driveBackupState.update { it.copy(pendingAction = null, pendingPassphrase = null) }
+                    executeDriveActionWithToken(authOutcome.accessToken, action, passphrase)
+                }
+
+                is DriveAuthOutcome.NeedsUserConsent -> {
+                    _driveBackupState.update {
+                        it.copy(
+                            isWorking = false,
+                            pendingConsentIntent = authOutcome.pendingIntent,
+                        )
+                    }
+                }
+
+                is DriveAuthOutcome.Failed -> {
+                    _driveBackupState.update {
+                        it.copy(
+                            isWorking = false,
+                            pendingAction = null,
+                            pendingPassphrase = null,
+                            lastError = authOutcome.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeDriveActionWithToken(
+        accessToken: String,
+        action: DrivePendingAction,
+        passphrase: String?,
+    ) {
+        _driveBackupState.update { it.copy(isWorking = true, lastError = null, lastSuccessNote = null) }
+        when (action) {
+            DrivePendingAction.CONNECT_AND_CHECK -> {
+                driveBackupManager.inspectRemoteBackup(accessToken, currentUserId).fold(
+                    onSuccess = { remote ->
+                        val note = if (remote != null) {
+                            "Google Drive connected! Existing private backup found (${formatBytesShort(remote.sizeBytes)})."
+                        } else {
+                            "Google Drive connected! Your private chats will use your own hidden Drive folder."
+                        }
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                remoteBackupFoundBytes = remote?.sizeBytes,
+                                lastSuccessNote = note,
+                            )
+                        }
+                        _uiState.update { it.copy(statusMessage = "Google Drive chat storage connected!") }
+                    },
+                    onFailure = { err ->
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                lastError = err.localizedMessage ?: "Could not inspect Google Drive.",
+                            )
+                        }
+                    },
+                )
+            }
+
+            DrivePendingAction.BACKUP -> {
+                val exportable = archiveStore.getAllExportableMessages(currentUserId)
+                if (exportable.isEmpty()) {
+                    _driveBackupState.update {
+                        it.copy(
+                            isWorking = false,
+                            lastSuccessNote = "Connected! No normal chat messages to back up yet (View-Once photos are never backed up).",
+                        )
+                    }
+                    return
+                }
+                driveBackupManager.uploadBackup(
+                    accessToken = accessToken,
+                    ownerUid = currentUserId,
+                    messages = exportable,
+                    passphrase = passphrase,
+                ).fold(
+                    onSuccess = { info ->
+                        val encLabel = if (!passphrase.isNullOrBlank()) "AES-256 encrypted" else "private Drive"
+                        val msg = "Backed up ${exportable.size} messages (${formatBytesShort(info.sizeBytes)}) to your $encLabel storage."
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                remoteBackupFoundBytes = info.sizeBytes,
+                                lastSuccessNote = msg,
+                            )
+                        }
+                        _uiState.update { it.copy(statusMessage = msg) }
+                    },
+                    onFailure = { err ->
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                lastError = err.localizedMessage ?: "Google Drive backup failed.",
+                            )
+                        }
+                    },
+                )
+            }
+
+            DrivePendingAction.RESTORE -> {
+                driveBackupManager.restoreBackup(
+                    accessToken = accessToken,
+                    ownerUid = currentUserId,
+                    passphrase = passphrase,
+                ).fold(
+                    onSuccess = { restored ->
+                        val imported = archiveStore.importRestoredMessages(currentUserId, restored.messages)
+                        val msg = "Restored $imported messages from your Google Drive (${formatBytesShort(restored.fileSizeBytes)})."
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                remoteBackupFoundBytes = restored.fileSizeBytes,
+                                lastSuccessNote = msg,
+                            )
+                        }
+                        _uiState.update { it.copy(statusMessage = msg) }
+                    },
+                    onFailure = { err ->
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                lastError = err.localizedMessage ?: "Restore from Google Drive failed.",
+                            )
+                        }
+                    },
+                )
+            }
+
+            DrivePendingAction.DELETE_REMOTE -> {
+                driveBackupManager.deleteRemoteBackup(accessToken, currentUserId).fold(
+                    onSuccess = { deleted ->
+                        val msg = if (deleted) {
+                            "Deleted your JH Music chat backup from Google Drive."
+                        } else {
+                            "No backup file was stored in your Google Drive."
+                        }
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                remoteBackupFoundBytes = null,
+                                lastSuccessNote = msg,
+                            )
+                        }
+                        _uiState.update { it.copy(statusMessage = msg) }
+                    },
+                    onFailure = { err ->
+                        _driveBackupState.update {
+                            it.copy(
+                                isWorking = false,
+                                lastError = err.localizedMessage ?: "Could not delete Drive backup.",
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun formatBytesShort(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(java.util.Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        return String.format(java.util.Locale.US, "%.2f MB", mb)
+    }
+
     private fun extractMentionedUids(
         room: ChatRoom,
         text: String,
@@ -882,6 +1283,8 @@ class ChatViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        autoDriveBackupJob?.cancel()
+        sessionDrivePassphrase = null
         onActiveRoomChanged(null)
         cancelVoiceRecording()
         stopVoicePlayback()
