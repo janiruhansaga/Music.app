@@ -133,12 +133,13 @@ class AppUpdateChecker @Inject constructor(
 
     private fun isUrlReachable(url: String): Boolean {
         return runCatching {
-            val headRequest = Request.Builder()
+            val probeRequest = Request.Builder()
                 .url(url)
-                .head()
+                .get()
+                .header("Range", "bytes=0-0")
                 .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
                 .build()
-            okHttpClient.newCall(headRequest).execute().use { resp ->
+            okHttpClient.newCall(probeRequest).execute().use { resp ->
                 resp.code in 200..399
             }
         }.getOrDefault(false)

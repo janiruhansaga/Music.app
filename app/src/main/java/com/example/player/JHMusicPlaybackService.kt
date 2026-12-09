@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import com.example.chat.ChatNotificationMonitor
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -42,11 +43,15 @@ class JHMusicPlaybackService : MediaSessionService() {
     @Inject
     lateinit var spatialReverbAudioProcessor: SpatialReverbAudioProcessor
 
+    @Inject
+    lateinit var chatNotificationMonitor: ChatNotificationMonitor
+
     private var mediaSession: MediaSession? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        chatNotificationMonitor.ensureStarted()
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)

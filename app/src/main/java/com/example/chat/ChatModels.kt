@@ -6,6 +6,12 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
+const val DEVELOPER_EMAIL = "janiruhansaga2025@gmail.com"
+const val OFFICIAL_COMMUNITY_ID = "jh_music_official_community"
+const val OFFICIAL_COMMUNITY_NAME = "JH Music Official Community"
+const val OFFICIAL_COMMUNITY_DESC =
+    "Official JH Music hub — send feedback, feature ideas, and bug reports directly to the developer!"
+
 enum class ChatMessageType(val wireValue: String) {
     TEXT("text"),
     PHOTO("photo"),
@@ -24,12 +30,25 @@ data class ChatUser(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "",
+    val nickname: String = "",
+    val memberTag: String = "",
     val emailLower: String = "",
     val photoUrl: String? = null,
     val discoverable: Boolean = true,
+    val hideEmail: Boolean = false,
+    val allowGroupInvites: String = "everyone",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    val effectiveName: String
+        get() = nickname.trim().ifBlank { displayName.trim().ifBlank { "JH User" } }
+
+    val isDeveloper: Boolean
+        get() = emailLower.equals(DEVELOPER_EMAIL, ignoreCase = true)
+
+    val effectiveTag: String
+        get() = memberTag.trim().ifBlank { if (isDeveloper) "Developer" else "" }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -77,10 +96,19 @@ data class Friendship(
 data class ChatRoom(
     @DocumentId val id: String = "",
     val groupChat: Boolean = false,
+    val community: Boolean = false,
+    val officialCommunity: Boolean = false,
+    val publicJoin: Boolean = false,
     val name: String = "",
+    val description: String = "",
     val createdBy: String = "",
     val memberUids: List<String> = emptyList(),
     val memberNames: Map<String, String> = emptyMap(),
+    val memberTags: Map<String, String> = emptyMap(),
+    val adminUids: List<String> = emptyList(),
+    val onlyAdminsCanMessage: Boolean = false,
+    val onlyAdminsCanEditInfo: Boolean = true,
+    val membersCanInvite: Boolean = true,
     val lastMessageText: String = "",
     val lastMessageType: String = "system",
     val lastSenderId: String = "",
@@ -88,14 +116,46 @@ data class ChatRoom(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun displayTitle(myUid: String): String {
-        if (groupChat) return name.ifBlank { "Group Chat" }
+        if (community || groupChat) {
+            return name.ifBlank { if (community) "Community" else "Group Chat" }
+        }
         val peerUid = memberUids.firstOrNull { it != myUid }
         return peerUid?.let { memberNames[it] }?.takeIf { it.isNotBlank() }
             ?: name.ifBlank { "Direct Chat" }
     }
 
     fun peerUid(myUid: String): String? =
-        if (groupChat) null else memberUids.firstOrNull { it != myUid }
+        if (groupChat || community) null else memberUids.firstOrNull { it != myUid }
+
+    fun isAdmin(uid: String, email: String? = null): Boolean {
+        if (uid.isBlank()) return false
+        if (createdBy == uid) return true
+        if (adminUids.contains(uid)) return true
+        if (officialCommunity && email.equals(DEVELOPER_EMAIL, ignoreCase = true)) return true
+        return false
+    }
+
+    fun canSendMessages(uid: String, email: String? = null): Boolean {
+        if (!memberUids.contains(uid)) return false
+        return !onlyAdminsCanMessage || isAdmin(uid, email)
+    }
+
+    fun canEditRoomInfo(uid: String, email: String? = null): Boolean {
+        if (!memberUids.contains(uid)) return false
+        return !onlyAdminsCanEditInfo || isAdmin(uid, email)
+    }
+
+    fun canInviteMembers(uid: String, email: String? = null): Boolean {
+        if (!memberUids.contains(uid)) return false
+        return membersCanInvite || isAdmin(uid, email)
+    }
+
+    fun resolvedMemberTag(uid: String): String {
+        val custom = memberTags[uid]?.trim().orEmpty()
+        if (custom.isNotBlank()) return custom
+        if (adminUids.contains(uid) || createdBy == uid) return "Admin"
+        return ""
+    }
 }
 
 @Keep
@@ -105,9 +165,15 @@ data class ChatMessage(
     val roomId: String = "",
     val senderId: String = "",
     val senderName: String = "",
+    val senderTag: String = "",
     val memberUids: List<String> = emptyList(),
+    val publicCommunity: Boolean = false,
     val type: String = "text",
     val text: String = "",
+    val replyToMessageId: String = "",
+    val replyToSenderName: String = "",
+    val replyToText: String = "",
+    val mentionedUids: List<String> = emptyList(),
     val mediaBase64: String = "",
     val mediaDurationMs: Int = 0,
     val oneTime: Boolean = false,
@@ -118,6 +184,9 @@ data class ChatMessage(
 ) {
     val parsedType: ChatMessageType
         get() = ChatMessageType.fromWire(type)
+
+    val hasReplyQuote: Boolean
+        get() = replyToMessageId.isNotBlank() || replyToText.isNotBlank()
 }
 
 fun sortedPair(uid1: String, uid2: String): Pair<String, String> =

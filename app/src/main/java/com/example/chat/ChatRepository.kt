@@ -23,12 +23,11 @@ import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 /**
- * Firestore repository for JH Music Secure Chat:
- * - Discoverable directory (/chat_users)
- * - Friend requests (/friend_requests)
- * - Accepted friendships (/friendships)
- * - 1-on-1 & Group chat rooms (/chat_rooms)
- * - Real-time messages including View-Once auto-wiping photos & voice notes (/chat_rooms/{roomId}/messages)
+ * Firestore repository for JH Music Secure Chat & Communities:
+ * - Discoverable directory with Nickname, Member Tag & Privacy Controls (/chat_users)
+ * - Friend requests (/friend_requests) & Accepted friendships (/friendships)
+ * - 1-on-1 DMs, Group Chats, Communities & Official Developer Feedback Community (/chat_rooms)
+ * - Real-time messages with Quote Replies, @Mentions, Member Tags, Photos, View-Once & Voice Notes
  *
  * All queries strictly match firestore.rules filters and sort in-memory so zero composite indexes are needed.
  */
@@ -63,44 +62,127 @@ class ChatRepository(
             val safeEmail = (user.email?.trim()?.lowercase()?.takeIf { it.length >= 3 }
                 ?: "${uid.take(8)}@jhmusic.app").take(254)
             val safePhoto = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+            val isDeveloper = safeEmail.equals(DEVELOPER_EMAIL, ignoreCase = true)
 
-            val existing = docRef.get().await()
-            if (existing.exists()) {
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                val existingUser = existingSnap.toObject(ChatUser::class.java)
+                val preservedNickname = existingUser?.nickname?.trim().orEmpty().take(40)
+                val preservedTag = existingUser?.memberTag?.trim().orEmpty()
+                    .ifBlank { if (isDeveloper) "Developer" else "" }
+                    .take(24)
+                val preservedDiscoverable = existingUser?.discoverable ?: true
+                val preservedHideEmail = existingUser?.hideEmail ?: false
+                val preservedInvites = existingUser?.allowGroupInvites
+                    ?.takeIf { it == "everyone" || it == "friends_only" }
+                    ?: "everyone"
+
                 val updateMap = buildMap<String, Any> {
                     put("displayName", safeName)
+                    put("nickname", preservedNickname)
+                    put("memberTag", preservedTag)
                     put("emailLower", safeEmail)
                     if (safePhoto != null) put("photoUrl", safePhoto)
-                    put("discoverable", true)
+                    put("discoverable", preservedDiscoverable)
+                    put("hideEmail", preservedHideEmail)
+                    put("allowGroupInvites", preservedInvites)
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
                 docRef.update(updateMap).await()
+                Result.success(
+                    ChatUser(
+                        id = uid,
+                        userId = uid,
+                        displayName = safeName,
+                        nickname = preservedNickname,
+                        memberTag = preservedTag,
+                        emailLower = safeEmail,
+                        photoUrl = safePhoto,
+                        discoverable = preservedDiscoverable,
+                        hideEmail = preservedHideEmail,
+                        allowGroupInvites = preservedInvites,
+                    ),
+                )
             } else {
+                val defaultTag = if (isDeveloper) "Developer" else ""
                 val createMap = buildMap<String, Any> {
                     put("userId", uid)
                     put("displayName", safeName)
+                    put("nickname", "")
+                    put("memberTag", defaultTag)
                     put("emailLower", safeEmail)
                     if (safePhoto != null) put("photoUrl", safePhoto)
                     put("discoverable", true)
+                    put("hideEmail", false)
+                    put("allowGroupInvites", "everyone")
                     put("createdAt", FieldValue.serverTimestamp())
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
                 docRef.set(createMap).await()
+                Result.success(
+                    ChatUser(
+                        id = uid,
+                        userId = uid,
+                        displayName = safeName,
+                        nickname = "",
+                        memberTag = defaultTag,
+                        emailLower = safeEmail,
+                        photoUrl = safePhoto,
+                        discoverable = true,
+                        hideEmail = false,
+                        allowGroupInvites = "everyone",
+                    ),
+                )
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfileAndPrivacy(
+        currentUser: ChatUser,
+        nickname: String,
+        memberTag: String,
+        discoverable: Boolean,
+        hideEmail: Boolean,
+        allowGroupInvites: String,
+    ): Result<ChatUser> {
+        val docRef = db.collection("chat_users").document(currentUser.userId)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId) { "Authenticated user mismatch." }
+
+            val cleanNickname = nickname.trim().take(40)
+            val cleanTag = memberTag.trim().take(24)
+            val cleanInvites = if (allowGroupInvites == "friends_only") "friends_only" else "everyone"
+
+            docRef.update(
+                mapOf(
+                    "nickname" to cleanNickname,
+                    "memberTag" to cleanTag,
+                    "discoverable" to discoverable,
+                    "hideEmail" to hideEmail,
+                    "allowGroupInvites" to cleanInvites,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
 
             Result.success(
-                ChatUser(
-                    id = uid,
-                    userId = uid,
-                    displayName = safeName,
-                    emailLower = safeEmail,
-                    photoUrl = safePhoto,
-                    discoverable = true,
+                currentUser.copy(
+                    nickname = cleanNickname,
+                    memberTag = cleanTag,
+                    discoverable = discoverable,
+                    hideEmail = hideEmail,
+                    allowGroupInvites = cleanInvites,
                 ),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -121,7 +203,7 @@ class ChatRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                     )
                         .filter { it.userId.isNotBlank() && it.userId != currentUserId }
-                        .sortedBy { it.displayName.lowercase() }
+                        .sortedBy { it.effectiveName.lowercase() }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -227,17 +309,64 @@ class ChatRepository(
         )
     }
 
-    fun observeMessages(roomId: String, currentUserId: String): Flow<List<ChatMessage>> = flow {
+    /**
+     * Observes all public-join Communities (including the Official Developer Feedback Community).
+     * Single-field equality filter (`publicJoin == true`) requires zero composite indexes.
+     */
+    fun observePublicCommunities(currentUserId: String): Flow<List<ChatRoom>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "chat_rooms"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("publicJoin", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ChatRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                        .filter { it.community }
+                        .sortedWith(
+                            compareByDescending<ChatRoom> { it.officialCommunity }
+                                .thenByDescending { it.memberUids.size }
+                                .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
+                        )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == currentUserId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                },
+        )
+    }
+
+    fun observeMessages(
+        roomId: String,
+        currentUserId: String,
+        isPublicCommunity: Boolean = false,
+    ): Flow<List<ChatMessage>> = flow {
         if (roomId.isBlank() || currentUserId.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val path = "chat_rooms/$roomId/messages"
+        val baseCollection = db.collection("chat_rooms").document(roomId).collection("messages")
+        val query = if (isPublicCommunity) {
+            baseCollection.whereEqualTo("publicCommunity", true)
+        } else {
+            baseCollection.whereArrayContains("memberUids", currentUserId)
+        }
         emitAll(
-            db.collection("chat_rooms")
-                .document(roomId)
-                .collection("messages")
-                .whereArrayContains("memberUids", currentUserId)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -259,6 +388,350 @@ class ChatRepository(
         )
     }
 
+    // --- Official Main Developer Feedback Community & User Communities ---
+
+    /**
+     * Opens (or bootstraps on first ever visit) the Official JH Music Developer Feedback Community
+     * (`jh_music_official_community`) and ensures the signed-in user is joined so they can
+     * immediately message the developer or read announcements.
+     */
+    suspend fun openOrJoinOfficialCommunity(currentUser: ChatUser): Result<ChatRoom> {
+        val docRef = db.collection("chat_rooms").document(OFFICIAL_COMMUNITY_ID)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId) { "Authenticated user mismatch." }
+
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val room = snap.toObject(
+                    ChatRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                ) ?: throw IllegalStateException("Could not read Official Community.")
+
+                if (!room.memberUids.contains(uid)) {
+                    return joinPublicCommunity(room, currentUser)
+                }
+
+                // Keep developer's tag/admin status and user's nickname synced
+                val updatedNames = room.memberNames.toMutableMap().apply {
+                    put(uid, currentUser.effectiveName.take(100))
+                }
+                val updatedTags = room.memberTags.toMutableMap().apply {
+                    if (currentUser.isDeveloper) {
+                        put(uid, "Developer")
+                    } else if (currentUser.effectiveTag.isNotBlank() && get(uid).isNullOrBlank()) {
+                        put(uid, currentUser.effectiveTag.take(24))
+                    }
+                }
+                val needsSync = updatedNames != room.memberNames || updatedTags != room.memberTags
+                if (needsSync) {
+                    runCatching {
+                        docRef.update(
+                            mapOf(
+                                "memberNames" to updatedNames,
+                                "memberTags" to updatedTags,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            ),
+                        ).await()
+                    }
+                }
+                Result.success(room.copy(memberNames = updatedNames, memberTags = updatedTags))
+            } else {
+                val memberNames = mapOf(uid to currentUser.effectiveName.take(100))
+                val initialTag = if (currentUser.isDeveloper) "Developer" else currentUser.effectiveTag.ifBlank { "Member" }
+                val memberTags = mapOf(uid to initialTag.take(24))
+                val adminUids = if (currentUser.isDeveloper) listOf(uid) else emptyList()
+
+                val payload = mapOf(
+                    "groupChat" to true,
+                    "community" to true,
+                    "officialCommunity" to true,
+                    "publicJoin" to true,
+                    "name" to OFFICIAL_COMMUNITY_NAME,
+                    "description" to OFFICIAL_COMMUNITY_DESC,
+                    "createdBy" to uid,
+                    "memberUids" to listOf(uid),
+                    "memberNames" to memberNames,
+                    "memberTags" to memberTags,
+                    "adminUids" to adminUids,
+                    "onlyAdminsCanMessage" to false,
+                    "onlyAdminsCanEditInfo" to true,
+                    "membersCanInvite" to true,
+                    "lastMessageText" to "Welcome! Send your feedback directly to the JH Music developer.",
+                    "lastMessageType" to "system",
+                    "lastSenderId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(payload).await()
+                Result.success(
+                    ChatRoom(
+                        id = OFFICIAL_COMMUNITY_ID,
+                        groupChat = true,
+                        community = true,
+                        officialCommunity = true,
+                        publicJoin = true,
+                        name = OFFICIAL_COMMUNITY_NAME,
+                        description = OFFICIAL_COMMUNITY_DESC,
+                        createdBy = uid,
+                        memberUids = listOf(uid),
+                        memberNames = memberNames,
+                        memberTags = memberTags,
+                        adminUids = adminUids,
+                        onlyAdminsCanMessage = false,
+                        onlyAdminsCanEditInfo = true,
+                        membersCanInvite = true,
+                        lastMessageText = "Welcome! Send your feedback directly to the JH Music developer.",
+                        lastMessageType = "system",
+                        lastSenderId = uid,
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCommunity(
+        currentUser: ChatUser,
+        name: String,
+        description: String,
+        publicJoin: Boolean,
+        onlyAdminsCanMessage: Boolean,
+        selectedFriends: List<Friendship>,
+    ): Result<ChatRoom> {
+        val safeName = name.trim().take(100)
+        if (safeName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a community name."))
+        }
+        val safeDesc = description.trim().take(400)
+        val roomId = "comm_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val docRef = db.collection("chat_rooms").document(roomId)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId) { "Authenticated user mismatch." }
+
+            val memberNames = mutableMapOf(uid to currentUser.effectiveName.take(100))
+            val memberTags = mutableMapOf(
+                uid to (currentUser.effectiveTag.ifBlank { "Creator" }).take(24),
+            )
+            val memberUids = mutableSetOf(uid)
+            selectedFriends.take(100).forEach { friendship ->
+                val fUid = friendship.friendUid(uid)
+                memberUids.add(fUid)
+                memberNames[fUid] = friendship.friendName(uid).take(100)
+            }
+            val sortedMembers = memberUids.sorted()
+            val adminUids = listOf(uid)
+
+            val payload = mapOf(
+                "groupChat" to true,
+                "community" to true,
+                "officialCommunity" to false,
+                "publicJoin" to publicJoin,
+                "name" to safeName,
+                "description" to safeDesc,
+                "createdBy" to uid,
+                "memberUids" to sortedMembers,
+                "memberNames" to memberNames,
+                "memberTags" to memberTags,
+                "adminUids" to adminUids,
+                "onlyAdminsCanMessage" to onlyAdminsCanMessage,
+                "onlyAdminsCanEditInfo" to true,
+                "membersCanInvite" to true,
+                "lastMessageText" to "${currentUser.effectiveName} created this community",
+                "lastMessageType" to "system",
+                "lastSenderId" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+
+            Result.success(
+                ChatRoom(
+                    id = roomId,
+                    groupChat = true,
+                    community = true,
+                    officialCommunity = false,
+                    publicJoin = publicJoin,
+                    name = safeName,
+                    description = safeDesc,
+                    createdBy = uid,
+                    memberUids = sortedMembers,
+                    memberNames = memberNames,
+                    memberTags = memberTags,
+                    adminUids = adminUids,
+                    onlyAdminsCanMessage = onlyAdminsCanMessage,
+                    onlyAdminsCanEditInfo = true,
+                    membersCanInvite = true,
+                    lastMessageText = "${currentUser.effectiveName} created this community",
+                    lastMessageType = "system",
+                    lastSenderId = uid,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinPublicCommunity(room: ChatRoom, currentUser: ChatUser): Result<ChatRoom> {
+        val docRef = db.collection("chat_rooms").document(room.id)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId) { "Authenticated user mismatch." }
+            if (room.memberUids.contains(uid)) return Result.success(room)
+
+            val updatedMembers = (room.memberUids + uid).distinct()
+            val updatedNames = room.memberNames.toMutableMap().apply {
+                put(uid, currentUser.effectiveName.take(100))
+            }
+            val updatedTags = room.memberTags.toMutableMap().apply {
+                val tag = if (currentUser.isDeveloper) "Developer" else currentUser.effectiveTag
+                if (tag.isNotBlank()) put(uid, tag.take(24))
+            }
+
+            docRef.update(
+                mapOf(
+                    "memberUids" to updatedMembers,
+                    "memberNames" to updatedNames,
+                    "memberTags" to updatedTags,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+
+            Result.success(
+                room.copy(
+                    memberUids = updatedMembers,
+                    memberNames = updatedNames,
+                    memberTags = updatedTags,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveRoom(room: ChatRoom, currentUserId: String): Result<Unit> {
+        val docRef = db.collection("chat_rooms").document(room.id)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUserId) { "Authenticated user mismatch." }
+            val remaining = room.memberUids.filter { it != uid }
+            if (remaining.isEmpty()) {
+                docRef.delete().await()
+                return Result.success(Unit)
+            }
+            val updatedNames = room.memberNames.toMutableMap().apply { remove(uid) }
+            val updatedTags = room.memberTags.toMutableMap().apply { remove(uid) }
+            docRef.update(
+                mapOf(
+                    "memberUids" to remaining,
+                    "memberNames" to updatedNames,
+                    "memberTags" to updatedTags,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRoomPermissionsAndInfo(
+        room: ChatRoom,
+        currentUser: ChatUser,
+        name: String = room.name,
+        description: String = room.description,
+        onlyAdminsCanMessage: Boolean = room.onlyAdminsCanMessage,
+        onlyAdminsCanEditInfo: Boolean = room.onlyAdminsCanEditInfo,
+        membersCanInvite: Boolean = room.membersCanInvite,
+        publicJoin: Boolean = room.publicJoin,
+        adminUids: List<String> = room.adminUids,
+        memberUids: List<String> = room.memberUids,
+        memberNames: Map<String, String> = room.memberNames,
+        memberTags: Map<String, String> = room.memberTags,
+    ): Result<ChatRoom> {
+        val docRef = db.collection("chat_rooms").document(room.id)
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId) { "Authenticated user mismatch." }
+            val isAdmin = room.isAdmin(uid, currentUser.emailLower)
+
+            val safeName = name.trim().ifBlank { room.name }.take(100)
+            val safeDesc = description.trim().take(400)
+
+            val updates = if (isAdmin) {
+                buildMap<String, Any> {
+                    put("name", safeName)
+                    put("description", safeDesc)
+                    put("onlyAdminsCanMessage", onlyAdminsCanMessage)
+                    put("onlyAdminsCanEditInfo", onlyAdminsCanEditInfo)
+                    put("membersCanInvite", membersCanInvite)
+                    if (room.community) put("publicJoin", publicJoin)
+                    put("adminUids", adminUids.distinct().take(30))
+                    put("memberUids", memberUids.distinct())
+                    put("memberNames", memberNames)
+                    put("memberTags", memberTags)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+            } else if (!room.onlyAdminsCanEditInfo && (safeName != room.name || safeDesc != room.description)) {
+                mapOf(
+                    "name" to safeName,
+                    "description" to safeDesc,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            } else if (room.membersCanInvite && memberUids.size > room.memberUids.size) {
+                mapOf(
+                    "memberUids" to memberUids.distinct(),
+                    "memberNames" to memberNames,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            } else {
+                mapOf(
+                    "memberUids" to room.memberUids,
+                    "memberNames" to memberNames,
+                    "memberTags" to memberTags,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            }
+
+            docRef.update(updates).await()
+            Result.success(
+                room.copy(
+                    name = safeName,
+                    description = safeDesc,
+                    onlyAdminsCanMessage = if (isAdmin) onlyAdminsCanMessage else room.onlyAdminsCanMessage,
+                    onlyAdminsCanEditInfo = if (isAdmin) onlyAdminsCanEditInfo else room.onlyAdminsCanEditInfo,
+                    membersCanInvite = if (isAdmin) membersCanInvite else room.membersCanInvite,
+                    publicJoin = if (isAdmin && room.community) publicJoin else room.publicJoin,
+                    adminUids = if (isAdmin) adminUids.distinct().take(30) else room.adminUids,
+                    memberUids = memberUids.distinct(),
+                    memberNames = memberNames,
+                    memberTags = memberTags,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Friend Requests & Friendships ---
+
     suspend fun sendFriendRequest(currentUser: ChatUser, targetUser: ChatUser): Result<Unit> {
         val requestId = "${currentUser.userId}_${targetUser.userId}"
         val docRef = db.collection("friend_requests").document(requestId)
@@ -267,7 +740,6 @@ class ChatRepository(
             check(uid == currentUser.userId) { "Authenticated user mismatch." }
             check(uid != targetUser.userId) { "Cannot send a friend request to yourself." }
 
-            // If a previously declined request doc exists, remove it first so a fresh pending request can be sent
             val existing = runCatching { docRef.get().await() }.getOrNull()
             if (existing != null && existing.exists()) {
                 val status = existing.getString("status")
@@ -278,10 +750,10 @@ class ChatRepository(
             val payload = buildMap<String, Any> {
                 put("fromUid", currentUser.userId)
                 put("toUid", targetUser.userId)
-                put("fromName", currentUser.displayName.take(100))
+                put("fromName", currentUser.effectiveName.take(100))
                 put("fromEmail", currentUser.emailLower.take(254))
                 currentUser.photoUrl?.takeIf { it.isNotBlank() }?.let { put("fromPhotoUrl", it.take(500)) }
-                put("toName", targetUser.displayName.take(100))
+                put("toName", targetUser.effectiveName.take(100))
                 put("toEmail", targetUser.emailLower.take(254))
                 targetUser.photoUrl?.takeIf { it.isNotBlank() }?.let { put("toPhotoUrl", it.take(500)) }
                 put("participantUids", listOf(currentUser.userId, targetUser.userId))
@@ -299,10 +771,6 @@ class ChatRepository(
         }
     }
 
-    /**
-     * Atomically accepts an incoming friend request AND creates the mutual friendship document
-     * in a single Firestore WriteBatch (enforced server-side via existsAfter/getAfter rules).
-     */
     suspend fun acceptFriendRequest(request: FriendRequest): Result<Unit> {
         val reqId = request.id.ifBlank { "${request.fromUid}_${request.toUid}" }
         val pairId = buildFriendshipId(request.fromUid, request.toUid)
@@ -407,12 +875,15 @@ class ChatRepository(
             val (uidA, uidB) = sortedPair(currentUser.userId, friendUid)
             val memberUids = listOf(uidA, uidB)
             val memberNames = mapOf(
-                currentUser.userId to currentUser.displayName.take(100),
+                currentUser.userId to currentUser.effectiveName.take(100),
                 friendUid to friendName.take(100),
             )
 
             val payload = mapOf(
                 "groupChat" to false,
+                "community" to false,
+                "officialCommunity" to false,
+                "publicJoin" to false,
                 "name" to friendName.ifBlank { "Direct Chat" }.take(100),
                 "createdBy" to uid,
                 "memberUids" to memberUids,
@@ -450,6 +921,9 @@ class ChatRepository(
         currentUser: ChatUser,
         groupName: String,
         selectedFriends: List<Friendship>,
+        onlyAdminsCanMessage: Boolean = false,
+        onlyAdminsCanEditInfo: Boolean = true,
+        membersCanInvite: Boolean = true,
     ): Result<ChatRoom> {
         val safeGroupName = groupName.trim().take(100)
         if (safeGroupName.isBlank()) {
@@ -464,7 +938,10 @@ class ChatRepository(
             val uid = requireUserId()
             check(uid == currentUser.userId) { "Authenticated user mismatch." }
 
-            val memberNames = mutableMapOf(uid to currentUser.displayName.take(100))
+            val memberNames = mutableMapOf(uid to currentUser.effectiveName.take(100))
+            val memberTags = mutableMapOf(
+                uid to (currentUser.effectiveTag.ifBlank { "Admin" }).take(24),
+            )
             val memberUids = mutableSetOf(uid)
             selectedFriends.take(29).forEach { friendship ->
                 val fUid = friendship.friendUid(uid)
@@ -472,14 +949,24 @@ class ChatRepository(
                 memberNames[fUid] = friendship.friendName(uid).take(100)
             }
             val sortedMembers = memberUids.sorted()
+            val adminUids = listOf(uid)
 
             val payload = mapOf(
                 "groupChat" to true,
+                "community" to false,
+                "officialCommunity" to false,
+                "publicJoin" to false,
                 "name" to safeGroupName,
+                "description" to "",
                 "createdBy" to uid,
                 "memberUids" to sortedMembers,
                 "memberNames" to memberNames,
-                "lastMessageText" to "${currentUser.displayName} created the group",
+                "memberTags" to memberTags,
+                "adminUids" to adminUids,
+                "onlyAdminsCanMessage" to onlyAdminsCanMessage,
+                "onlyAdminsCanEditInfo" to onlyAdminsCanEditInfo,
+                "membersCanInvite" to membersCanInvite,
+                "lastMessageText" to "${currentUser.effectiveName} created the group",
                 "lastMessageType" to "system",
                 "lastSenderId" to uid,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -495,7 +982,12 @@ class ChatRepository(
                     createdBy = uid,
                     memberUids = sortedMembers,
                     memberNames = memberNames,
-                    lastMessageText = "${currentUser.displayName} created the group",
+                    memberTags = memberTags,
+                    adminUids = adminUids,
+                    onlyAdminsCanMessage = onlyAdminsCanMessage,
+                    onlyAdminsCanEditInfo = onlyAdminsCanEditInfo,
+                    membersCanInvite = membersCanInvite,
+                    lastMessageText = "${currentUser.effectiveName} created the group",
                     lastMessageType = "system",
                     lastSenderId = uid,
                 ),
@@ -516,6 +1008,8 @@ class ChatRepository(
         mediaBase64: String = "",
         mediaDurationMs: Int = 0,
         oneTime: Boolean = false,
+        replyTo: ChatMessage? = null,
+        mentionedUids: List<String> = emptyList(),
     ): Result<Unit> {
         val roomRef = db.collection("chat_rooms").document(room.id)
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
@@ -523,6 +1017,9 @@ class ChatRepository(
         return try {
             val uid = requireUserId()
             check(uid == sender.userId) { "Authenticated user mismatch." }
+            check(room.canSendMessages(uid, sender.emailLower)) {
+                "Only admins can send messages in this room."
+            }
 
             val safeText = text.trim().take(2000)
             if (type == ChatMessageType.TEXT && safeText.isBlank()) {
@@ -549,21 +1046,49 @@ class ChatRepository(
                 ChatMessageType.VOICE -> "🎤 Voice message (${(mediaDurationMs / 1000).coerceAtLeast(1)}s)"
             }
 
-            val msgPayload = mapOf(
-                "roomId" to room.id,
-                "senderId" to uid,
-                "senderName" to sender.displayName.ifBlank { "JH User" }.take(100),
-                "memberUids" to room.memberUids,
-                "type" to resolvedType.wireValue,
-                "text" to safeText,
-                "mediaBase64" to mediaBase64,
-                "mediaDurationMs" to mediaDurationMs.coerceIn(0, 60_000),
-                "oneTime" to isOneTime,
-                "consumed" to false,
-                "viewedBy" to emptyList<String>(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
+            val resolvedTag = when {
+                sender.isDeveloper && room.officialCommunity -> "Developer"
+                !room.memberTags[uid].isNullOrBlank() -> room.memberTags[uid]!!.trim()
+                sender.effectiveTag.isNotBlank() -> sender.effectiveTag
+                room.isAdmin(uid, sender.emailLower) && (room.groupChat || room.community) -> "Admin"
+                else -> ""
+            }.take(30)
+
+            val replyPreviewText = replyTo?.let { target ->
+                when (target.parsedType) {
+                    ChatMessageType.TEXT -> target.text.take(200)
+                    ChatMessageType.PHOTO -> target.text.ifBlank { "📷 Photo" }.take(200)
+                    ChatMessageType.ONE_TIME_PHOTO -> "🔒 View-Once Photo"
+                    ChatMessageType.VOICE -> "🎤 Voice Note"
+                }
+            }.orEmpty()
+
+            val msgPayload = buildMap<String, Any> {
+                put("roomId", room.id)
+                put("senderId", uid)
+                put("senderName", sender.effectiveName.take(100))
+                if (resolvedTag.isNotBlank()) put("senderTag", resolvedTag)
+                put("memberUids", room.memberUids)
+                if (room.publicJoin) put("publicCommunity", true)
+                put("type", resolvedType.wireValue)
+                put("text", safeText)
+                if (replyTo != null) {
+                    put("replyToMessageId", replyTo.id.take(128))
+                    put("replyToSenderName", replyTo.senderName.ifBlank { "Member" }.take(100))
+                    put("replyToText", replyPreviewText.take(300))
+                }
+                val cleanMentions = mentionedUids.distinct().filter { it.isNotBlank() }.take(30)
+                if (cleanMentions.isNotEmpty()) {
+                    put("mentionedUids", cleanMentions)
+                }
+                put("mediaBase64", mediaBase64)
+                put("mediaDurationMs", mediaDurationMs.coerceIn(0, 60_000))
+                put("oneTime", isOneTime)
+                put("consumed", false)
+                put("viewedBy", emptyList<String>())
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
 
             val batch = db.batch()
             batch.set(msgRef, msgPayload)
@@ -586,10 +1111,6 @@ class ChatRepository(
         }
     }
 
-    /**
-     * Permanently marks a View-Once photo as consumed AND wipes `mediaBase64` from Firestore
-     * so it can never be reopened and frees cloud storage immediately.
-     */
     suspend fun consumeOneTimePhoto(roomId: String, message: ChatMessage): Result<Unit> {
         val msgRef = db.collection("chat_rooms")
             .document(roomId)

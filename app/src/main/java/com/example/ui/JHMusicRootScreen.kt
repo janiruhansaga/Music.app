@@ -117,6 +117,7 @@ import com.example.ui.viewmodel.CloudLibraryViewModel
 import com.example.ui.viewmodel.CloudUiState
 import com.example.ui.viewmodel.MainViewModel
 import com.example.chat.ChatLockManager
+import com.example.chat.ChatNotificationMonitor
 import com.example.chat.ChatRepository
 import com.example.chat.ChatViewModel
 import com.example.ui.screens.chat.ChatRoomScreen
@@ -153,6 +154,7 @@ private data class TopLevelDestination(
 @Composable
 fun JHMusicRootScreen(
     currentUser: FirebaseUser?,
+    chatNotificationMonitor: ChatNotificationMonitor? = null,
     onResetGuestPromptAfterSignOut: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
 ) {
@@ -192,6 +194,9 @@ fun JHMusicRootScreen(
                         lockManager = ChatLockManager(app.applicationContext),
                         currentUserId = currentUserId,
                         initialFirebaseUser = currentUser,
+                        onActiveRoomChanged = { roomId ->
+                            chatNotificationMonitor?.setActiveOpenRoom(roomId)
+                        },
                     )
                 }
             },
@@ -313,8 +318,23 @@ fun JHMusicRootScreen(
     } else {
         null
     }
+    val currentChatUser = if (chatViewModel != null) {
+        chatViewModel.currentChatUser.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val chatFriendships = if (chatViewModel != null) {
+        chatViewModel.friendships.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
     val chatRooms = if (chatViewModel != null) {
         chatViewModel.chatRooms.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+    val chatPublicCommunities = if (chatViewModel != null) {
+        chatViewModel.publicCommunities.collectAsStateWithLifecycle().value
     } else {
         emptyList()
     }
@@ -322,6 +342,25 @@ fun JHMusicRootScreen(
         chatViewModel.activeMessages.collectAsStateWithLifecycle().value
     } else {
         emptyList()
+    }
+    val pendingChatNotifRoomId = if (chatNotificationMonitor != null) {
+        chatNotificationMonitor.pendingOpenRoomId.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+
+    LaunchedEffect(pendingChatNotifRoomId, chatUiState?.isUnlocked, chatRooms.size) {
+        if (!pendingChatNotifRoomId.isNullOrBlank()) {
+            navController.navigate(ChatRoute) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            if (chatViewModel != null && chatUiState?.isUnlocked == true) {
+                chatViewModel.openRoomByIdIfAvailable(pendingChatNotifRoomId)
+                chatNotificationMonitor?.consumePendingOpenRoom()
+            }
+        }
     }
 
     LaunchedEffect(chatUiState?.statusMessage) {
@@ -748,23 +787,28 @@ fun JHMusicRootScreen(
 
                 // Full-screen Secure Chat Room Overlay (active when a conversation is opened)
                 val activeChatRoom = if (chatViewModel != null && chatUiState != null && chatUiState.isUnlocked && chatUiState.activeRoomId != null) {
-                    chatRooms.firstOrNull { it.id == chatUiState.activeRoomId } ?: chatUiState.activeRoomFallback
+                    chatRooms.firstOrNull { it.id == chatUiState.activeRoomId }
+                        ?: chatPublicCommunities.firstOrNull { it.id == chatUiState.activeRoomId }
+                        ?: chatUiState.activeRoomFallback
                 } else {
                     null
                 }
                 AnimatedVisibility(
-                    visible = activeChatRoom != null && chatViewModel != null && chatUiState != null,
+                    visible = activeChatRoom != null && chatViewModel != null && chatUiState != null && currentChatUser != null,
                     enter = slideInVertically(initialOffsetY = { it / 2 }),
                     exit = slideOutVertically(targetOffsetY = { it / 2 }),
                 ) {
                     val room = activeChatRoom
                     val vm = chatViewModel
                     val st = chatUiState
-                    if (room != null && vm != null && st != null) {
+                    val me = currentChatUser
+                    if (room != null && vm != null && st != null && me != null) {
                         ChatRoomScreen(
                             room = room,
-                            currentUserId = vm.currentUserId,
+                            currentUser = me,
+                            friendships = chatFriendships,
                             messages = chatMessages,
+                            replyingToMessage = st.replyingToMessage,
                             isSendingMedia = st.isSendingMedia,
                             isRecordingVoice = st.isRecordingVoice,
                             recordingElapsedMs = st.recordingElapsedMs,
@@ -777,7 +821,8 @@ fun JHMusicRootScreen(
                                     viewModel.playbackController.togglePlayPause()
                                 }
                             },
-                            onSendText = { text -> vm.sendTextMessage(room, text) },
+                            onSetReplyingTo = vm::setReplyingTo,
+                            onSendText = { text, mentions -> vm.sendTextMessage(room, text, mentions) },
                             onSendPhoto = { uri, oneTime, caption ->
                                 vm.sendPhotoFromPicker(room, uri, oneTime, caption)
                             },
@@ -786,6 +831,22 @@ fun JHMusicRootScreen(
                             onCancelVoiceRecording = vm::cancelVoiceRecording,
                             onToggleVoicePlayback = vm::toggleVoicePlayback,
                             onOpenOneTimePhoto = vm::openOneTimePhoto,
+                            onSaveRoomSettings = { name, desc, adminMsg, adminEdit, canInvite, pubJoin ->
+                                vm.updateRoomSettings(
+                                    room = room,
+                                    name = name,
+                                    description = desc,
+                                    onlyAdminsCanMessage = adminMsg,
+                                    onlyAdminsCanEditInfo = adminEdit,
+                                    membersCanInvite = canInvite,
+                                    publicJoin = pubJoin,
+                                )
+                            },
+                            onSetMemberTag = { uid, tag -> vm.setMemberTagInRoom(room, uid, tag) },
+                            onToggleAdmin = { uid -> vm.toggleMemberAdmin(room, uid) },
+                            onRemoveMember = { uid -> vm.removeMemberFromRoom(room, uid) },
+                            onInviteFriends = { friends -> vm.inviteFriendsToRoom(room, friends) },
+                            onLeaveRoom = { vm.leaveRoom(room) },
                         )
                     }
                 }

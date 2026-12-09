@@ -22,16 +22,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -44,6 +49,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,20 +76,26 @@ import com.example.chat.ChatRoom
 import com.example.chat.ChatUser
 import com.example.chat.FriendRequest
 import com.example.chat.Friendship
+import com.example.chat.OFFICIAL_COMMUNITY_DESC
+import com.example.chat.OFFICIAL_COMMUNITY_ID
+import com.example.chat.OFFICIAL_COMMUNITY_NAME
 import com.example.ui.components.AdaptiveGlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val HubAccentGreen = Color(0xFF00A884)
+
 @Composable
 fun ChatHubScreen(
-    currentUserId: String,
+    currentUser: ChatUser,
     selectedTab: ChatHubTab,
     peopleSearchQuery: String,
     directoryUsers: List<ChatUser>,
     friendRequests: List<FriendRequest>,
     friendships: List<Friendship>,
     chatRooms: List<ChatRoom>,
+    publicCommunities: List<ChatRoom>,
     incomingPendingCount: Int,
     onSelectTab: (ChatHubTab) -> Unit,
     onPeopleSearchChange: (String) -> Unit,
@@ -92,10 +105,18 @@ fun ChatHubScreen(
     onCancelFriendRequest: (FriendRequest) -> Unit,
     onStartDirectChat: (Friendship) -> Unit,
     onOpenRoom: (ChatRoom) -> Unit,
-    onCreateGroup: (groupName: String, selectedFriends: List<Friendship>) -> Unit,
-    onOpenSecuritySettings: () -> Unit,
+    onOpenOfficialCommunity: () -> Unit,
+    onJoinOrOpenCommunity: (ChatRoom) -> Unit,
+    onCreateGroup: (
+        groupName: String,
+        selectedFriends: List<Friendship>,
+        onlyAdminsCanMessage: Boolean,
+    ) -> Unit,
+    onOpenCreateCommunity: () -> Unit,
+    onOpenProfilePrivacy: () -> Unit,
     onLockNow: () -> Unit,
 ) {
+    val currentUserId = currentUser.userId
     var showCreateGroupDialog by remember { mutableStateOf(false) }
 
     val friendByUid = remember(friendships, currentUserId) {
@@ -112,6 +133,23 @@ fun ChatHubScreen(
             .associateBy { it.toUid }
     }
 
+    val directAndGroupChats = remember(chatRooms) {
+        chatRooms.filter { !it.community }
+    }
+    val joinedCommunities = remember(chatRooms) {
+        chatRooms.filter { it.community }
+    }
+    val allCommunities = remember(joinedCommunities, publicCommunities) {
+        val byId = LinkedHashMap<String, ChatRoom>()
+        joinedCommunities.forEach { byId[it.id] = it }
+        publicCommunities.forEach { if (!byId.containsKey(it.id)) byId[it.id] = it }
+        byId.values.filter { it.id != OFFICIAL_COMMUNITY_ID && !it.officialCommunity }
+    }
+    val officialRoom = remember(chatRooms, publicCommunities) {
+        chatRooms.firstOrNull { it.id == OFFICIAL_COMMUNITY_ID || it.officialCommunity }
+            ?: publicCommunities.firstOrNull { it.id == OFFICIAL_COMMUNITY_ID || it.officialCommunity }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -120,22 +158,38 @@ fun ChatHubScreen(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Top Header Bar
+        // Top Header Bar with Nickname + Member Tag + Quick Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenProfilePrivacy)
+                    .padding(vertical = 2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "JH Chat",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (currentUser.effectiveTag.isNotBlank()) {
+                        MemberTagBadge(tag = currentUser.effectiveTag)
+                    }
+                }
                 Text(
-                    text = "Secure Chat",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "Private • Friends-only • View-Once protected",
+                    text = "${currentUser.effectiveName} • Tap for nickname & privacy",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF10B981),
+                    color = HubAccentGreen,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -150,12 +204,12 @@ fun ChatHubScreen(
                     )
                 }
                 IconButton(
-                    onClick = onOpenSecuritySettings,
-                    modifier = Modifier.testTag("chat_security_settings_button"),
+                    onClick = onOpenProfilePrivacy,
+                    modifier = Modifier.testTag("chat_profile_privacy_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = "Chat Security Settings",
+                        imageVector = Icons.Rounded.ManageAccounts,
+                        contentDescription = "Nickname, Tag & Privacy Settings",
                     )
                 }
                 IconButton(
@@ -165,31 +219,40 @@ fun ChatHubScreen(
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Lock Chat Vault",
-                        tint = Color(0xFF10B981),
+                        tint = HubAccentGreen,
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 3 Segmented Tabs: Chats | People | Requests
+        // 4 WhatsApp-Style Segmented Tabs: Chats | Communities | People | Requests
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             ChatTabChip(
-                label = "Chats (${chatRooms.size})",
+                label = "Chats",
                 selected = selectedTab == ChatHubTab.CHATS,
                 badgeCount = 0,
                 onClick = { onSelectTab(ChatHubTab.CHATS) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("chat_tab_chats"),
+            )
+            ChatTabChip(
+                label = "Community",
+                selected = selectedTab == ChatHubTab.COMMUNITIES,
+                badgeCount = 0,
+                onClick = { onSelectTab(ChatHubTab.COMMUNITIES) },
+                modifier = Modifier
+                    .weight(1.2f)
+                    .testTag("chat_tab_communities"),
             )
             ChatTabChip(
                 label = "People",
@@ -206,7 +269,7 @@ fun ChatHubScreen(
                 badgeCount = incomingPendingCount,
                 onClick = { onSelectTab(ChatHubTab.REQUESTS) },
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.05f)
                     .testTag("chat_tab_requests"),
             )
         }
@@ -216,16 +279,25 @@ fun ChatHubScreen(
         when (selectedTab) {
             ChatHubTab.CHATS -> ChatsListSection(
                 currentUserId = currentUserId,
-                chatRooms = chatRooms,
+                chatRooms = directAndGroupChats,
                 friendships = friendships,
                 onOpenRoom = onOpenRoom,
                 onStartDirectChat = onStartDirectChat,
+                onOpenOfficialCommunity = onOpenOfficialCommunity,
                 onExplorePeople = { onSelectTab(ChatHubTab.PEOPLE) },
                 onCreateGroupClick = { showCreateGroupDialog = true },
             )
 
-            ChatHubTab.PEOPLE -> PeopleDirectorySection(
+            ChatHubTab.COMMUNITIES -> CommunitiesSection(
                 currentUserId = currentUserId,
+                officialRoom = officialRoom,
+                communities = allCommunities,
+                onOpenOfficialCommunity = onOpenOfficialCommunity,
+                onJoinOrOpenCommunity = onJoinOrOpenCommunity,
+                onCreateCommunityClick = onOpenCreateCommunity,
+            )
+
+            ChatHubTab.PEOPLE -> PeopleDirectorySection(
                 searchQuery = peopleSearchQuery,
                 directoryUsers = directoryUsers,
                 friendByUid = friendByUid,
@@ -253,8 +325,8 @@ fun ChatHubScreen(
             currentUserId = currentUserId,
             friendships = friendships,
             onDismiss = { showCreateGroupDialog = false },
-            onCreateGroup = { groupName, selected ->
-                onCreateGroup(groupName, selected)
+            onCreateGroup = { groupName, selected, adminOnly ->
+                onCreateGroup(groupName, selected, adminOnly)
                 showCreateGroupDialog = false
             },
         )
@@ -269,12 +341,12 @@ private fun ChatTabChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg = if (selected) Color(0xFF10B981) else Color.Transparent
+    val bg = if (selected) HubAccentGreen else Color.Transparent
     val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
 
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(onClick = onClick),
@@ -284,13 +356,13 @@ private fun ChatTabChip(
             BadgedBox(
                 badge = {
                     Badge(containerColor = Color(0xFFEF4444), contentColor = Color.White) {
-                        Text(badgeCount.toString(), fontSize = 10.sp)
+                        Text(badgeCount.toString(), fontSize = 9.sp)
                     }
                 },
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color = fg,
                     maxLines = 1,
@@ -299,12 +371,286 @@ private fun ChatTabChip(
         } else {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun CommunitiesSection(
+    currentUserId: String,
+    officialRoom: ChatRoom?,
+    communities: List<ChatRoom>,
+    onOpenOfficialCommunity: () -> Unit,
+    onJoinOrOpenCommunity: (ChatRoom) -> Unit,
+    onCreateCommunityClick: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 1. Pinned Official Main Developer Feedback Community Hero Card
+        item(key = "official_developer_community") {
+            Surface(
+                onClick = onOpenOfficialCommunity,
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF064E3B),
+                                Color(0xFF0F2F3C),
+                                Color(0xFF1E1B4B),
+                            ),
+                        ),
+                    )
+                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                    .testTag("official_developer_community_card"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFF00A884))),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SupportAgent,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = officialRoom?.name ?: OFFICIAL_COMMUNITY_NAME,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = "Official",
+                                    tint = Color(0xFFFCD34D),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = "Main Community • Direct Developer Feedback",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFCD34D),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = officialRoom?.description?.ifBlank { OFFICIAL_COMMUNITY_DESC }
+                            ?: OFFICIAL_COMMUNITY_DESC,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.86f),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (officialRoom != null) {
+                                "${officialRoom.memberUids.size} members • Open to all users"
+                            } else {
+                                "Tap to open & message the developer"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF6EE7B7),
+                        )
+                        Button(
+                            onClick = onOpenOfficialCommunity,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFF59E0B),
+                                contentColor = Color.Black,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = if (officialRoom?.memberUids?.contains(currentUserId) == true) "Open Hub" else "Join & Chat",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Create Your Own Community Action Row
+        item(key = "create_community_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Communities (${communities.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(
+                    onClick = onCreateCommunityClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("create_community_button"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Community", fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (communities.isEmpty()) {
+            item(key = "empty_communities") {
+                AdaptiveGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = HubAccentGreen,
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Start a Music Community",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Create your own public or private community with admin permissions, custom member tags, and announcements.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(communities, key = { it.id }) { comm ->
+                val isJoined = comm.memberUids.contains(currentUserId)
+                AdaptiveGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("community_card_${comm.id}"),
+                    cornerRadius = 18.dp,
+                    onClick = { onJoinOrOpenCommunity(comm) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        UserAvatarCircle(
+                            name = comm.name,
+                            photoUrl = null,
+                            isGroup = true,
+                            isCommunity = true,
+                            sizeDp = 50,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = comm.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (comm.onlyAdminsCanMessage) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Campaign,
+                                        contentDescription = "Announcement only",
+                                        tint = Color(0xFF818CF8),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = comm.description.ifBlank {
+                                    comm.lastMessageText.ifBlank { "${comm.memberUids.size} members" }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${comm.memberUids.size} members • ${if (comm.publicJoin) "Public" else "Private"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HubAccentGreen,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (isJoined) {
+                            OutlinedButton(
+                                onClick = { onJoinOrOpenCommunity(comm) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text("Open", fontSize = 12.sp)
+                            }
+                        } else {
+                            Button(
+                                onClick = { onJoinOrOpenCommunity(comm) },
+                                colors = ButtonDefaults.buttonColors(containerColor = HubAccentGreen),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text("Join", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -316,6 +662,7 @@ private fun ChatsListSection(
     friendships: List<Friendship>,
     onOpenRoom: (ChatRoom) -> Unit,
     onStartDirectChat: (Friendship) -> Unit,
+    onOpenOfficialCommunity: () -> Unit,
     onExplorePeople: () -> Unit,
     onCreateGroupClick: () -> Unit,
 ) {
@@ -324,6 +671,45 @@ private fun ChatsListSection(
         contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // Quick banner to send developer feedback
+        item(key = "quick_official_banner") {
+            Surface(
+                onClick = onOpenOfficialCommunity,
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF064E3B).copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SupportAgent,
+                        contentDescription = null,
+                        tint = Color(0xFFFCD34D),
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "JH Music Official Feedback Community",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Message the developer directly with ideas & feedback",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFA7F3D0),
+                        )
+                    }
+                    MemberTagBadge(tag = "Official")
+                }
+            }
+        }
+
         if (friendships.isNotEmpty()) {
             item(key = "friends_quick_strip") {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -344,9 +730,7 @@ private fun ChatsListSection(
                             Text("New Group")
                         }
                     }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(friendships, key = { it.id }) { friendship ->
                             val friendName = friendship.friendName(currentUserId)
                             Column(
@@ -382,7 +766,7 @@ private fun ChatsListSection(
                 AdaptiveGlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 16.dp),
+                        .padding(top = 8.dp),
                     cornerRadius = 22.dp,
                 ) {
                     Column(
@@ -394,28 +778,28 @@ private fun ChatsListSection(
                         Icon(
                             imageVector = Icons.Rounded.Forum,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = HubAccentGreen,
                             modifier = Modifier.size(44.dp),
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "No Conversations Yet",
+                            text = "No Direct or Group Chats Yet",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Find JH Music users by email in the People tab and send a friend request. Once accepted, you can chat privately or start a group!",
+                            text = "Find JH Music users in People to send a friend request, or jump into the Communities tab!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = onExplorePeople,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            colors = ButtonDefaults.buttonColors(containerColor = HubAccentGreen),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text("Find Friends by Email", color = Color.White)
+                            Text("Find Friends", color = Color.White)
                         }
                     }
                 }
@@ -443,6 +827,7 @@ private fun ChatsListSection(
                             name = title,
                             photoUrl = null,
                             isGroup = room.groupChat,
+                            isCommunity = room.community,
                             sizeDp = 50,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -488,7 +873,6 @@ private fun ChatsListSection(
 
 @Composable
 private fun PeopleDirectorySection(
-    currentUserId: String,
     searchQuery: String,
     directoryUsers: List<ChatUser>,
     friendByUid: Map<String, Friendship>,
@@ -506,7 +890,10 @@ private fun PeopleDirectorySection(
             directoryUsers
         } else {
             directoryUsers.filter { user ->
-                user.emailLower.contains(q) || user.displayName.lowercase().contains(q)
+                user.effectiveName.lowercase().contains(q) ||
+                    user.displayName.lowercase().contains(q) ||
+                    user.effectiveTag.lowercase().contains(q) ||
+                    (!user.hideEmail && user.emailLower.contains(q))
             }
         }
     }
@@ -515,7 +902,7 @@ private fun PeopleDirectorySection(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("Search JH Music users by email or name…") },
+            placeholder = { Text("Search by nickname, name, tag, or email…") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -534,7 +921,7 @@ private fun PeopleDirectorySection(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "All JH Music Users (${filteredUsers.size}) • Friend request required to chat",
+            text = "Discoverable Users (${filteredUsers.size}) • Privacy-protected directory",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -575,22 +962,35 @@ private fun PeopleDirectorySection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             UserAvatarCircle(
-                                name = user.displayName,
+                                name = user.effectiveName,
                                 photoUrl = user.photoUrl,
                                 isGroup = false,
                                 sizeDp = 46,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = user.effectiveName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (user.effectiveTag.isNotBlank()) {
+                                        MemberTagBadge(tag = user.effectiveTag)
+                                    }
+                                }
                                 Text(
-                                    text = user.displayName.ifBlank { "JH User" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = user.emailLower,
+                                    text = if (user.hideEmail && friendship == null) {
+                                        "Private email"
+                                    } else {
+                                        user.emailLower
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -603,7 +1003,7 @@ private fun PeopleDirectorySection(
                                 friendship != null -> {
                                     Button(
                                         onClick = { onStartDirectChat(friendship) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = HubAccentGreen),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         shape = RoundedCornerShape(12.dp),
                                     ) {
@@ -735,7 +1135,7 @@ private fun FriendRequestsSection(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("accept_request_${req.id}"),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                colors = ButtonDefaults.buttonColors(containerColor = HubAccentGreen),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -807,9 +1207,14 @@ private fun CreateGroupChatDialog(
     currentUserId: String,
     friendships: List<Friendship>,
     onDismiss: () -> Unit,
-    onCreateGroup: (groupName: String, selectedFriends: List<Friendship>) -> Unit,
+    onCreateGroup: (
+        groupName: String,
+        selectedFriends: List<Friendship>,
+        onlyAdminsCanMessage: Boolean,
+    ) -> Unit,
 ) {
     var groupName by remember { mutableStateOf("") }
+    var onlyAdminsCanMessage by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
 
     AlertDialog(
@@ -827,6 +1232,18 @@ private fun CreateGroupChatDialog(
                         .testTag("chat_group_name_input"),
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Only Admins Can Message", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text("Announcement-only group", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = onlyAdminsCanMessage, onCheckedChange = { onlyAdminsCanMessage = it })
+                }
+
                 Text(
                     text = "Select Accepted Friends",
                     style = MaterialTheme.typography.labelMedium,
@@ -843,7 +1260,7 @@ private fun CreateGroupChatDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp),
+                            .height(180.dp),
                     ) {
                         items(friendships, key = { it.id }) { friendship ->
                             val isChecked = selectedIds.contains(friendship.id)
@@ -889,10 +1306,10 @@ private fun CreateGroupChatDialog(
             Button(
                 onClick = {
                     val chosen = friendships.filter { selectedIds.contains(it.id) }
-                    onCreateGroup(groupName, chosen)
+                    onCreateGroup(groupName, chosen, onlyAdminsCanMessage)
                 },
                 enabled = groupName.trim().isNotEmpty() && selectedIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                colors = ButtonDefaults.buttonColors(containerColor = HubAccentGreen),
                 modifier = Modifier.testTag("chat_create_group_confirm"),
             ) {
                 Text("Create", color = Color.White)
@@ -911,6 +1328,7 @@ internal fun UserAvatarCircle(
     name: String,
     photoUrl: String?,
     isGroup: Boolean,
+    isCommunity: Boolean = false,
     sizeDp: Int,
 ) {
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
@@ -920,22 +1338,29 @@ internal fun UserAvatarCircle(
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
-                    if (isGroup) {
-                        listOf(Color(0xFF6366F1), Color(0xFFEC4899))
-                    } else {
-                        listOf(Color(0xFF10B981), Color(0xFF0EA5E9))
+                    when {
+                        isCommunity -> listOf(Color(0xFF00A884), Color(0xFF6366F1))
+                        isGroup -> listOf(Color(0xFF6366F1), Color(0xFFEC4899))
+                        else -> listOf(Color(0xFF00A884), Color(0xFF0EA5E9))
                     },
                 ),
             )
             .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!photoUrl.isNullOrBlank() && !isGroup) {
+        if (!photoUrl.isNullOrBlank() && !isGroup && !isCommunity) {
             AsyncImage(
                 model = photoUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+            )
+        } else if (isCommunity) {
+            Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = name,
+                tint = Color.White,
+                modifier = Modifier.size((sizeDp * 0.52f).dp),
             )
         } else if (isGroup) {
             Icon(

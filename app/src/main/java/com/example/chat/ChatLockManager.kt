@@ -27,11 +27,13 @@ private val Context.chatLockDataStore: DataStore<Preferences> by preferencesData
 data class ChatLockConfig(
     val hasPasscode: Boolean = false,
     val biometricEnabled: Boolean = false,
+    val hideNotificationPreview: Boolean = false,
 )
 
 /**
  * Manages the Secure Chat vault passcode (salted PBKDF2WithHmacSHA256 hash in DataStore;
- * never stores plaintext passcodes) and Android BiometricPrompt (Fingerprint / Face Unlock).
+ * never stores plaintext passcodes), Android BiometricPrompt (Fingerprint / Face Unlock),
+ * and lock-screen notification privacy preferences.
  */
 class ChatLockManager(private val appContext: Context) {
 
@@ -39,6 +41,7 @@ class ChatLockManager(private val appContext: Context) {
         val KEY_PASSCODE_HASH = stringPreferencesKey("chat_passcode_hash")
         val KEY_PASSCODE_SALT = stringPreferencesKey("chat_passcode_salt")
         val KEY_BIOMETRIC_ENABLED = booleanPreferencesKey("chat_biometric_enabled")
+        val KEY_HIDE_NOTIF_PREVIEW = booleanPreferencesKey("chat_hide_notif_preview")
         const val PBKDF2_ITERATIONS = 100_000
         const val PBKDF2_KEY_LENGTH_BITS = 256
     }
@@ -47,7 +50,20 @@ class ChatLockManager(private val appContext: Context) {
         ChatLockConfig(
             hasPasscode = !prefs[KEY_PASSCODE_HASH].isNullOrBlank() && !prefs[KEY_PASSCODE_SALT].isNullOrBlank(),
             biometricEnabled = prefs[KEY_BIOMETRIC_ENABLED] ?: false,
+            hideNotificationPreview = prefs[KEY_HIDE_NOTIF_PREVIEW] ?: false,
         )
+    }
+
+    suspend fun shouldHideNotificationPreview(): Boolean {
+        return runCatching {
+            appContext.chatLockDataStore.data.first()[KEY_HIDE_NOTIF_PREVIEW] ?: false
+        }.getOrDefault(false)
+    }
+
+    suspend fun setHideNotificationPreview(hide: Boolean) {
+        appContext.chatLockDataStore.edit { prefs ->
+            prefs[KEY_HIDE_NOTIF_PREVIEW] = hide
+        }
     }
 
     fun isBiometricAvailable(context: Context = appContext): Boolean {

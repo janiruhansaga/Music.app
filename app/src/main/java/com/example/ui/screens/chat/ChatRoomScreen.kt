@@ -8,10 +8,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,10 +39,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LooksOne
@@ -47,16 +55,20 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -64,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -77,8 +90,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -87,13 +103,24 @@ import com.example.chat.ChatMediaHelper
 import com.example.chat.ChatMessage
 import com.example.chat.ChatMessageType
 import com.example.chat.ChatRoom
+import com.example.chat.ChatUser
+import com.example.chat.Friendship
 import java.util.Locale
+
+private val WaCanvasDark = Color(0xFF0B141A)
+private val WaHeaderDark = Color(0xFF1F2C34)
+private val WaOutgoingBubble = Color(0xFF005C4B)
+private val WaIncomingBubble = Color(0xFF1F2C34)
+private val WaAccentGreen = Color(0xFF00A884)
+private val WaMentionColor = Color(0xFF53BDEB)
 
 @Composable
 fun ChatRoomScreen(
     room: ChatRoom,
-    currentUserId: String,
+    currentUser: ChatUser,
+    friendships: List<Friendship>,
     messages: List<ChatMessage>,
+    replyingToMessage: ChatMessage?,
     isSendingMedia: Boolean,
     isRecordingVoice: Boolean,
     recordingElapsedMs: Int,
@@ -102,23 +129,91 @@ fun ChatRoomScreen(
     onBack: () -> Unit,
     onLockNow: () -> Unit,
     onPauseMusicForVoice: () -> Unit,
-    onSendText: (String) -> Unit,
+    onSetReplyingTo: (ChatMessage?) -> Unit,
+    onSendText: (text: String, mentionedUids: List<String>) -> Unit,
     onSendPhoto: (uri: Uri, oneTime: Boolean, caption: String) -> Unit,
     onStartVoiceRecording: () -> Unit,
     onStopAndSendVoiceRecording: () -> Unit,
     onCancelVoiceRecording: () -> Unit,
     onToggleVoicePlayback: (ChatMessage) -> Unit,
     onOpenOneTimePhoto: (ChatMessage) -> Unit,
+    onSaveRoomSettings: (
+        name: String,
+        description: String,
+        onlyAdminsCanMessage: Boolean,
+        onlyAdminsCanEditInfo: Boolean,
+        membersCanInvite: Boolean,
+        publicJoin: Boolean,
+    ) -> Unit,
+    onSetMemberTag: (targetUid: String, tag: String) -> Unit,
+    onToggleAdmin: (targetUid: String) -> Unit,
+    onRemoveMember: (targetUid: String) -> Unit,
+    onInviteFriends: (List<Friendship>) -> Unit,
+    onLeaveRoom: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
+    val currentUserId = currentUser.userId
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var messageInput by remember { mutableStateOf("") }
+    val explicitMentionedUids = remember { mutableStateListOf<String>() }
+    var showMentionMenuForced by remember { mutableStateOf(false) }
+    var showRoomPermissionsDialog by remember { mutableStateOf(false) }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var micPermissionDeniedHint by remember { mutableStateOf(false) }
 
-    // Play-Policy-compliant zero-permission Android Photo Picker
+    val canSend = remember(room, currentUser) {
+        room.canSendMessages(currentUserId, currentUser.emailLower)
+    }
+
+    // Detect active @mention query at the end of input (WhatsApp-style)
+    val activeMentionQuery: String? = remember(messageInput, showMentionMenuForced, room.groupChat, room.community) {
+        if (!room.groupChat && !room.community) return@remember null
+        val match = Regex("(?:^|\\s)@([\\w\\s]{0,20})$").find(messageInput)
+        when {
+            match != null -> match.groupValues[1].trim()
+            showMentionMenuForced -> ""
+            else -> null
+        }
+    }
+
+    val mentionCandidates = remember(room.memberUids, room.memberNames, room.memberTags, activeMentionQuery, currentUserId) {
+        if (activeMentionQuery == null) {
+            emptyList()
+        } else {
+            val q = activeMentionQuery.lowercase()
+            room.memberUids
+                .filter { it != currentUserId }
+                .map { uid ->
+                    Triple(
+                        uid,
+                        room.memberNames[uid]?.ifBlank { "Member" } ?: "Member",
+                        room.resolvedMemberTag(uid),
+                    )
+                }
+                .filter { (_, name, tag) ->
+                    q.isEmpty() || name.lowercase().contains(q) || tag.lowercase().contains(q)
+                }
+                .take(8)
+        }
+    }
+
+    fun insertMention(uid: String, displayName: String) {
+        val replacement = "@$displayName "
+        val updated = if (Regex("(?:^|\\s)@[\\w\\s]{0,20}$").containsMatchIn(messageInput)) {
+            messageInput.replace(Regex("(@[\\w\\s]{0,20})$"), replacement)
+        } else {
+            val sep = if (messageInput.isEmpty() || messageInput.endsWith(" ")) "" else " "
+            "$messageInput$sep$replacement"
+        }
+        messageInput = updated.take(2000)
+        if (!explicitMentionedUids.contains(uid)) {
+            explicitMentionedUids.add(uid)
+        }
+        showMentionMenuForced = false
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -127,7 +222,6 @@ fun ChatRoomScreen(
         }
     }
 
-    // Runtime RECORD_AUDIO permission request for Voice Messages
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -151,21 +245,21 @@ fun ChatRoomScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(WaCanvasDark)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        // Conversation Top Bar
+        // 1. WhatsApp-Style Top Conversation Bar
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = WaHeaderDark,
             tonalElevation = 4.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -175,35 +269,79 @@ fun ChatRoomScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back to chats",
+                        tint = Color.White,
                     )
                 }
 
-                UserAvatarCircle(
-                    name = roomTitle,
-                    photoUrl = null,
-                    isGroup = room.groupChat,
-                    sizeDp = 40,
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = roomTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = room.groupChat || room.community) {
+                            showRoomPermissionsDialog = true
+                        }
+                        .padding(vertical = 2.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UserAvatarCircle(
+                        name = roomTitle,
+                        photoUrl = null,
+                        isGroup = room.groupChat,
+                        isCommunity = room.community,
+                        sizeDp = 40,
                     )
-                    Text(
-                        text = if (room.groupChat) {
-                            "${room.memberUids.size} members • Group Chat"
-                        } else {
-                            "Friends-only private chat"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF10B981),
-                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = roomTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (room.officialCommunity) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = "Official",
+                                    tint = Color(0xFFFCD34D),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = when {
+                                room.officialCommunity -> "${room.memberUids.size} members • Tap for info & tags"
+                                room.community -> "${room.memberUids.size} members • Community • Tap for permissions"
+                                room.groupChat -> "${room.memberUids.size} members • Tap for permissions & tags"
+                                else -> "Private end-to-end vault chat"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF8696A0),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (room.groupChat || room.community) {
+                    IconButton(
+                        onClick = { showRoomPermissionsDialog = true },
+                        modifier = Modifier.testTag("chat_room_permissions_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Group or Community Permissions",
+                            tint = WaAccentGreen,
+                        )
+                    }
                 }
 
                 IconButton(
@@ -213,7 +351,7 @@ fun ChatRoomScreen(
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Lock chat vault",
-                        tint = Color(0xFF10B981),
+                        tint = Color.White.copy(alpha = 0.85f),
                     )
                 }
             }
@@ -240,40 +378,76 @@ fun ChatRoomScreen(
             }
         }
 
-        // Messages Stream
+        // 2. WhatsApp-Style Messages Stream (Long-press or tap Reply icon to quote reply!)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            if (room.description.isNotBlank()) {
+                item(key = "room_description_pill") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WaHeaderDark.copy(alpha = 0.9f),
+                        ) {
+                            Text(
+                                text = room.description,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFD1D7DB),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (messages.isEmpty()) {
                 item(key = "chat_room_empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 40.dp),
+                            .padding(vertical = 36.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981),
-                                modifier = Modifier.size(36.dp),
+                                tint = WaAccentGreen,
+                                modifier = Modifier.size(38.dp),
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Vault Secured Conversation",
+                                text = if (room.officialCommunity) {
+                                    "Welcome to JH Music Official Community"
+                                } else {
+                                    "Vault Secured Conversation"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                             )
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Send messages, voice notes, or screenshot-blocked View-Once photos.",
+                                text = if (room.officialCommunity) {
+                                    "Send your feedback, feature ideas, or bug reports directly to the developer!"
+                                } else {
+                                    "Tap any message's reply arrow to quote-reply, type @ to mention members, or send voice & View-Once photos."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color(0xFF8696A0),
                             )
                         }
                     }
@@ -281,12 +455,15 @@ fun ChatRoomScreen(
             } else {
                 items(messages, key = { it.id }) { msg ->
                     val isMine = msg.senderId == currentUserId
+                    val resolvedTag = msg.senderTag.ifBlank { room.resolvedMemberTag(msg.senderId) }
                     MessageBubbleRow(
                         message = msg,
+                        senderTag = resolvedTag,
                         isMine = isMine,
-                        showSenderName = room.groupChat && !isMine,
+                        showSenderHeader = (room.groupChat || room.community) && !isMine,
                         isVoicePlaying = playingVoiceMessageId == msg.id,
                         voiceProgress = if (playingVoiceMessageId == msg.id) playingVoiceProgress else 0f,
+                        onReplyClick = { onSetReplyingTo(msg) },
                         onToggleVoicePlay = {
                             if (playingVoiceMessageId != msg.id) {
                                 onPauseMusicForVoice()
@@ -306,23 +483,139 @@ fun ChatRoomScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = WaAccentGreen)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Sending encrypted media…",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color(0xFF8696A0),
                 )
             }
         }
 
-        // Bottom Composer Bar (Normal Text/Photo/Mic OR Active Voice Recorder)
+        // 3. WhatsApp-Style @Mention Autocomplete Picker (when typing @ or tapping @ button)
+        AnimatedVisibility(visible = mentionCandidates.isNotEmpty() && canSend) {
+            Surface(
+                color = WaHeaderDark,
+                tonalElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp),
+                    ) {
+                        items(mentionCandidates, key = { it.first }) { (uid, name, tag) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { insertMention(uid, name) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                UserAvatarCircle(name = name, photoUrl = null, isGroup = false, sizeDp = 32)
+                                Text(
+                                    text = "@$name",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WaMentionColor,
+                                )
+                                if (tag.isNotBlank()) {
+                                    MemberTagBadge(tag = tag)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. WhatsApp-Style Quote Reply Preview Bar above Composer
+        AnimatedVisibility(visible = replyingToMessage != null && canSend) {
+            replyingToMessage?.let { quoted ->
+                val quotedPreview = when (quoted.parsedType) {
+                    ChatMessageType.TEXT -> quoted.text
+                    ChatMessageType.PHOTO -> quoted.text.ifBlank { "📷 Photo" }
+                    ChatMessageType.ONE_TIME_PHOTO -> "🔒 View-Once Photo"
+                    ChatMessageType.VOICE -> "🎤 Voice Note"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WaHeaderDark)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(WaAccentGreen),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Replying to ${quoted.senderName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WaAccentGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = quotedPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFD1D7DB),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSetReplyingTo(null) },
+                        modifier = Modifier.testTag("chat_cancel_reply_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel reply",
+                            tint = Color(0xFF8696A0),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Bottom Composer Bar (OR Admin-Only Announcement Lock Banner)
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = WaHeaderDark,
             tonalElevation = 6.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (isRecordingVoice) {
+            if (!canSend) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = Color(0xFF8696A0),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Only admins can send messages in this ${if (room.community) "community" else "group"}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8696A0),
+                    )
+                }
+            } else if (isRecordingVoice) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -361,7 +654,7 @@ fun ChatRoomScreen(
 
                     Button(
                         onClick = onStopAndSendVoiceRecording,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaAccentGreen),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("chat_voice_send_button"),
                     ) {
@@ -379,7 +672,7 @@ fun ChatRoomScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -394,16 +687,48 @@ fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = "Send photo or View-Once photo",
-                            tint = Color(0xFF10B981),
+                            tint = WaAccentGreen,
                         )
+                    }
+
+                    if (room.groupChat || room.community) {
+                        IconButton(
+                            onClick = { showMentionMenuForced = !showMentionMenuForced },
+                            modifier = Modifier.testTag("chat_mention_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = "Mention a member",
+                                tint = if (showMentionMenuForced) WaMentionColor else Color(0xFF8696A0),
+                            )
+                        }
                     }
 
                     OutlinedTextField(
                         value = messageInput,
-                        onValueChange = { messageInput = it.take(2000) },
-                        placeholder = { Text("Message…", maxLines = 1) },
+                        onValueChange = {
+                            messageInput = it.take(2000)
+                            if (showMentionMenuForced && !it.contains("@")) {
+                                showMentionMenuForced = false
+                            }
+                        },
+                        placeholder = {
+                            Text(
+                                text = if (room.groupChat || room.community) "Message or @mention…" else "Message…",
+                                color = Color(0xFF8696A0),
+                                maxLines = 1,
+                            )
+                        },
                         maxLines = 4,
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color(0xFF2A3942),
+                            unfocusedContainerColor = Color(0xFF2A3942),
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("chat_message_input"),
@@ -415,13 +740,16 @@ fun ChatRoomScreen(
                         IconButton(
                             onClick = {
                                 val toSend = messageInput
+                                val mentions = explicitMentionedUids.toList()
                                 messageInput = ""
-                                onSendText(toSend)
+                                explicitMentionedUids.clear()
+                                showMentionMenuForced = false
+                                onSendText(toSend, mentions)
                             },
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(WaAccentGreen)
                                 .testTag("chat_send_text_button"),
                         ) {
                             Icon(
@@ -448,7 +776,7 @@ fun ChatRoomScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(WaAccentGreen)
                                 .testTag("chat_record_voice_button"),
                         ) {
                             Icon(
@@ -474,61 +802,156 @@ fun ChatRoomScreen(
             },
         )
     }
+
+    // Group / Community Info, Permissions & Member Tags Dialog
+    if (showRoomPermissionsDialog && (room.groupChat || room.community)) {
+        RoomInfoAndPermissionsDialog(
+            room = room,
+            currentUser = currentUser,
+            friendships = friendships,
+            onSaveSettings = onSaveRoomSettings,
+            onSetMemberTag = onSetMemberTag,
+            onToggleAdmin = onToggleAdmin,
+            onRemoveMember = onRemoveMember,
+            onInviteFriends = onInviteFriends,
+            onLeaveRoom = onLeaveRoom,
+            onDismiss = { showRoomPermissionsDialog = false },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleRow(
     message: ChatMessage,
+    senderTag: String,
     isMine: Boolean,
-    showSenderName: Boolean,
+    showSenderHeader: Boolean,
     isVoicePlaying: Boolean,
     voiceProgress: Float,
+    onReplyClick: () -> Unit,
     onToggleVoicePlay: () -> Unit,
     onOpenOneTimePhoto: () -> Unit,
 ) {
     val bubbleShape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomStart = if (isMine) 18.dp else 4.dp,
-        bottomEnd = if (isMine) 4.dp else 18.dp,
+        topStart = if (isMine) 14.dp else 4.dp,
+        topEnd = if (isMine) 4.dp else 14.dp,
+        bottomStart = 14.dp,
+        bottomEnd = 14.dp,
     )
-    val bubbleColor = if (isMine) Color(0xFF065F46) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val bubbleColor = if (isMine) WaOutgoingBubble else WaIncomingBubble
     val timeLabel = remember(message.createdAt) {
         message.createdAt?.toDate()?.let { formatChatTimestamp(it) } ?: "Sending…"
+    }
+
+    // Deterministic WhatsApp-style sender name color
+    val senderNameColor = remember(message.senderId) {
+        val palette = listOf(
+            Color(0xFF34D399),
+            Color(0xFF38BDF8),
+            Color(0xFFFBBF24),
+            Color(0xFFF472B6),
+            Color(0xFFA78BFA),
+            Color(0xFFFB923C),
+        )
+        palette[(message.senderId.hashCode() and 0x7FFFFFFF) % palette.size]
     }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom,
     ) {
+        if (isMine) {
+            IconButton(
+                onClick = onReplyClick,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                    contentDescription = "Reply to message",
+                    tint = Color(0xFF8696A0),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
-                .widthIn(max = 290.dp)
+                .widthIn(min = 90.dp, max = 295.dp)
                 .clip(bubbleShape)
                 .background(bubbleColor)
-                .border(
-                    width = 0.75.dp,
-                    color = Color.White.copy(alpha = if (isMine) 0.16f else 0.08f),
-                    shape = bubbleShape,
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onReplyClick,
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 11.dp, vertical = 7.dp),
         ) {
-            if (showSenderName) {
-                Text(
-                    text = message.senderName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF34D399),
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+            // Sender Name + Member Tag Badge (in groups & communities)
+            if (showSenderHeader) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 3.dp),
+                ) {
+                    Text(
+                        text = message.senderName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = senderNameColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (senderTag.isNotBlank()) {
+                        MemberTagBadge(tag = senderTag)
+                    }
+                }
+            }
+
+            // WhatsApp-Style Quoted Reply Card inside the bubble
+            if (message.hasReplyQuote) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.24f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(WaAccentGreen),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = message.replyToSenderName.ifBlank { "Message" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WaAccentGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = message.replyToText.ifBlank { "Quoted message" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             when (message.parsedType) {
                 ChatMessageType.TEXT -> {
-                    Text(
+                    MentionHighlightedText(
                         text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -554,16 +977,74 @@ private fun MessageBubbleRow(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = timeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = Color.White.copy(alpha = 0.65f),
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
                 modifier = Modifier.align(Alignment.End),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+                if (isMine) {
+                    Icon(
+                        imageVector = Icons.Rounded.DoneAll,
+                        contentDescription = "Delivered",
+                        tint = WaMentionColor,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+
+        if (!isMine) {
+            IconButton(
+                onClick = onReplyClick,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                    contentDescription = "Reply to message",
+                    tint = Color(0xFF8696A0),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun MentionHighlightedText(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val annotated = remember(text) {
+        buildAnnotatedString {
+            val regex = Regex("@[A-Za-z0-9_.-]+(?:\\s[A-Za-z0-9_.-]+)?")
+            var cursor = 0
+            regex.findAll(text).forEach { match ->
+                if (match.range.first > cursor) {
+                    append(text.substring(cursor, match.range.first))
+                }
+                withStyle(SpanStyle(color = WaMentionColor, fontWeight = FontWeight.Bold)) {
+                    append(match.value)
+                }
+                cursor = match.range.last + 1
+            }
+            if (cursor < text.length) {
+                append(text.substring(cursor))
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.bodyMedium,
+        color = Color.White,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -575,13 +1056,9 @@ private fun OneTimePhotoBubbleContent(
     val opened = message.consumed || message.mediaBase64.isBlank()
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
-                if (opened) {
-                    Color.Black.copy(alpha = 0.25f)
-                } else {
-                    Color(0xFF10B981).copy(alpha = 0.24f)
-                },
+                if (opened) Color.Black.copy(alpha = 0.25f) else WaAccentGreen.copy(alpha = 0.24f),
             )
             .clickable(enabled = !opened, onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -633,28 +1110,24 @@ private fun StandardPhotoBubbleContent(message: ChatMessage) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(190.dp)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(10.dp)),
         )
     } else {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(120.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(Color.Black.copy(alpha = 0.25f)),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = WaAccentGreen)
         }
     }
 
     if (message.text.isNotBlank()) {
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = message.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
-        )
+        MentionHighlightedText(text = message.text)
     }
 }
 
@@ -676,7 +1149,7 @@ private fun VoiceMessageBubbleContent(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF10B981))
+                .background(WaAccentGreen)
                 .testTag("voice_play_button_${message.id}"),
         ) {
             Icon(
@@ -760,7 +1233,7 @@ private fun PhotoSendOptionsDialog(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    Color(0xFF10B981).copy(alpha = 0.16f),
+                                    WaAccentGreen.copy(alpha = 0.16f),
                                     Color(0xFF0EA5E9).copy(alpha = 0.12f),
                                 ),
                             ),
@@ -776,7 +1249,7 @@ private fun PhotoSendOptionsDialog(
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = WaAccentGreen,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -811,7 +1284,7 @@ private fun PhotoSendOptionsDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirmSend(oneTimeEnabled, caption) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                colors = ButtonDefaults.buttonColors(containerColor = WaAccentGreen),
                 modifier = Modifier.testTag("chat_send_photo_confirm"),
             ) {
                 Text(if (oneTimeEnabled) "Send View-Once" else "Send Photo", color = Color.White)

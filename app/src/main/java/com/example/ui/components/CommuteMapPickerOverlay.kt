@@ -1,18 +1,17 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,12 +32,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,42 +58,181 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.commute.CommuteStop
 import com.example.commute.formatCommuteDistance
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sinh
 
 private const val DEFAULT_COLOMBO_LAT = 6.9271
 private const val DEFAULT_COLOMBO_LNG = 79.8612
+private const val MIN_ZOOM = 5.0
+private const val MAX_ZOOM = 19.0
 
 /**
- * Full-screen interactive Google Maps location picker for the Commute Stop Alarm.
- * Users can pan/zoom, tap anywhere, search any town/bus stop, toggle Road/Satellite layers,
- * jump to current GPS location, preview the exact alert radius geofence, and confirm the stop.
+ * Shared native slippy-tile loader & LRU memory cache.
+ * Loads crisp retina Google Maps road/hybrid tiles directly via OkHttp with automatic
+ * OpenStreetMap / Esri fallback — zero WebView, zero external JS CDN, zero black screen.
  */
-@SuppressLint("SetJavaScriptEnabled")
+private object NativeMapTileCache {
+    private val cache = LruCache<String, ImageBitmap>(140)
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    fun get(key: String): ImageBitmap? = cache.get(key)
+
+    fun isInFlight(key: String): Boolean = inFlight.contains(key)
+
+    suspend fun fetchTile(
+        z: Int,
+        x: Int,
+        y: Int,
+        satellite: Boolean,
+    ): ImageBitmap? {
+        val key = tileKey(z, x, y, satellite)
+        cache.get(key)?.let { return it }
+        if (!inFlight.add(key)) return null
+
+        return try {
+            withContext(Dispatchers.IO) {
+                val shard = ((x + y) and 3).coerceIn(0, 3)
+                val urls = if (satellite) {
+                    listOf(
+                        "https://mt$shard.google.com/vt/lyrs=y&hl=en&scale=2&x=$x&y=$y&z=$z",
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x",
+                    )
+                } else {
+                    listOf(
+                        "https://mt$shard.google.com/vt/lyrs=m&hl=en&scale=2&x=$x&y=$y&z=$z",
+                        "https://tile.openstreetmap.org/$z/$x/$y.png",
+                    )
+                }
+
+                var decoded: ImageBitmap? = null
+                for (url in urls) {
+                    val bitmap = runCatching {
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "JHMusic/1.5 (Android; CommuteStopAlarm)")
+                            .header("Accept", "image/png,image/jpeg,image/webp,*/*")
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use null
+                            val bytes = resp.body?.bytes() ?: return@use null
+                            if (bytes.isEmpty()) return@use null
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }
+                    }.getOrNull()
+                    if (bitmap != null) {
+                        decoded = bitmap
+                        break
+                    }
+                }
+                if (decoded != null) {
+                    cache.put(key, decoded)
+                }
+                decoded
+            }
+        } finally {
+            inFlight.remove(key)
+        }
+    }
+
+    fun tileKey(z: Int, x: Int, y: Int, satellite: Boolean): String {
+        val mode = if (satellite) "sat" else "road"
+        return "$mode:$z:$x:$y"
+    }
+}
+
+private fun latLngToWorldPixel(
+    lat: Double,
+    lng: Double,
+    zoom: Double,
+    tileSizePx: Double,
+): Pair<Double, Double> {
+    val clampedLat = lat.coerceIn(-85.05112878, 85.05112878)
+    val scale = tileSizePx * 2.0.pow(zoom)
+    val x = (lng + 180.0) / 360.0 * scale
+    val sinLat = sin(Math.toRadians(clampedLat))
+    val y = (0.5 - ln((1.0 + sinLat) / (1.0 - sinLat)) / (4.0 * PI)) * scale
+    return x to y
+}
+
+private fun worldPixelToLatLng(
+    px: Double,
+    py: Double,
+    zoom: Double,
+    tileSizePx: Double,
+): Pair<Double, Double> {
+    val scale = tileSizePx * 2.0.pow(zoom)
+    val wrappedPx = ((px % scale) + scale) % scale
+    val clampedPy = py.coerceIn(0.0, scale)
+    val lng = (wrappedPx / scale) * 360.0 - 180.0
+    val n = PI - 2.0 * PI * clampedPy / scale
+    val lat = Math.toDegrees(atan(sinh(n))).coerceIn(-85.05112878, 85.05112878)
+    return lat to lng
+}
+
+/**
+ * Full-screen native interactive Google Maps location picker for the Commute Stop Alarm.
+ * Renders crisp retina Google Road & Hybrid Satellite map tiles directly in Jetpack Compose Canvas
+ * (with automatic OSM / Esri fallback), supporting drag-to-pan, pinch-to-zoom, tap-to-center,
+ * live geofence radius visualization, place search, and GPS snap.
+ */
 @Composable
 fun CommuteMapPickerOverlay(
     initialStop: CommuteStop?,
@@ -108,6 +248,7 @@ fun CommuteMapPickerOverlay(
     BackHandler(onBack = onDismiss)
 
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -116,10 +257,16 @@ fun CommuteMapPickerOverlay(
 
     var pickedLat by remember { mutableDoubleStateOf(startLat) }
     var pickedLng by remember { mutableDoubleStateOf(startLng) }
+    var zoomLevel by remember { mutableDoubleStateOf(16.0) }
+    var userGpsLat by remember { mutableStateOf(currentUserLat) }
+    var userGpsLng by remember { mutableStateOf(currentUserLng) }
     var isDraggingMap by remember { mutableStateOf(false) }
     var isSatelliteMode by remember { mutableStateOf(false) }
     var isResolvingPlace by remember { mutableStateOf(false) }
     var isLocatingUser by remember { mutableStateOf(false) }
+    var mapCanvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var tileRevision by remember { mutableIntStateOf(0) }
+
     var resolvedStop by remember {
         mutableStateOf(
             initialStop ?: CommuteStop(
@@ -135,15 +282,17 @@ fun CommuteMapPickerOverlay(
     var mapSearchResults by remember { mutableStateOf<List<CommuteStop>>(emptyList()) }
     var isSearchingMap by remember { mutableStateOf(false) }
 
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var geocodeJob by remember { mutableStateOf<Job?>(null) }
+    var dragSettleJob by remember { mutableStateOf<Job?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
+
+    val tileDisplaySizePx = remember(density) { with(density) { 256.dp.toPx() }.toDouble() }
 
     fun scheduleReverseGeocode(lat: Double, lng: Double) {
         geocodeJob?.cancel()
         geocodeJob = scope.launch {
             isResolvingPlace = true
-            delay(360L)
+            delay(320L)
             val resolved = runCatching { onReverseGeocode(lat, lng) }.getOrElse {
                 CommuteStop(
                     name = "Pinned Stop",
@@ -157,17 +306,16 @@ fun CommuteMapPickerOverlay(
         }
     }
 
-    // Auto-center to user's live GPS once on open if no stop was previously picked
+    // Auto-center to live GPS on open if no stop was previously selected
     LaunchedEffect(Unit) {
         if (initialStop == null) {
             val gps = runCatching { onRequestCurrentCoordinates() }.getOrNull()
             if (gps != null) {
+                userGpsLat = gps.first
+                userGpsLng = gps.second
                 pickedLat = gps.first
                 pickedLng = gps.second
-                webViewRef?.evaluateJavascript(
-                    "window.flyToPoint && window.flyToPoint(${gps.first}, ${gps.second}, 16, true);",
-                    null,
-                )
+                zoomLevel = 16.0
                 scheduleReverseGeocode(gps.first, gps.second)
             } else {
                 scheduleReverseGeocode(startLat, startLng)
@@ -175,20 +323,46 @@ fun CommuteMapPickerOverlay(
         }
     }
 
-    // Keep radius geofence synced on map
-    LaunchedEffect(triggerRadiusMeters) {
-        webViewRef?.evaluateJavascript(
-            "window.setAlertRadius && window.setAlertRadius($triggerRadiusMeters);",
-            null,
-        )
+    // Fetch all visible slippy tiles asynchronously whenever viewport, zoom, or layer changes
+    val intZoom = zoomLevel.roundToInt().coerceIn(MIN_ZOOM.toInt(), MAX_ZOOM.toInt())
+    LaunchedEffect(pickedLat, pickedLng, intZoom, isSatelliteMode, mapCanvasSize) {
+        if (mapCanvasSize.width <= 0 || mapCanvasSize.height <= 0) return@LaunchedEffect
+        val tileCount = 1 shl intZoom
+        val scaleFactor = 2.0.pow(zoomLevel - intZoom)
+        val drawnTilePx = tileDisplaySizePx * scaleFactor
+        val (centerWorldX, centerWorldY) = latLngToWorldPixel(pickedLat, pickedLng, intZoom.toDouble(), tileDisplaySizePx)
+        val centerTileX = centerWorldX / tileDisplaySizePx
+        val centerTileY = centerWorldY / tileDisplaySizePx
+
+        val halfTilesX = ceil(mapCanvasSize.width / (2.0 * drawnTilePx)).toInt() + 1
+        val halfTilesY = ceil(mapCanvasSize.height / (2.0 * drawnTilePx)).toInt() + 1
+
+        val minTx = floor(centerTileX).toInt() - halfTilesX
+        val maxTx = floor(centerTileX).toInt() + halfTilesX
+        val minTy = (floor(centerTileY).toInt() - halfTilesY).coerceAtLeast(0)
+        val maxTy = (floor(centerTileY).toInt() + halfTilesY).coerceAtMost(tileCount - 1)
+
+        for (ty in minTy..maxTy) {
+            for (txRaw in minTx..maxTx) {
+                val tx = ((txRaw % tileCount) + tileCount) % tileCount
+                val key = NativeMapTileCache.tileKey(intZoom, tx, ty, isSatelliteMode)
+                if (NativeMapTileCache.get(key) == null && !NativeMapTileCache.isInFlight(key)) {
+                    launch {
+                        val loaded = NativeMapTileCache.fetchTile(intZoom, tx, ty, isSatelliteMode)
+                        if (loaded != null) {
+                            tileRevision++
+                        }
+                    }
+                }
+            }
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             geocodeJob?.cancel()
+            dragSettleJob?.cancel()
             searchJob?.cancel()
-            webViewRef?.destroy()
-            webViewRef = null
         }
     }
 
@@ -197,76 +371,187 @@ fun CommuteMapPickerOverlay(
         label = "map_pin_lift",
     )
 
-    val bridge = remember {
-        object {
-            @JavascriptInterface
-            fun onMapMoveStart() {
-                scope.launch {
-                    isDraggingMap = true
-                }
-            }
-
-            @JavascriptInterface
-            fun onMapMoveEnd(lat: Double, lng: Double) {
-                scope.launch {
-                    isDraggingMap = false
-                    pickedLat = lat
-                    pickedLng = lng
-                    scheduleReverseGeocode(lat, lng)
-                }
-            }
-        }
-    }
-
-    val mapHtml = remember(startLat, startLng, triggerRadiusMeters) {
-        buildGoogleMapPickerHtml(
-            initLat = startLat,
-            initLng = startLng,
-            radiusMeters = triggerRadiusMeters,
-            userLat = currentUserLat,
-            userLng = currentUserLng,
-        )
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E131B))
+            .background(Color(0xFF1B2430))
             .testTag("commute_map_picker_overlay"),
     ) {
-        // 1. Full-screen Interactive Google Maps WebView
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    settings.builtInZoomControls = false
-                    settings.displayZoomControls = false
-                    webViewClient = WebViewClient()
-                    webChromeClient = WebChromeClient()
-                    addJavascriptInterface(bridge, "AndroidMapBridge")
-                    loadDataWithBaseURL(
-                        "https://maps.google.com/",
-                        mapHtml,
-                        "text/html",
-                        "UTF-8",
-                        null,
-                    )
-                    webViewRef = this
+        // 1. Native Interactive Slippy-Tile Map Canvas (Zero WebView!)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .onSizeChanged { mapCanvasSize = it }
+                .pointerInput(tileDisplaySizePx) {
+                    detectTransformGestures { _, pan, zoomChange, _ ->
+                        val newZoom = (zoomLevel + ln(zoomChange.toDouble().coerceIn(0.5, 2.0)) / ln(2.0))
+                            .coerceIn(MIN_ZOOM, MAX_ZOOM)
+                        val (cx, cy) = latLngToWorldPixel(pickedLat, pickedLng, newZoom, tileDisplaySizePx)
+                        val (newLat, newLng) = worldPixelToLatLng(
+                            px = cx - pan.x.toDouble(),
+                            py = cy - pan.y.toDouble(),
+                            zoom = newZoom,
+                            tileSizePx = tileDisplaySizePx,
+                        )
+                        zoomLevel = newZoom
+                        pickedLat = newLat
+                        pickedLng = newLng
+                        isDraggingMap = true
+
+                        dragSettleJob?.cancel()
+                        dragSettleJob = scope.launch {
+                            delay(240L)
+                            isDraggingMap = false
+                            scheduleReverseGeocode(pickedLat, pickedLng)
+                        }
+                    }
                 }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+                .pointerInput(tileDisplaySizePx) {
+                    detectTapGestures(
+                        onTap = { tapOffset ->
+                            if (mapCanvasSize.width <= 0 || mapCanvasSize.height <= 0) return@detectTapGestures
+                            val dx = tapOffset.x - mapCanvasSize.width / 2f
+                            val dy = tapOffset.y - mapCanvasSize.height / 2f
+                            val (cx, cy) = latLngToWorldPixel(pickedLat, pickedLng, zoomLevel, tileDisplaySizePx)
+                            val (newLat, newLng) = worldPixelToLatLng(
+                                px = cx + dx.toDouble(),
+                                py = cy + dy.toDouble(),
+                                zoom = zoomLevel,
+                                tileSizePx = tileDisplaySizePx,
+                            )
+                            pickedLat = newLat
+                            pickedLng = newLng
+                            isDraggingMap = false
+                            scheduleReverseGeocode(newLat, newLng)
+                        },
+                        onDoubleTap = { tapOffset ->
+                            if (mapCanvasSize.width <= 0 || mapCanvasSize.height <= 0) return@detectTapGestures
+                            val dx = tapOffset.x - mapCanvasSize.width / 2f
+                            val dy = tapOffset.y - mapCanvasSize.height / 2f
+                            val (cx, cy) = latLngToWorldPixel(pickedLat, pickedLng, zoomLevel, tileDisplaySizePx)
+                            val (targetLat, targetLng) = worldPixelToLatLng(
+                                px = cx + dx.toDouble(),
+                                py = cy + dy.toDouble(),
+                                zoom = zoomLevel,
+                                tileSizePx = tileDisplaySizePx,
+                            )
+                            zoomLevel = (zoomLevel + 1.0).coerceAtMost(MAX_ZOOM)
+                            pickedLat = targetLat
+                            pickedLng = targetLng
+                            scheduleReverseGeocode(targetLat, targetLng)
+                        },
+                    )
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Read tileRevision so Compose redraws immediately as tiles finish downloading
+                val revisionTick = tileRevision
+                if (revisionTick < 0) return@Canvas
+
+                val z = zoomLevel.roundToInt().coerceIn(MIN_ZOOM.toInt(), MAX_ZOOM.toInt())
+                val tileCount = 1 shl z
+                val scaleFactor = 2.0.pow(zoomLevel - z)
+                val drawnTilePx = tileDisplaySizePx * scaleFactor
+
+                val (centerWorldX, centerWorldY) = latLngToWorldPixel(pickedLat, pickedLng, z.toDouble(), tileDisplaySizePx)
+                val centerTileX = centerWorldX / tileDisplaySizePx
+                val centerTileY = centerWorldY / tileDisplaySizePx
+
+                val halfTilesX = ceil(size.width / (2.0 * drawnTilePx)).toInt() + 1
+                val halfTilesY = ceil(size.height / (2.0 * drawnTilePx)).toInt() + 1
+
+                val minTx = floor(centerTileX).toInt() - halfTilesX
+                val maxTx = floor(centerTileX).toInt() + halfTilesX
+                val minTy = (floor(centerTileY).toInt() - halfTilesY).coerceAtLeast(0)
+                val maxTy = (floor(centerTileY).toInt() + halfTilesY).coerceAtMost(tileCount - 1)
+
+                val halfW = size.width / 2.0
+                val halfH = size.height / 2.0
+
+                for (ty in minTy..maxTy) {
+                    for (txRaw in minTx..maxTx) {
+                        val tx = ((txRaw % tileCount) + tileCount) % tileCount
+                        val left = (halfW + (txRaw - centerTileX) * drawnTilePx).roundToInt()
+                        val top = (halfH + (ty - centerTileY) * drawnTilePx).roundToInt()
+                        val tileDim = ceil(drawnTilePx).toInt() + 1
+
+                        val key = NativeMapTileCache.tileKey(z, tx, ty, isSatelliteMode)
+                        val bitmap = NativeMapTileCache.get(key)
+                        if (bitmap != null) {
+                            drawImage(
+                                image = bitmap,
+                                dstOffset = IntOffset(left, top),
+                                dstSize = IntSize(tileDim, tileDim),
+                            )
+                        } else {
+                            // Subtle map grid placeholder while tile streams in
+                            drawRect(
+                                color = if (isSatelliteMode) Color(0xFF1A2530) else Color(0xFF232E3D),
+                                topLeft = Offset(left.toFloat(), top.toFloat()),
+                                size = androidx.compose.ui.geometry.Size(tileDim.toFloat(), tileDim.toFloat()),
+                            )
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.05f),
+                                topLeft = Offset(left.toFloat(), top.toFloat()),
+                                size = androidx.compose.ui.geometry.Size(tileDim.toFloat(), tileDim.toFloat()),
+                                style = Stroke(width = 1f),
+                            )
+                        }
+                    }
+                }
+
+                // Geofence radius circle around the center pin (exact Mercator meter scale)
+                val metersPerTilePx = (156543.03392 * cos(Math.toRadians(pickedLat)) / 2.0.pow(zoomLevel)) * (256.0 / tileDisplaySizePx)
+                val radiusPx = (triggerRadiusMeters / metersPerTilePx.coerceAtLeast(0.01)).toFloat()
+                    .coerceIn(18f, size.minDimension * 0.9f)
+                val centerOffset = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(
+                    color = EmeraldSuccess.copy(alpha = 0.16f),
+                    radius = radiusPx,
+                    center = centerOffset,
+                )
+                drawCircle(
+                    color = EmeraldSuccess.copy(alpha = 0.85f),
+                    radius = radiusPx,
+                    center = centerOffset,
+                    style = Stroke(width = 5f),
+                )
+
+                // User's live blue GPS dot
+                val uLat = userGpsLat
+                val uLng = userGpsLng
+                if (uLat != null && uLng != null) {
+                    val (ux, uy) = latLngToWorldPixel(uLat, uLng, zoomLevel, tileDisplaySizePx)
+                    val (pxCenter, pyCenter) = latLngToWorldPixel(pickedLat, pickedLng, zoomLevel, tileDisplaySizePx)
+                    val dotX = (size.width / 2.0 + (ux - pxCenter)).toFloat()
+                    val dotY = (size.height / 2.0 + (uy - pyCenter)).toFloat()
+                    if (dotX in -40f..(size.width + 40f) && dotY in -40f..(size.height + 40f)) {
+                        drawCircle(
+                            color = Color(0xFF4285F4).copy(alpha = 0.24f),
+                            radius = 30f,
+                            center = Offset(dotX, dotY),
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 16f,
+                            center = Offset(dotX, dotY),
+                        )
+                        drawCircle(
+                            color = Color(0xFF4285F4),
+                            radius = 11f,
+                            center = Offset(dotX, dotY),
+                        )
+                    }
+                }
+            }
+        }
 
         // 2. Fixed Center Drop-Pin (Uber / Google Maps style)
         Box(
             modifier = Modifier.align(Alignment.Center),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            // Ground shadow dot
             Box(
                 modifier = Modifier
                     .size(if (isDraggingMap) 12.dp else 8.dp)
@@ -409,12 +694,9 @@ fun CommuteMapPickerOverlay(
                                         mapSearchQuery = place.name
                                         pickedLat = place.latitude
                                         pickedLng = place.longitude
+                                        zoomLevel = 16.0
                                         resolvedStop = place
                                         isResolvingPlace = false
-                                        webViewRef?.evaluateJavascript(
-                                            "window.flyToPoint && window.flyToPoint(${place.latitude}, ${place.longitude}, 16, false);",
-                                            null,
-                                        )
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -451,7 +733,7 @@ fun CommuteMapPickerOverlay(
             }
         }
 
-        // 4. Right-Side Floating Map Controls (Satellite toggle, My Location, Open Google Maps App)
+        // 4. Right-Side Floating Map Controls (Zoom +/-, Road/Satellite, My Location, Open Google Maps)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -459,13 +741,47 @@ fun CommuteMapPickerOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            // Zoom In
+            Surface(
+                onClick = { zoomLevel = (zoomLevel + 1.0).coerceAtMost(MAX_ZOOM) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_picker_zoom_in_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Zoom in",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            // Zoom Out
+            Surface(
+                onClick = { zoomLevel = (zoomLevel - 1.0).coerceAtLeast(MIN_ZOOM) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_picker_zoom_out_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Zoom out",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
             // Road / Satellite Layer Toggle
             Surface(
-                onClick = {
-                    isSatelliteMode = !isSatelliteMode
-                    val mode = if (isSatelliteMode) "hybrid" else "road"
-                    webViewRef?.evaluateJavascript("window.setMapLayer && window.setMapLayer('$mode');", null)
-                },
+                onClick = { isSatelliteMode = !isSatelliteMode },
                 shape = CircleShape,
                 color = if (isSatelliteMode) {
                     MaterialTheme.colorScheme.primary
@@ -499,12 +815,11 @@ fun CommuteMapPickerOverlay(
                             val gps = runCatching { onRequestCurrentCoordinates() }.getOrNull()
                             isLocatingUser = false
                             if (gps != null) {
+                                userGpsLat = gps.first
+                                userGpsLng = gps.second
                                 pickedLat = gps.first
                                 pickedLng = gps.second
-                                webViewRef?.evaluateJavascript(
-                                    "window.flyToPoint && window.flyToPoint(${gps.first}, ${gps.second}, 16, true);",
-                                    null,
-                                )
+                                zoomLevel = 16.0
                                 scheduleReverseGeocode(gps.first, gps.second)
                             }
                         }
@@ -530,7 +845,7 @@ fun CommuteMapPickerOverlay(
                 }
             }
 
-            // Open this point in the official Google Maps app (user can also Share back to JH Music)
+            // Open this point in the official Google Maps app
             Surface(
                 onClick = {
                     val geoUri = Uri.parse(
@@ -647,7 +962,7 @@ fun CommuteMapPickerOverlay(
                 }
 
                 Text(
-                    text = "Tip: Drag map or tap any bus halt/station. You can also Share any location directly from Google Maps app to JH Music.",
+                    text = "Tip: Drag or pinch-zoom the map, or tap any bus halt/station. You can also Share any location directly from Google Maps app to JH Music.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -682,149 +997,4 @@ fun CommuteMapPickerOverlay(
             }
         }
     }
-}
-
-private fun buildGoogleMapPickerHtml(
-    initLat: Double,
-    initLng: Double,
-    radiusMeters: Int,
-    userLat: Double?,
-    userLng: Double?,
-): String {
-    val userDotScript = if (userLat != null && userLng != null) {
-        "window.setUserDot($userLat, $userLng);"
-    } else {
-        ""
-    }
-    return """
-<!DOCTYPE html>
-<html>
-<head>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <style>
-    html, body, #map {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: #0E131B;
-      overflow: hidden;
-    }
-    .leaflet-control-attribution {
-      font-size: 9px !important;
-      background: rgba(14, 19, 27, 0.65) !important;
-      color: #cbd5e1 !important;
-    }
-    .leaflet-control-attribution a { color: #93c5fd !important; }
-  </style>
-</head>
-<body>
-  <div id="map"></div>
-  <script>
-    var map = L.map('map', {
-      center: [$initLat, $initLng],
-      zoom: 16,
-      zoomControl: false,
-      attributionControl: true
-    });
-
-    var googleRoad = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-      maxZoom: 20,
-      subdomains: ['0','1','2','3'],
-      attribution: 'Google Maps'
-    });
-
-    var googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
-      maxZoom: 20,
-      subdomains: ['0','1','2','3'],
-      attribution: 'Google Maps Satellite'
-    });
-
-    var osmFallback = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: 'OpenStreetMap'
-    });
-
-    var currentLayer = googleRoad.addTo(map);
-    var tileErrorCount = 0;
-    googleRoad.on('tileerror', function() {
-      tileErrorCount++;
-      if (tileErrorCount > 8 && currentLayer === googleRoad) {
-        map.removeLayer(googleRoad);
-        currentLayer = osmFallback.addTo(map);
-      }
-    });
-
-    var alertRadius = $radiusMeters;
-    var geofenceCircle = L.circle([$initLat, $initLng], {
-      radius: alertRadius,
-      color: '#10B981',
-      weight: 2.5,
-      fillColor: '#10B981',
-      fillOpacity: 0.16
-    }).addTo(map);
-
-    var userDot = null;
-    window.setUserDot = function(lat, lng) {
-      if (userDot) {
-        userDot.setLatLng([lat, lng]);
-      } else {
-        userDot = L.circleMarker([lat, lng], {
-          radius: 7,
-          color: '#FFFFFF',
-          weight: 2.5,
-          fillColor: '#4285F4',
-          fillOpacity: 1
-        }).addTo(map);
-      }
-    };
-
-    $userDotScript
-
-    map.on('movestart', function() {
-      if (window.AndroidMapBridge) {
-        window.AndroidMapBridge.onMapMoveStart();
-      }
-    });
-
-    map.on('move', function() {
-      geofenceCircle.setLatLng(map.getCenter());
-    });
-
-    map.on('moveend', function() {
-      var c = map.getCenter();
-      geofenceCircle.setLatLng(c);
-      if (window.AndroidMapBridge) {
-        window.AndroidMapBridge.onMapMoveEnd(c.lat, c.lng);
-      }
-    });
-
-    // Tapping anywhere on the map smoothly centers the pin there
-    map.on('click', function(e) {
-      map.panTo(e.latlng, { animate: true, duration: 0.35 });
-    });
-
-    window.flyToPoint = function(lat, lng, zoom, markAsUser) {
-      if (markAsUser) {
-        window.setUserDot(lat, lng);
-      }
-      map.setView([lat, lng], zoom || 16, { animate: true });
-      geofenceCircle.setLatLng([lat, lng]);
-    };
-
-    window.setAlertRadius = function(radiusM) {
-      alertRadius = radiusM;
-      geofenceCircle.setRadius(radiusM);
-    };
-
-    window.setMapLayer = function(mode) {
-      if (currentLayer) map.removeLayer(currentLayer);
-      currentLayer = (mode === 'hybrid') ? googleHybrid.addTo(map) : googleRoad.addTo(map);
-    };
-  </script>
-</body>
-</html>
-    """.trimIndent()
 }

@@ -10,21 +10,25 @@ import com.example.chat.ChatViewModel
 
 /**
  * Top-level entry composable for the Secure Chat tab when the user is signed in with Google.
- * Renders the Password/Biometric Vault Lock screen until unlocked, then opens [ChatHubScreen].
- * Active conversations and View-Once photo viewer are overlaid full-screen by JHMusicRootScreen.
+ * Renders the Password/Biometric Vault Lock screen until unlocked, then opens [ChatHubScreen]
+ * along with Profile/Nickname/Privacy, Create Community, and Vault Security dialogs.
  */
 @Composable
 fun SecureChatTabContent(
     chatViewModel: ChatViewModel,
 ) {
+    val currentUser by chatViewModel.currentChatUser.collectAsStateWithLifecycle()
     val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
     val directoryUsers by chatViewModel.directoryUsers.collectAsStateWithLifecycle()
     val friendRequests by chatViewModel.friendRequests.collectAsStateWithLifecycle()
     val friendships by chatViewModel.friendships.collectAsStateWithLifecycle()
     val chatRooms by chatViewModel.chatRooms.collectAsStateWithLifecycle()
+    val publicCommunities by chatViewModel.publicCommunities.collectAsStateWithLifecycle()
     val incomingPendingCount by chatViewModel.incomingPendingCount.collectAsStateWithLifecycle()
 
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var showProfilePrivacyDialog by remember { mutableStateOf(false) }
+    var showCreateCommunityDialog by remember { mutableStateOf(false) }
 
     if (!uiState.isUnlocked) {
         ChatLockScreen(
@@ -40,13 +44,14 @@ fun SecureChatTabContent(
         )
     } else {
         ChatHubScreen(
-            currentUserId = chatViewModel.currentUserId,
+            currentUser = currentUser,
             selectedTab = uiState.selectedTab,
             peopleSearchQuery = uiState.peopleSearchQuery,
             directoryUsers = directoryUsers,
             friendRequests = friendRequests,
             friendships = friendships,
             chatRooms = chatRooms,
+            publicCommunities = publicCommunities,
             incomingPendingCount = incomingPendingCount,
             onSelectTab = chatViewModel::selectTab,
             onPeopleSearchChange = chatViewModel::updatePeopleSearch,
@@ -56,10 +61,39 @@ fun SecureChatTabContent(
             onCancelFriendRequest = chatViewModel::cancelFriendRequest,
             onStartDirectChat = chatViewModel::startDirectChatWithFriend,
             onOpenRoom = chatViewModel::openRoom,
-            onCreateGroup = chatViewModel::createGroupChat,
-            onOpenSecuritySettings = { showSecurityDialog = true },
+            onOpenOfficialCommunity = chatViewModel::openOfficialDeveloperCommunity,
+            onJoinOrOpenCommunity = chatViewModel::joinOrOpenCommunity,
+            onCreateGroup = { groupName, selected, adminOnly ->
+                chatViewModel.createGroupChat(
+                    groupName = groupName,
+                    selectedFriends = selected,
+                    onlyAdminsCanMessage = adminOnly,
+                )
+            },
+            onOpenCreateCommunity = { showCreateCommunityDialog = true },
+            onOpenProfilePrivacy = { showProfilePrivacyDialog = true },
             onLockNow = chatViewModel::lockVaultNow,
         )
+
+        if (showProfilePrivacyDialog) {
+            ChatProfilePrivacyDialog(
+                currentUser = currentUser,
+                hideNotificationPreview = uiState.lockConfig.hideNotificationPreview,
+                onSaveProfilePrivacy = chatViewModel::updateProfileAndPrivacy,
+                onToggleHideNotificationPreview = chatViewModel::toggleHideNotificationPreview,
+                onOpenVaultLockSettings = { showSecurityDialog = true },
+                onDismiss = { showProfilePrivacyDialog = false },
+            )
+        }
+
+        if (showCreateCommunityDialog) {
+            CreateCommunityDialog(
+                currentUserId = chatViewModel.currentUserId,
+                friendships = friendships,
+                onDismiss = { showCreateCommunityDialog = false },
+                onCreateCommunity = chatViewModel::createCommunity,
+            )
+        }
 
         if (showSecurityDialog) {
             ChatSecuritySettingsDialog(

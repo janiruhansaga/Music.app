@@ -649,3 +649,190 @@ test("Shared lyrics: unauthenticated blocked, signed-in can read & contribute, o
   await assertSucceeds(aliceDb.collection("shared_lyrics").doc(lyricsId).delete());
 });
 
+// --- 9. Communities, Official Feedback Community, Permissions, Replies & Mentions ---
+
+test("Communities allow public join, enforce onlyAdminsCanMessage, support replies/@mentions & developer admin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const devDb = testEnv
+    .authenticatedContext("dev_uid_001", { email: "janiruhansaga2025@gmail.com" })
+    .firestore();
+  const created = new Date(Date.now() - 4000);
+
+  // Alice updates her nickname, memberTag, and privacy settings
+  await assertSucceeds(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      nickname: "DJ Alice",
+      memberTag: "Music Lover",
+      emailLower: "alice@example.com",
+      discoverable: true,
+      hideEmail: true,
+      allowGroupInvites: "friends_only",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice bootstraps the Official JH Music Developer Feedback Community
+  const officialId = "jh_music_official_community";
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(officialId).set({
+      groupChat: true,
+      community: true,
+      officialCommunity: true,
+      publicJoin: true,
+      name: "JH Music Official Community",
+      description: "Send feedback directly to the JH Music developer!",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "DJ Alice" },
+      memberTags: { [ALICE_UID]: "Music Lover" },
+      adminUids: [ALICE_UID],
+      onlyAdminsCanMessage: false,
+      onlyAdminsCanEditInfo: true,
+      membersCanInvite: true,
+      lastMessageText: "Welcome to JH Music Official Community!",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob can browse public communities via publicJoin filter
+  await assertSucceeds(
+    bobDb.collection("chat_rooms").where("publicJoin", "==", true).get()
+  );
+
+  // Bob can self-join the public community (adding ONLY himself)
+  await assertSucceeds(
+    bobDb.collection("chat_rooms").doc(officialId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "DJ Alice", [BOB_UID]: "Bob" },
+      memberTags: { [ALICE_UID]: "Music Lover", [BOB_UID]: "VIP" },
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob CANNOT spoof non-admin permission escalation
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(officialId).update({
+      onlyAdminsCanMessage: true,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Bob posts a message with quote reply + @mention + senderTag inside public community
+  await assertSucceeds(
+    bobDb
+      .collection("chat_rooms")
+      .doc(officialId)
+      .collection("messages")
+      .doc("msg_feedback_1")
+      .set({
+        roomId: officialId,
+        senderId: BOB_UID,
+        senderName: "Bob",
+        senderTag: "VIP",
+        memberUids: [ALICE_UID, BOB_UID],
+        publicCommunity: true,
+        type: "text",
+        text: "@DJ Alice Loving the 8D audio feature!",
+        replyToMessageId: "msg_welcome",
+        replyToSenderName: "DJ Alice",
+        replyToText: "Share your suggestions here!",
+        mentionedUids: [ALICE_UID],
+        mediaBase64: "",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Developer (janiruhansaga2025@gmail.com) automatically has admin permissions on Official Community
+  await assertSucceeds(
+    devDb.collection("chat_rooms").doc(officialId).update({
+      memberUids: [ALICE_UID, BOB_UID, "dev_uid_001"],
+      memberNames: {
+        [ALICE_UID]: "DJ Alice",
+        [BOB_UID]: "Bob",
+        dev_uid_001: "Janiru",
+      },
+      memberTags: {
+        [ALICE_UID]: "Music Lover",
+        [BOB_UID]: "VIP",
+        dev_uid_001: "Developer",
+      },
+      onlyAdminsCanMessage: true,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // When onlyAdminsCanMessage is true, Bob (non-admin) is BLOCKED from posting!
+  await assertFails(
+    bobDb
+      .collection("chat_rooms")
+      .doc(officialId)
+      .collection("messages")
+      .doc("msg_blocked_by_perm")
+      .set({
+        roomId: officialId,
+        senderId: BOB_UID,
+        senderName: "Bob",
+        memberUids: [ALICE_UID, BOB_UID, "dev_uid_001"],
+        publicCommunity: true,
+        type: "text",
+        text: "Should be blocked",
+        mediaBase64: "",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Developer (admin) CAN post announcement while onlyAdminsCanMessage is true
+  await assertSucceeds(
+    devDb
+      .collection("chat_rooms")
+      .doc(officialId)
+      .collection("messages")
+      .doc("msg_dev_announce")
+      .set({
+        roomId: officialId,
+        senderId: "dev_uid_001",
+        senderName: "Janiru",
+        senderTag: "Developer",
+        memberUids: [ALICE_UID, BOB_UID, "dev_uid_001"],
+        publicCommunity: true,
+        type: "text",
+        text: "v1.6 update is coming soon!",
+        mediaBase64: "",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Any signed-in member can read public community messages via publicCommunity filter
+  await assertSucceeds(
+    devDb
+      .collection("chat_rooms")
+      .doc(officialId)
+      .collection("messages")
+      .where("publicCommunity", "==", true)
+      .get()
+  );
+});
+
+

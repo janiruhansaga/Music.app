@@ -17,6 +17,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chat.ChatNotificationMonitor
 import com.example.commute.CommuteAlarmManager
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.ui.JHMusicRootScreen
@@ -39,28 +40,51 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var commuteAlarmManager: CommuteAlarmManager
 
+    @Inject
+    lateinit var chatNotificationMonitor: ChatNotificationMonitor
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        handleIncomingShareIntent(intent)
+        chatNotificationMonitor.ensureStarted()
+        handleIncomingIntents(intent)
         setContent {
             JHMusicTheme(darkTheme = true) {
-                JHMusicAppGate(preferencesRepository = preferencesRepository)
+                JHMusicAppGate(
+                    preferencesRepository = preferencesRepository,
+                    chatNotificationMonitor = chatNotificationMonitor,
+                )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        chatNotificationMonitor.setAppForeground(true)
+        chatNotificationMonitor.ensureStarted()
+    }
+
+    override fun onStop() {
+        chatNotificationMonitor.setAppForeground(false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingShareIntent(intent)
+        handleIncomingIntents(intent)
     }
 
-    private fun handleIncomingShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+    private fun handleIncomingIntents(intent: Intent?) {
+        if (intent == null) return
+        val openRoomId = intent.getStringExtra(ChatNotificationMonitor.EXTRA_OPEN_CHAT_ROOM_ID)
+        if (!openRoomId.isNullOrBlank()) {
+            chatNotificationMonitor.requestOpenRoomFromNotification(openRoomId)
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             if (sharedText.isNotBlank()) {
                 commuteAlarmManager.handleIncomingGoogleMapsShare(sharedText)
@@ -72,6 +96,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun JHMusicAppGate(
     preferencesRepository: AppPreferencesRepository,
+    chatNotificationMonitor: ChatNotificationMonitor,
     auth: FirebaseAuth = Firebase.auth,
 ) {
     val currentUser by auth.authStateFlow()
@@ -88,6 +113,7 @@ private fun JHMusicAppGate(
             key(user.uid) {
                 JHMusicRootScreen(
                     currentUser = user,
+                    chatNotificationMonitor = chatNotificationMonitor,
                     onResetGuestPromptAfterSignOut = {
                         scope.launch { preferencesRepository.setGuestModeEnabled(false) }
                     },
@@ -109,6 +135,7 @@ private fun JHMusicAppGate(
             key("guest") {
                 JHMusicRootScreen(
                     currentUser = null,
+                    chatNotificationMonitor = chatNotificationMonitor,
                     onResetGuestPromptAfterSignOut = {},
                 )
             }

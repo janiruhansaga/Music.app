@@ -143,7 +143,7 @@
     },
     "ChatUser": {
       "title": "ChatUser",
-      "description": "Discoverable JH Music chat directory entry so users can find and add friends by email.",
+      "description": "Discoverable JH Music chat directory entry so users can find and add friends, customize nicknames/tags, and configure privacy.",
       "type": "object",
       "properties": {
         "userId": {
@@ -153,6 +153,14 @@
         "displayName": {
           "type": "string",
           "description": "Display name shown in chat directory (1 to 100 chars)."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Optional custom user nickname (max 40 chars)."
+        },
+        "memberTag": {
+          "type": "string",
+          "description": "Optional custom user member tag/badge (max 24 chars)."
         },
         "emailLower": {
           "type": "string",
@@ -167,6 +175,15 @@
         "discoverable": {
           "type": "boolean",
           "description": "Whether this user appears in the JH Music friend directory."
+        },
+        "hideEmail": {
+          "type": "boolean",
+          "description": "Privacy setting to hide email address from non-friends in directory."
+        },
+        "allowGroupInvites": {
+          "type": "string",
+          "enum": ["everyone", "friends_only"],
+          "description": "Privacy setting controlling who can add this user to groups."
         },
         "createdAt": {
           "type": "string",
@@ -337,16 +354,32 @@
     },
     "ChatRoom": {
       "title": "ChatRoom",
-      "description": "Direct 1-on-1 chat (gated by accepted friendship) or Group Chat room.",
+      "description": "Direct 1-on-1 chat (gated by accepted friendship), Group Chat, or Community room with WhatsApp-style permissions.",
       "type": "object",
       "properties": {
         "groupChat": {
           "type": "boolean",
-          "description": "True for group chats, false for 1-on-1 direct chats."
+          "description": "True for group chats and communities, false for 1-on-1 direct chats."
+        },
+        "community": {
+          "type": "boolean",
+          "description": "True when this room is a Community."
+        },
+        "officialCommunity": {
+          "type": "boolean",
+          "description": "True only for the official JH Music Developer Feedback community."
+        },
+        "publicJoin": {
+          "type": "boolean",
+          "description": "True when any signed-in JH Music user can discover and join this community."
         },
         "name": {
           "type": "string",
-          "description": "Group name or DM title (1 to 100 chars)."
+          "description": "Room or community name (1 to 100 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional group or community description (max 400 chars)."
         },
         "createdBy": {
           "type": "string",
@@ -354,11 +387,31 @@
         },
         "memberUids": {
           "type": "array",
-          "description": "Bounded list of member UIDs (2 to 30)."
+          "description": "Bounded list of member UIDs (1 to 200 for communities, 2 to 30 for DMs/groups)."
         },
         "memberNames": {
           "type": "object",
-          "description": "Map of UID to display name for fast UI rendering."
+          "description": "Map of UID to display name/nickname for fast UI rendering."
+        },
+        "memberTags": {
+          "type": "object",
+          "description": "Map of UID to custom member tag inside this room."
+        },
+        "adminUids": {
+          "type": "array",
+          "description": "List of admin UIDs with permission to manage settings and members."
+        },
+        "onlyAdminsCanMessage": {
+          "type": "boolean",
+          "description": "Announcement mode: only admins can send messages when true."
+        },
+        "onlyAdminsCanEditInfo": {
+          "type": "boolean",
+          "description": "Restricts editing room name and description to admins when true."
+        },
+        "membersCanInvite": {
+          "type": "boolean",
+          "description": "Allows non-admin members to add friends to the group/community when true."
         },
         "lastMessageText": {
           "type": "string",
@@ -398,7 +451,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Encrypted-in-transit chat message supporting text, standard photos, view-once auto-wiping photos, and voice notes.",
+      "description": "Chat message supporting text, quote replies, @mentions, member tags, photos, view-once auto-wiping photos, and voice notes.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -411,11 +464,19 @@
         },
         "senderName": {
           "type": "string",
-          "description": "Sender display name."
+          "description": "Sender display name or nickname."
+        },
+        "senderTag": {
+          "type": "string",
+          "description": "Optional sender member tag badge (max 30 chars)."
         },
         "memberUids": {
           "type": "array",
           "description": "Denormalized room member UIDs for fast flat security rule evaluation."
+        },
+        "publicCommunity": {
+          "type": "boolean",
+          "description": "True when posted inside a public-join community so newly joined members can read message history."
         },
         "type": {
           "type": "string",
@@ -425,6 +486,22 @@
         "text": {
           "type": "string",
           "description": "Message text or photo caption (max 2000 chars)."
+        },
+        "replyToMessageId": {
+          "type": "string",
+          "description": "Optional ID of the quoted message being replied to (max 128 chars)."
+        },
+        "replyToSenderName": {
+          "type": "string",
+          "description": "Optional display name of the quoted message sender (max 100 chars)."
+        },
+        "replyToText": {
+          "type": "string",
+          "description": "Optional preview text of the quoted message (max 300 chars)."
+        },
+        "mentionedUids": {
+          "type": "array",
+          "description": "Optional list of UIDs mentioned via @mention (max 30)."
         },
         "mediaBase64": {
           "type": "string",
