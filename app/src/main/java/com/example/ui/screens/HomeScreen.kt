@@ -52,14 +52,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.chat.Friendship
 import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
 import com.example.commute.formatCommuteEta
+import com.example.data.cloud.ListeningPresence
+import com.example.data.cloud.PublicPlaylist
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.FriendsListeningStrip
 import com.example.ui.components.LocalGlassUiEnabled
+import com.example.ui.components.PublicPlaylistSquareCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.TrackSquareCard
 import com.example.ui.components.liquidGlass
@@ -72,6 +77,10 @@ import com.example.ui.viewmodel.HomeUiState
 fun HomeScreen(
     homeState: HomeUiState,
     recentHistory: List<Track>,
+    currentUserId: String?,
+    friendships: List<Friendship>,
+    friendsListening: Map<String, ListeningPresence>,
+    publicPlaylists: List<PublicPlaylist>,
     currentPlayingId: String?,
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
@@ -85,6 +94,9 @@ fun HomeScreen(
     onSelectMood: (HomeMood) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
+    onPlayFriendSong: (ListeningPresence) -> Unit,
+    onOpenFriendChat: (Friendship) -> Unit,
+    onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val glassEnabled = LocalGlassUiEnabled.current
@@ -456,6 +468,51 @@ fun HomeScreen(
                 }
             }
             return@LazyColumn
+        }
+
+        // Friends Live Listening Activity Strip (Accepted Friends Only)
+        if (!currentUserId.isNullOrBlank() && friendships.isNotEmpty()) {
+            item(key = "friends_listening_header") {
+                SectionHeader(
+                    title = stringResource(R.string.friends_listening_title),
+                    subtitle = stringResource(R.string.friends_listening_subtitle),
+                )
+            }
+            item(key = "friends_listening_row") {
+                FriendsListeningStrip(
+                    currentUserId = currentUserId,
+                    friendships = friendships,
+                    friendsListening = friendsListening,
+                    onPlayFriendSong = onPlayFriendSong,
+                    onOpenFriendChat = onOpenFriendChat,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+
+        // Community Public Playlists Shelf (YouTube Music style)
+        if (publicPlaylists.isNotEmpty()) {
+            item(key = "public_playlists_header") {
+                SectionHeader(
+                    title = stringResource(R.string.public_playlists_title),
+                    subtitle = stringResource(R.string.public_playlists_subtitle),
+                )
+            }
+            item(key = "public_playlists_carousel") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.testTag("home_public_playlists_row"),
+                ) {
+                    items(publicPlaylists.take(15), key = { "home_pub_pl_${it.id}" }) { playlist ->
+                        PublicPlaylistSquareCard(
+                            playlist = playlist,
+                            onClick = { onOpenPublicPlaylist(playlist) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
         }
 
         // Recently Played — Compact 2x3 Grid (up to 6 recent songs visible at a glance)

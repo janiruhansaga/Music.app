@@ -60,6 +60,107 @@ data class CloudPlaylist(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class PublicPlaylistTrack(
+    val trackId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val thumbnailUrl: String = "",
+) {
+    fun toDomainTrack(): Track = Track(
+        id = trackId,
+        title = title.ifBlank { "Unknown Track" },
+        artist = artist.ifBlank { "Unknown Artist" },
+        album = album,
+        durationMs = durationMs,
+        thumbnailUrl = thumbnailUrl.takeIf { it.isNotBlank() },
+        isLocal = false,
+        localUri = null,
+        isFavorite = false,
+        isDownloaded = false,
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PublicPlaylist(
+    @DocumentId val id: String = "",
+    val creatorUid: String = "",
+    val creatorName: String = "",
+    val creatorPhotoUrl: String? = null,
+    val localPlaylistId: Long = 0L,
+    val name: String = "",
+    val description: String? = null,
+    val coverUrl: String? = null,
+    val publicPlaylist: Boolean = true,
+    val trackCount: Long = 0L,
+    val tracks: List<PublicPlaylistTrack> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun toDomainTracks(): List<Track> = tracks
+        .filter { it.trackId.isNotBlank() }
+        .map { it.toDomainTrack() }
+
+    fun effectiveCoverUrl(): String? =
+        coverUrl?.takeIf { it.isNotBlank() }
+            ?: tracks.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ListeningPresence(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val photoUrl: String? = null,
+    val listening: Boolean = false,
+    val shareEnabled: Boolean = true,
+    val trackId: String = "",
+    val trackTitle: String = "",
+    val trackArtist: String = "",
+    val trackThumbnailUrl: String? = null,
+    val trackDurationMs: Long = 0L,
+    val playableOnline: Boolean = false,
+    val friendUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    /**
+     * Returns true only when sharing is enabled, the friend is actively playing a song,
+     * and the status heartbeat is fresh (within 25 minutes) so crashed/offline sessions
+     * automatically fall back to "Not listening right now".
+     */
+    fun isActivelyListeningNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!shareEnabled || !listening || trackTitle.isBlank()) return false
+        val lastMs = updatedAt?.toDate()?.time ?: nowMs
+        return (nowMs - lastMs) <= STALE_PRESENCE_WINDOW_MS
+    }
+
+    fun toDomainTrackOrNull(): Track? {
+        if (!playableOnline || trackId.isBlank() || trackTitle.isBlank()) return null
+        return Track(
+            id = trackId,
+            title = trackTitle,
+            artist = trackArtist.ifBlank { "Unknown Artist" },
+            album = "",
+            durationMs = trackDurationMs,
+            thumbnailUrl = trackThumbnailUrl?.takeIf { it.isNotBlank() },
+            isLocal = false,
+            localUri = null,
+            isFavorite = false,
+            isDownloaded = false,
+        )
+    }
+
+    companion object {
+        const val STALE_PRESENCE_WINDOW_MS = 25 * 60_000L
+    }
+}
+
 private val INVALID_ID_CHARS = Regex("[^a-zA-Z0-9_\\-]")
 
 /**
@@ -70,3 +171,7 @@ fun sanitizeFirestoreDocId(rawId: String): String {
     val cleaned = rawId.trim().replace(INVALID_ID_CHARS, "_").take(128)
     return cleaned.ifBlank { "item_${rawId.hashCode().toUInt()}" }
 }
+
+fun publicPlaylistDocId(creatorUid: String, localPlaylistId: Long): String =
+    sanitizeFirestoreDocId("pub_${creatorUid}_$localPlaylistId")
+

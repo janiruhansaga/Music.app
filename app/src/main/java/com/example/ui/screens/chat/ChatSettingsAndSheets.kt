@@ -130,6 +130,7 @@ fun MemberTagBadge(
 fun ChatProfilePrivacyDialog(
     currentUser: ChatUser,
     hideNotificationPreview: Boolean,
+    shareListeningActivity: Boolean = true,
     isDriveConnected: Boolean = false,
     onSaveProfilePrivacy: (
         nickname: String,
@@ -139,6 +140,7 @@ fun ChatProfilePrivacyDialog(
         allowGroupInvites: String,
     ) -> Unit,
     onToggleHideNotificationPreview: (Boolean) -> Unit,
+    onToggleShareListeningActivity: (Boolean) -> Unit = {},
     onOpenDriveBackup: () -> Unit = {},
     onOpenVaultLockSettings: () -> Unit,
     onDismiss: () -> Unit,
@@ -149,6 +151,7 @@ fun ChatProfilePrivacyDialog(
     var hideEmail by remember(currentUser.hideEmail) { mutableStateOf(currentUser.hideEmail) }
     var allowGroupInvites by remember(currentUser.allowGroupInvites) { mutableStateOf(currentUser.allowGroupInvites) }
     var localHidePreview by remember(hideNotificationPreview) { mutableStateOf(hideNotificationPreview) }
+    var localShareListening by remember(shareListeningActivity) { mutableStateOf(shareListeningActivity) }
 
     val presetTags = remember(currentUser.isDeveloper) {
         buildList {
@@ -241,6 +244,16 @@ fun ChatProfilePrivacyDialog(
                     onCheckedChange = {
                         localHidePreview = it
                         onToggleHideNotificationPreview(it)
+                    },
+                )
+
+                PermissionToggleRow(
+                    title = "Share Live Listening with Friends",
+                    subtitle = "Show accepted friends what song you're playing now (or 'Not listening')",
+                    checked = localShareListening,
+                    onCheckedChange = {
+                        localShareListening = it
+                        onToggleShareListeningActivity(it)
                     },
                 )
 

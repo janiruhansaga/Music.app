@@ -1002,5 +1002,170 @@ test("Private group relay auto-cleanup allows deletion only after all members ar
   );
 });
 
+// --- 11. Public Playlists (YouTube Music-style Community Discovery) ---
+
+test("Public playlists: signed-in users can discover & play, only creator can publish/edit/delete, unauthenticated blocked", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 3000);
+  const plId = `pub_${ALICE_UID}_1`;
+
+  const validPublicPlaylist = {
+    creatorUid: ALICE_UID,
+    creatorName: "DJ Alice",
+    creatorPhotoUrl: "https://example.com/alice.png",
+    localPlaylistId: 1,
+    name: "Sinhala Late Night Vibes",
+    description: "Best chill acoustic Sinhala songs",
+    coverUrl: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+    publicPlaylist: true,
+    trackCount: 1,
+    tracks: [
+      {
+        trackId: "abc123",
+        title: "Sanda Renu",
+        artist: "Kasun Kalhara",
+        album: "Single",
+        durationMs: 240000,
+        thumbnailUrl: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+      },
+    ],
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated read/write blocked
+  await assertFails(unauthDb.collection("public_playlists").doc(plId).set(validPublicPlaylist));
+  await assertFails(unauthDb.collection("public_playlists").where("publicPlaylist", "==", true).get());
+
+  // Spoofed creatorUid blocked
+  await assertFails(bobDb.collection("public_playlists").doc(plId).set(validPublicPlaylist));
+
+  // Alice publishes her playlist publicly
+  await assertSucceeds(aliceDb.collection("public_playlists").doc(plId).set(validPublicPlaylist));
+
+  // Bob can browse public playlists via single-field query and read the document
+  await assertSucceeds(
+    bobDb.collection("public_playlists").where("publicPlaylist", "==", true).get()
+  );
+  await assertSucceeds(bobDb.collection("public_playlists").doc(plId).get());
+
+  // Bob cannot edit or delete Alice's public playlist
+  await assertFails(
+    bobDb.collection("public_playlists").doc(plId).update({
+      name: "Hijacked",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("public_playlists").doc(plId).delete());
+
+  // Alice updates tracks and title cleanly
+  await assertSucceeds(
+    aliceDb.collection("public_playlists").doc(plId).update({
+      name: "Sinhala Late Night Vibes 2026",
+      trackCount: 2,
+      tracks: [
+        ...validPublicPlaylist.tracks,
+        {
+          trackId: "def456",
+          title: "Oba Ha",
+          artist: "Mihindu Ariyaratne",
+          album: "",
+          durationMs: 215000,
+          thumbnailUrl: "",
+        },
+      ],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice unpublishes (deletes) her public playlist
+  await assertSucceeds(aliceDb.collection("public_playlists").doc(plId).delete());
+});
+
+// --- 12. Friends-Only Live Listening Presence ---
+
+test("Listening presence: only owner and accepted friends can read/list, strangers blocked, privacy off enforces empty track", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 3000);
+
+  const alicePlaying = {
+    userId: ALICE_UID,
+    displayName: "DJ Alice",
+    photoUrl: "https://example.com/alice.png",
+    listening: true,
+    shareEnabled: true,
+    trackId: "abc123",
+    trackTitle: "Sanda Renu",
+    trackArtist: "Kasun Kalhara",
+    trackThumbnailUrl: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+    trackDurationMs: 240000,
+    playableOnline: true,
+    friendUids: [BOB_UID],
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated blocked
+  await assertFails(unauthDb.collection("listening_presence").doc(ALICE_UID).set(alicePlaying));
+
+  // Bob cannot spoof Alice's listening presence
+  await assertFails(bobDb.collection("listening_presence").doc(ALICE_UID).set(alicePlaying));
+
+  // Alice publishes live listening presence with Bob as accepted friend
+  await assertSucceeds(aliceDb.collection("listening_presence").doc(ALICE_UID).set(alicePlaying));
+
+  // Bob (accepted friend) can get & list Alice's listening presence
+  await assertSucceeds(bobDb.collection("listening_presence").doc(ALICE_UID).get());
+  await assertSucceeds(
+    bobDb.collection("listening_presence").where("friendUids", "array-contains", BOB_UID).get()
+  );
+
+  // Charlie (NOT a friend) is strictly blocked from reading or listing Alice's presence
+  await assertFails(charlieDb.collection("listening_presence").doc(ALICE_UID).get());
+  await assertFails(charlieDb.collection("listening_presence").get());
+
+  // Alice pauses playback -> Not listening right now
+  await assertSucceeds(
+    aliceDb.collection("listening_presence").doc(ALICE_UID).update({
+      listening: false,
+      trackId: "",
+      trackTitle: "",
+      trackArtist: "",
+      trackDurationMs: 0,
+      playableOnline: false,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Privacy invariant: when shareEnabled is false, listening MUST be false and track fields empty
+  await assertFails(
+    aliceDb.collection("listening_presence").doc(ALICE_UID).update({
+      shareEnabled: false,
+      listening: true,
+      trackTitle: "Leaked Song",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("listening_presence").doc(ALICE_UID).update({
+      shareEnabled: false,
+      listening: false,
+      trackId: "",
+      trackTitle: "",
+      trackArtist: "",
+      trackDurationMs: 0,
+      playableOnline: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 
 

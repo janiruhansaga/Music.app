@@ -48,9 +48,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HeadsetOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LooksOne
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -105,6 +107,7 @@ import com.example.chat.ChatMessageType
 import com.example.chat.ChatRoom
 import com.example.chat.ChatUser
 import com.example.chat.Friendship
+import com.example.data.cloud.ListeningPresence
 import java.util.Locale
 
 private val WaCanvasDark = Color(0xFF0B141A)
@@ -119,6 +122,7 @@ fun ChatRoomScreen(
     room: ChatRoom,
     currentUser: ChatUser,
     friendships: List<Friendship>,
+    peerListeningPresence: ListeningPresence? = null,
     messages: List<ChatMessage>,
     replyingToMessage: ChatMessage?,
     isSendingMedia: Boolean,
@@ -129,6 +133,7 @@ fun ChatRoomScreen(
     onBack: () -> Unit,
     onLockNow: () -> Unit,
     onPauseMusicForVoice: () -> Unit,
+    onPlayFriendSong: (ListeningPresence) -> Unit = {},
     onSetReplyingTo: (ChatMessage?) -> Unit,
     onSendText: (text: String, mentionedUids: List<String>) -> Unit,
     onSendPhoto: (uri: Uri, oneTime: Boolean, caption: String) -> Unit,
@@ -316,15 +321,20 @@ fun ChatRoomScreen(
                                 )
                             }
                         }
+                        val isPeerListening = !room.groupChat && !room.community &&
+                            peerListeningPresence?.isActivelyListeningNow() == true
                         Text(
                             text = when {
                                 room.officialCommunity -> "${room.memberUids.size} members • Tap for info & tags"
                                 room.community -> "${room.memberUids.size} members • Community • Tap for permissions"
                                 room.groupChat -> "${room.memberUids.size} members • Tap for permissions & tags"
-                                else -> "Private end-to-end vault chat"
+                                isPeerListening && peerListeningPresence != null ->
+                                    "♪ Listening: ${peerListeningPresence.trackTitle}" +
+                                        if (peerListeningPresence.trackArtist.isNotBlank()) " — ${peerListeningPresence.trackArtist}" else ""
+                                else -> "Not listening right now"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF8696A0),
+                            color = if (isPeerListening) WaAccentGreen else Color(0xFF8696A0),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -353,6 +363,72 @@ fun ChatRoomScreen(
                         contentDescription = "Lock chat vault",
                         tint = Color.White.copy(alpha = 0.85f),
                     )
+                }
+            }
+        }
+
+        // Live 1-on-1 Friend Now Listening Bar (tap Play to listen along)
+        if (!room.groupChat && !room.community) {
+            val activePeer = peerListeningPresence?.takeIf { it.isActivelyListeningNow() }
+            if (activePeer != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0F2F28))
+                        .clickable { onPlayFriendSong(activePeer) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .testTag("chat_room_friend_listening_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = WaAccentGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Listening now: ${activePeer.trackTitle}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (activePeer.trackArtist.isNotBlank()) {
+                            Text(
+                                text = activePeer.trackArtist,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFA7F3D0),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WaAccentGreen,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play friend's song",
+                                tint = Color.Black,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Listen",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                            )
+                        }
+                    }
                 }
             }
         }

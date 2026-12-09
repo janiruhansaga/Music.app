@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.cloud.CloudFavoriteTrack
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.CloudPlaylist
+import com.example.data.cloud.ListeningPresence
+import com.example.data.cloud.PublicPlaylist
 import com.example.data.cloud.UserProfile
 import com.example.data.local.PlaylistWithSongs
 import com.example.domain.model.Track
@@ -85,6 +87,33 @@ class CloudLibraryViewModel(
                 initialValue = CloudUiState.Loading,
             )
 
+    val publicPlaylists: StateFlow<List<PublicPlaylist>> =
+        repository.observePublicPlaylists(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing public playlists", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList(),
+            )
+
+    val friendsListening: StateFlow<Map<String, ListeningPresence>> =
+        repository.observeFriendsListeningPresence(currentUserId)
+            .map { list -> list.associateBy { it.userId.ifBlank { it.id } } }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing friends listening presence", error)
+                emit(emptyMap())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyMap(),
+            )
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -109,6 +138,55 @@ class CloudLibraryViewModel(
     fun syncPlaylistDeleted(localPlaylistId: Long) {
         viewModelScope.launch {
             repository.deletePlaylist(localPlaylistId)
+            repository.unpublishPublicPlaylist(localPlaylistId)
+        }
+    }
+
+    fun syncPublicPlaylist(
+        user: FirebaseUser,
+        displayNameOverride: String?,
+        playlistWithSongs: PlaylistWithSongs,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        if (user.uid != currentUserId) return
+        viewModelScope.launch {
+            val result = if (playlistWithSongs.playlist.isPublic) {
+                repository.publishOrUpdatePublicPlaylist(
+                    user = user,
+                    displayNameOverride = displayNameOverride,
+                    playlistWithSongs = playlistWithSongs,
+                )
+            } else {
+                repository.unpublishPublicPlaylist(playlistWithSongs.playlist.playlistId)
+            }
+            onResult?.invoke(result.isSuccess)
+        }
+    }
+
+    fun unpublishPublicPlaylist(localPlaylistId: Long) {
+        viewModelScope.launch {
+            repository.unpublishPublicPlaylist(localPlaylistId)
+        }
+    }
+
+    fun updateListeningPresence(
+        user: FirebaseUser,
+        displayNameOverride: String?,
+        listening: Boolean,
+        track: Track?,
+        friendUids: List<String>,
+        shareEnabled: Boolean,
+    ) {
+        if (user.uid != currentUserId) return
+        viewModelScope.launch {
+            repository.updateListeningPresence(
+                user = user,
+                displayNameOverride = displayNameOverride,
+                listening = listening,
+                track = track,
+                friendUids = friendUids,
+                shareEnabled = shareEnabled,
+            )
         }
     }
 

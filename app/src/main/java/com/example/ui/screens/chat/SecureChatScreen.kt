@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.chat.ChatViewModel
+import com.example.data.cloud.ListeningPresence
 
 /**
  * Top-level entry composable for the Secure Chat tab when the user is signed in with Google.
@@ -20,6 +21,10 @@ import com.example.chat.ChatViewModel
 @Composable
 fun SecureChatTabContent(
     chatViewModel: ChatViewModel,
+    friendsListening: Map<String, ListeningPresence> = emptyMap(),
+    shareListeningActivity: Boolean = true,
+    onToggleShareListeningActivity: (Boolean) -> Unit = {},
+    onPlayFriendSong: (ListeningPresence) -> Unit = {},
 ) {
     val currentUser by chatViewModel.currentChatUser.collectAsStateWithLifecycle()
     val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
@@ -74,6 +79,7 @@ fun SecureChatTabContent(
             directoryUsers = directoryUsers,
             friendRequests = friendRequests,
             friendships = friendships,
+            friendsListening = friendsListening,
             chatRooms = chatRooms,
             publicCommunities = publicCommunities,
             incomingPendingCount = incomingPendingCount,
@@ -85,6 +91,7 @@ fun SecureChatTabContent(
             onDeclineFriendRequest = chatViewModel::declineFriendRequest,
             onCancelFriendRequest = chatViewModel::cancelFriendRequest,
             onStartDirectChat = chatViewModel::startDirectChatWithFriend,
+            onPlayFriendSong = onPlayFriendSong,
             onOpenRoom = chatViewModel::openRoom,
             onOpenOfficialCommunity = chatViewModel::openOfficialDeveloperCommunity,
             onJoinOrOpenCommunity = chatViewModel::joinOrOpenCommunity,
@@ -122,9 +129,11 @@ fun SecureChatTabContent(
             ChatProfilePrivacyDialog(
                 currentUser = currentUser,
                 hideNotificationPreview = uiState.lockConfig.hideNotificationPreview,
+                shareListeningActivity = shareListeningActivity,
                 isDriveConnected = driveState.config.driveConnected,
                 onSaveProfilePrivacy = chatViewModel::updateProfileAndPrivacy,
                 onToggleHideNotificationPreview = chatViewModel::toggleHideNotificationPreview,
+                onToggleShareListeningActivity = onToggleShareListeningActivity,
                 onOpenDriveBackup = {
                     chatViewModel.clearDriveFeedback()
                     showDriveBackupDialog = true

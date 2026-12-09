@@ -609,6 +609,157 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicPlaylist": {
+      "title": "PublicPlaylist",
+      "description": "YouTube Music-style public playlist published by a JH Music user for anyone signed in to browse, play, or save.",
+      "type": "object",
+      "properties": {
+        "creatorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the playlist creator."
+        },
+        "creatorName": {
+          "type": "string",
+          "description": "Display name or nickname of the creator (1 to 100 chars)."
+        },
+        "creatorPhotoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional creator avatar URL (max 500 chars)."
+        },
+        "localPlaylistId": {
+          "type": "integer",
+          "description": "Creator's local Room playlist ID for deterministic sync."
+        },
+        "name": {
+          "type": "string",
+          "description": "Public playlist name (1 to 120 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional playlist description (max 500 chars)."
+        },
+        "coverUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional cover artwork URL (max 500 chars)."
+        },
+        "publicPlaylist": {
+          "type": "boolean",
+          "description": "Must be true for published public playlists."
+        },
+        "trackCount": {
+          "type": "integer",
+          "description": "Number of tracks included in this public playlist (0 to 200)."
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Ordered list of track objects (trackId, title, artist, album, durationMs, thumbnailUrl), max 200 items."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "creatorUid",
+        "creatorName",
+        "localPlaylistId",
+        "name",
+        "publicPlaylist",
+        "trackCount",
+        "tracks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ListeningPresence": {
+      "title": "ListeningPresence",
+      "description": "Friends-only live Now Listening activity status showing what song a user is playing or whether they are not listening.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the listener (matches document ID)."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name or nickname of the listener (1 to 100 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional profile photo URL (max 500 chars)."
+        },
+        "listening": {
+          "type": "boolean",
+          "description": "True while actively playing a song, false when paused/stopped/not listening."
+        },
+        "shareEnabled": {
+          "type": "boolean",
+          "description": "Whether the user allows accepted friends to see their current listening activity."
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Online track ID if playable online (max 200 chars)."
+        },
+        "trackTitle": {
+          "type": "string",
+          "description": "Currently playing song title, or empty when not listening (max 200 chars)."
+        },
+        "trackArtist": {
+          "type": "string",
+          "description": "Currently playing song artist, or empty when not listening (max 200 chars)."
+        },
+        "trackThumbnailUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional track artwork URL (max 500 chars)."
+        },
+        "trackDurationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds (0 to 86400000)."
+        },
+        "playableOnline": {
+          "type": "boolean",
+          "description": "True if friends can stream the exact trackId directly."
+        },
+        "friendUids": {
+          "type": "array",
+          "description": "Denormalized list of accepted friend UIDs authorized to view this listening presence (max 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "listening",
+        "shareEnabled",
+        "trackId",
+        "trackTitle",
+        "trackArtist",
+        "trackDurationMs",
+        "playableOnline",
+        "friendUids",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -665,6 +816,18 @@
         "$ref": "#/entities/SharedLyrics"
       },
       "description": "Community-contributed lyrics keyed by sanitized track ID."
+    },
+    "/public_playlists/{playlistId}": {
+      "schema": {
+        "$ref": "#/entities/PublicPlaylist"
+      },
+      "description": "Public playlists discoverable and playable by all signed-in JH Music users."
+    },
+    "/listening_presence/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ListeningPresence"
+      },
+      "description": "Real-time Now Listening status visible only to the owner and their accepted friends."
     }
   }
 }

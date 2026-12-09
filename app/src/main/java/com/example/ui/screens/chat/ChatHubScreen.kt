@@ -32,9 +32,12 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HeadsetOff
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -81,6 +84,7 @@ import com.example.chat.Friendship
 import com.example.chat.OFFICIAL_COMMUNITY_DESC
 import com.example.chat.OFFICIAL_COMMUNITY_ID
 import com.example.chat.OFFICIAL_COMMUNITY_NAME
+import com.example.data.cloud.ListeningPresence
 import com.example.ui.components.AdaptiveGlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,6 +100,7 @@ fun ChatHubScreen(
     directoryUsers: List<ChatUser>,
     friendRequests: List<FriendRequest>,
     friendships: List<Friendship>,
+    friendsListening: Map<String, ListeningPresence> = emptyMap(),
     chatRooms: List<ChatRoom>,
     publicCommunities: List<ChatRoom>,
     incomingPendingCount: Int,
@@ -107,6 +112,7 @@ fun ChatHubScreen(
     onDeclineFriendRequest: (FriendRequest) -> Unit,
     onCancelFriendRequest: (FriendRequest) -> Unit,
     onStartDirectChat: (Friendship) -> Unit,
+    onPlayFriendSong: (ListeningPresence) -> Unit = {},
     onOpenRoom: (ChatRoom) -> Unit,
     onOpenOfficialCommunity: () -> Unit,
     onJoinOrOpenCommunity: (ChatRoom) -> Unit,
@@ -295,8 +301,10 @@ fun ChatHubScreen(
                 currentUserId = currentUserId,
                 chatRooms = directAndGroupChats,
                 friendships = friendships,
+                friendsListening = friendsListening,
                 onOpenRoom = onOpenRoom,
                 onStartDirectChat = onStartDirectChat,
+                onPlayFriendSong = onPlayFriendSong,
                 onOpenOfficialCommunity = onOpenOfficialCommunity,
                 onExplorePeople = { onSelectTab(ChatHubTab.PEOPLE) },
                 onCreateGroupClick = { showCreateGroupDialog = true },
@@ -674,8 +682,10 @@ private fun ChatsListSection(
     currentUserId: String,
     chatRooms: List<ChatRoom>,
     friendships: List<Friendship>,
+    friendsListening: Map<String, ListeningPresence>,
     onOpenRoom: (ChatRoom) -> Unit,
     onStartDirectChat: (Friendship) -> Unit,
+    onPlayFriendSong: (ListeningPresence) -> Unit,
     onOpenOfficialCommunity: () -> Unit,
     onExplorePeople: () -> Unit,
     onCreateGroupClick: () -> Unit,
@@ -746,25 +756,60 @@ private fun ChatsListSection(
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(friendships, key = { it.id }) { friendship ->
+                            val friendUid = friendship.friendUid(currentUserId)
                             val friendName = friendship.friendName(currentUserId)
+                            val presence = friendsListening[friendUid]
+                            val isListening = presence?.isActivelyListeningNow() == true
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .width(72.dp)
+                                    .width(86.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onStartDirectChat(friendship) }
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                             ) {
-                                UserAvatarCircle(
-                                    name = friendName,
-                                    photoUrl = friendship.friendPhotoUrl(currentUserId),
-                                    isGroup = false,
-                                    sizeDp = 48,
-                                )
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    UserAvatarCircle(
+                                        name = friendName,
+                                        photoUrl = friendship.friendPhotoUrl(currentUserId),
+                                        isGroup = false,
+                                        sizeDp = 48,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isListening) HubAccentGreen else Color(0xFF334155),
+                                            )
+                                            .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isListening) Icons.Rounded.GraphicEq else Icons.Rounded.HeadsetOff,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = friendName,
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (isListening && presence != null) {
+                                        "♪ ${presence.trackTitle}"
+                                    } else {
+                                        "Not listening"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = if (isListening) HubAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -824,6 +869,16 @@ private fun ChatsListSection(
                 val timeLabel = remember(room.updatedAt) {
                     room.updatedAt?.toDate()?.let { formatChatTimestamp(it) } ?: ""
                 }
+                val peerUid = remember(room, currentUserId) {
+                    if (!room.groupChat && !room.community) {
+                        room.memberUids.firstOrNull { it != currentUserId }
+                    } else {
+                        null
+                    }
+                }
+                val peerPresence = peerUid?.let { friendsListening[it] }
+                val peerListening = peerPresence?.isActivelyListeningNow() == true
+
                 AdaptiveGlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -877,6 +932,56 @@ private fun ChatsListSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (peerUid != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (peerListening && peerPresence != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(HubAccentGreen.copy(alpha = 0.16f))
+                                            .clickable { onPlayFriendSong(peerPresence) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = null,
+                                            tint = HubAccentGreen,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = "Listening: ${peerPresence.trackTitle}" +
+                                                if (peerPresence.trackArtist.isNotBlank()) " • ${peerPresence.trackArtist}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.sp,
+                                            color = HubAccentGreen,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HeadsetOff,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = "Not listening right now",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

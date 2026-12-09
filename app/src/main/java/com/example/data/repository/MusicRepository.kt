@@ -234,18 +234,54 @@ class MusicRepository @Inject constructor(
     }
 
     // Playlists CRUD
-    suspend fun createPlaylist(name: String, description: String = "", coverUrl: String? = null): Long {
+    suspend fun createPlaylist(
+        name: String,
+        description: String = "",
+        coverUrl: String? = null,
+        isPublic: Boolean = false,
+    ): Long {
         return playlistDao.insertPlaylist(
             PlaylistEntity(
                 name = name.trim(),
                 description = description.trim(),
                 coverUrl = coverUrl,
+                isPublic = isPublic,
             ),
         )
     }
 
-    suspend fun renamePlaylist(playlistId: Long, newName: String, newDescription: String) {
-        playlistDao.renamePlaylist(playlistId, newName.trim(), newDescription.trim())
+    suspend fun renamePlaylist(
+        playlistId: Long,
+        newName: String,
+        newDescription: String,
+        isPublic: Boolean,
+    ) {
+        playlistDao.renamePlaylist(playlistId, newName.trim(), newDescription.trim(), isPublic)
+    }
+
+    suspend fun setPlaylistPublic(playlistId: Long, isPublic: Boolean) {
+        playlistDao.setPlaylistPublic(playlistId, isPublic)
+    }
+
+    suspend fun getPlaylistWithSongsById(playlistId: Long): PlaylistWithSongs? =
+        playlistDao.getPlaylistWithSongsById(playlistId)
+
+    suspend fun savePublicPlaylistCopy(
+        name: String,
+        description: String,
+        coverUrl: String?,
+        tracks: List<Track>,
+    ): Long {
+        val playlistId = createPlaylist(
+            name = name,
+            description = description,
+            coverUrl = coverUrl,
+            isPublic = false,
+        )
+        tracks.forEach { track ->
+            addTrackToPlaylist(playlistId, track)
+        }
+        return playlistId
     }
 
     suspend fun deletePlaylist(playlistId: Long) {

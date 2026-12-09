@@ -37,10 +37,13 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Switch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.remote.YouTubeImportProgress
 import com.example.data.spotify.SpotifyImportProgress
@@ -80,11 +84,13 @@ import com.example.domain.model.ArtistItem
 import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.PlaylistVisibilityBadge
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.LibraryUiState
 
 enum class LibrarySection(val labelRes: Int) {
     PLAYLISTS(R.string.library_tab_playlists),
+    PUBLIC(R.string.library_tab_public),
     ARTISTS(R.string.library_tab_artists),
     FAVORITES(R.string.library_tab_favorites),
     DOWNLOADS(R.string.library_tab_downloads),
@@ -95,13 +101,17 @@ enum class LibrarySection(val labelRes: Int) {
 @Composable
 fun LibraryScreen(
     libraryState: LibraryUiState,
+    publicPlaylists: List<PublicPlaylist>,
+    isSignedIn: Boolean,
     currentPlayingId: String?,
     spotifyImportProgress: SpotifyImportProgress?,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     onPlayQueue: (List<Track>, Int) -> Unit,
-    onCreatePlaylist: (String, String) -> Unit,
-    onRenamePlaylist: (Long, String, String) -> Unit,
+    onCreatePlaylist: (String, String, Boolean) -> Unit,
+    onRenamePlaylist: (Long, String, String, Boolean) -> Unit,
+    onTogglePlaylistPublic: (Long, Boolean) -> Unit,
+    onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
     onRemoveFromPlaylist: (Long, String) -> Unit,
     onScanLocalAudio: () -> Unit,
@@ -156,6 +166,7 @@ fun LibraryScreen(
         BackHandler { selectedPlaylistId = null }
         PlaylistDetailView(
             playlistWithSongs = selectedPlaylist,
+            isSignedIn = isSignedIn,
             currentPlayingId = currentPlayingId,
             favoriteIds = libraryState.favoriteIds,
             downloadedIds = libraryState.downloadedIds,
@@ -165,6 +176,9 @@ fun LibraryScreen(
             onTrackClick = onTrackClick,
             onTrackMoreClick = onTrackMoreClick,
             onRemoveSong = { songId -> onRemoveFromPlaylist(selectedPlaylist.playlist.playlistId, songId) },
+            onTogglePublic = { nextPublic ->
+                onTogglePlaylistPublic(selectedPlaylist.playlist.playlistId, nextPublic)
+            },
             onEditPlaylist = { editingPlaylist = selectedPlaylist },
             onDeletePlaylist = {
                 onDeletePlaylist(selectedPlaylist.playlist.playlistId)
@@ -271,6 +285,13 @@ fun LibraryScreen(
                         onImportSpotify = { showSpotifyDialog = true },
                     )
 
+                    LibrarySection.PUBLIC -> PublicPlaylistsTabContent(
+                        publicPlaylists = publicPlaylists,
+                        isSignedIn = isSignedIn,
+                        onOpenPublicPlaylist = onOpenPublicPlaylist,
+                        onCreatePublicPlaylist = { showCreatePlaylistDialog = true },
+                    )
+
                     LibrarySection.ARTISTS -> LibraryArtistsTabContent(
                         artistGroups = libraryArtistGroups,
                         onArtistClick = { selectedArtistName = it.artist.name },
@@ -333,10 +354,12 @@ fun LibraryScreen(
             title = stringResource(R.string.playlist_create_title),
             initialName = "",
             initialDescription = "",
+            initialIsPublic = false,
+            canPublishPublic = isSignedIn,
             confirmLabel = stringResource(R.string.playlist_create_action),
             onDismiss = { showCreatePlaylistDialog = false },
-            onConfirm = { name, desc ->
-                onCreatePlaylist(name, desc)
+            onConfirm = { name, desc, isPublic ->
+                onCreatePlaylist(name, desc, isPublic)
                 showCreatePlaylistDialog = false
             },
         )
@@ -347,10 +370,12 @@ fun LibraryScreen(
             title = stringResource(R.string.playlist_rename),
             initialName = target.playlist.name,
             initialDescription = target.playlist.description,
+            initialIsPublic = target.playlist.isPublic,
+            canPublishPublic = isSignedIn,
             confirmLabel = stringResource(R.string.save),
             onDismiss = { editingPlaylist = null },
-            onConfirm = { name, desc ->
-                onRenamePlaylist(target.playlist.playlistId, name, desc)
+            onConfirm = { name, desc, isPublic ->
+                onRenamePlaylist(target.playlist.playlistId, name, desc, isPublic)
                 editingPlaylist = null
             },
         )
@@ -475,12 +500,19 @@ private fun PlaylistsTabContent(
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = entry.playlist.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = entry.playlist.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            PlaylistVisibilityBadge(isPublic = entry.playlist.isPublic)
+                        }
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "${entry.songs.size} ${if (entry.songs.size == 1) "track" else "tracks"}",
@@ -490,6 +522,141 @@ private fun PlaylistsTabContent(
                         if (entry.playlist.description.isNotBlank()) {
                             Text(
                                 text = entry.playlist.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicPlaylistsTabContent(
+    publicPlaylists: List<PublicPlaylist>,
+    isSignedIn: Boolean,
+    onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
+    onCreatePublicPlaylist: () -> Unit,
+) {
+    if (!isSignedIn) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Sign in with Google in Settings to browse community Public Playlists and publish your own playlists like YouTube Music.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+
+    if (publicPlaylists.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = stringResource(R.string.public_playlists_empty),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Button(
+                onClick = onCreatePublicPlaylist,
+                modifier = Modifier.testTag("empty_create_public_playlist_button"),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.library_new_playlist))
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "public_pl_header") {
+            Text(
+                text = "${publicPlaylists.size} public community ${if (publicPlaylists.size == 1) "playlist" else "playlists"}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+        items(publicPlaylists, key = { it.id }) { pl ->
+            AdaptiveGlassCard(
+                cornerRadius = 18.dp,
+                onClick = { onOpenPublicPlaylist(pl) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("library_public_playlist_${pl.id}"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AlbumArtwork(
+                        url = pl.effectiveCoverUrl(),
+                        contentDescription = pl.name,
+                        modifier = Modifier.size(62.dp),
+                        cornerRadius = 12.dp,
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = pl.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            PlaylistVisibilityBadge(isPublic = true)
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "By ${pl.creatorName} • ${pl.trackCount} ${if (pl.trackCount == 1L) "song" else "songs"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!pl.description.isNullOrBlank()) {
+                            Text(
+                                text = pl.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                 maxLines = 1,
@@ -678,6 +845,7 @@ private fun LocalAudioTabContent(
 @Composable
 private fun PlaylistDetailView(
     playlistWithSongs: PlaylistWithSongs,
+    isSignedIn: Boolean,
     currentPlayingId: String?,
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
@@ -687,6 +855,7 @@ private fun PlaylistDetailView(
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     onRemoveSong: (String) -> Unit,
+    onTogglePublic: (Boolean) -> Unit,
     onEditPlaylist: () -> Unit,
     onDeletePlaylist: () -> Unit,
     modifier: Modifier = Modifier,
@@ -770,7 +939,38 @@ private fun PlaylistDetailView(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FilterChip(
+                        selected = playlistWithSongs.playlist.isPublic,
+                        onClick = {
+                            if (isSignedIn) {
+                                onTogglePublic(!playlistWithSongs.playlist.isPublic)
+                            }
+                        },
+                        enabled = isSignedIn,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (playlistWithSongs.playlist.isPublic) {
+                                    Icons.Rounded.Public
+                                } else {
+                                    Icons.Rounded.Lock
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = when {
+                                    !isSignedIn -> "Private (Sign in to make Public)"
+                                    playlistWithSongs.playlist.isPublic -> "Public Playlist • Tap to make Private"
+                                    else -> "Private Playlist • Tap to make Public"
+                                },
+                            )
+                        },
+                        modifier = Modifier.testTag("playlist_detail_visibility_toggle"),
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onClick = { onPlayAll(tracks) }, enabled = tracks.isNotEmpty()) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -837,12 +1037,15 @@ fun PlaylistEditorDialog(
     title: String,
     initialName: String,
     initialDescription: String,
+    initialIsPublic: Boolean = false,
+    canPublishPublic: Boolean = true,
     confirmLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit,
+    onConfirm: (String, String, Boolean) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var description by remember { mutableStateOf(initialDescription) }
+    var isPublic by remember { mutableStateOf(initialIsPublic && canPublishPublic) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -865,11 +1068,56 @@ fun PlaylistEditorDialog(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = if (isPublic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isPublic) {
+                                    stringResource(R.string.playlist_visibility_public)
+                                } else {
+                                    stringResource(R.string.playlist_visibility_private)
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = when {
+                                    !canPublishPublic -> stringResource(R.string.playlist_public_signin_hint)
+                                    isPublic -> stringResource(R.string.playlist_public_hint)
+                                    else -> stringResource(R.string.playlist_private_hint)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = isPublic,
+                            onCheckedChange = { if (canPublishPublic) isPublic = it },
+                            enabled = canPublishPublic,
+                            modifier = Modifier.testTag("playlist_public_switch"),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name, description) },
+                onClick = { onConfirm(name, description, isPublic) },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("playlist_confirm_button"),
             ) {

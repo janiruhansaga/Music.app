@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.commute.CommuteAlarmManager
 import com.example.commute.CommuteAlarmState
+import com.example.data.cloud.ListeningPresence
+import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.preferences.AudioQuality
@@ -605,6 +607,41 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun setShareListeningActivity(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShareListeningActivity(enabled)
+            showMessage(
+                if (enabled) {
+                    "Friends can now see what you're listening to"
+                } else {
+                    "Live listening activity hidden from friends"
+                },
+            )
+        }
+    }
+
+    fun playFriendListeningTrack(presence: ListeningPresence) {
+        val directTrack = presence.toDomainTrackOrNull()
+        if (directTrack != null) {
+            playTrackWithRadio(directTrack)
+            showMessage("Playing ${presence.displayName}'s song: ${directTrack.title}")
+            return
+        }
+        val query = "${presence.trackTitle} ${presence.trackArtist}".trim()
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            showMessage("Finding \"${presence.trackTitle}\"…")
+            val match = runCatching { repository.searchOnline(query, SearchFilter.SONGS) }
+                .getOrDefault(emptyList())
+                .firstOrNull()
+            if (match != null) {
+                playTrackWithRadio(match)
+            } else {
+                showMessage("Could not find \"${presence.trackTitle}\" online")
+            }
+        }
+    }
+
     fun setAudioQuality(quality: AudioQuality) {
         viewModelScope.launch {
             preferencesRepository.setAudioQuality(quality)
@@ -756,19 +793,76 @@ class MainViewModel @Inject constructor(
     }
 
     // Playlist Management
-    fun createPlaylist(name: String, description: String) {
+    fun createPlaylist(
+        name: String,
+        description: String,
+        isPublic: Boolean = false,
+        onCreated: ((PlaylistWithSongs) -> Unit)? = null,
+    ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repository.createPlaylist(name, description)
-            showMessage("Created playlist \"$name\"")
+            val id = repository.createPlaylist(name, description, isPublic = isPublic)
+            val created = repository.getPlaylistWithSongsById(id)
+            if (created != null) {
+                onCreated?.invoke(created)
+            }
+            showMessage(
+                if (isPublic) "Created public playlist \"$name\"" else "Created playlist \"$name\"",
+            )
         }
     }
 
-    fun renamePlaylist(playlistId: Long, name: String, description: String) {
+    fun renamePlaylist(
+        playlistId: Long,
+        name: String,
+        description: String,
+        isPublic: Boolean = false,
+        onUpdated: ((PlaylistWithSongs) -> Unit)? = null,
+    ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repository.renamePlaylist(playlistId, name, description)
+            repository.renamePlaylist(playlistId, name, description, isPublic)
+            val updated = repository.getPlaylistWithSongsById(playlistId)
+            if (updated != null) {
+                onUpdated?.invoke(updated)
+            }
             showMessage("Updated playlist \"$name\"")
+        }
+    }
+
+    fun setPlaylistPublic(
+        playlistId: Long,
+        isPublic: Boolean,
+        onUpdated: ((PlaylistWithSongs) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            repository.setPlaylistPublic(playlistId, isPublic)
+            val updated = repository.getPlaylistWithSongsById(playlistId)
+            if (updated != null) {
+                onUpdated?.invoke(updated)
+            }
+            showMessage(
+                if (isPublic) "Playlist is now Public — anyone on JH Music can listen" else "Playlist switched to Private",
+            )
+        }
+    }
+
+    fun savePublicPlaylistToLibrary(publicPlaylist: PublicPlaylist) {
+        val tracks = publicPlaylist.toDomainTracks()
+        viewModelScope.launch {
+            repository.savePublicPlaylistCopy(
+                name = publicPlaylist.name,
+                description = buildString {
+                    if (!publicPlaylist.description.isNullOrBlank()) {
+                        append(publicPlaylist.description)
+                        append(" • ")
+                    }
+                    append("Saved from ${publicPlaylist.creatorName}")
+                },
+                coverUrl = publicPlaylist.effectiveCoverUrl(),
+                tracks = tracks,
+            )
+            showMessage("Saved \"${publicPlaylist.name}\" (${tracks.size} songs) to your Library")
         }
     }
 

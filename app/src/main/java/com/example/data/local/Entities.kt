@@ -58,6 +58,7 @@ data class PlaylistEntity(
     val name: String,
     val description: String = "",
     val coverUrl: String? = null,
+    val isPublic: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 )
 

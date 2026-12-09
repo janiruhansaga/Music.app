@@ -2,6 +2,7 @@ package com.example.data.cloud
 
 import android.content.Context
 import com.example.R
+import com.example.data.local.PlaylistWithSongs
 import com.example.domain.model.Track
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -301,6 +302,247 @@ class CloudLibraryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- YouTube Music-style Community Public Playlists (/public_playlists) ---
+
+    fun observePublicPlaylists(currentUserId: String): Flow<List<PublicPlaylist>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "public_playlists"
+        emitAll(
+            db.collection("public_playlists")
+                .whereEqualTo("publicPlaylist", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PublicPlaylist::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                },
+        )
+    }
+
+    suspend fun publishOrUpdatePublicPlaylist(
+        user: FirebaseUser,
+        displayNameOverride: String?,
+        playlistWithSongs: PlaylistWithSongs,
+    ): Result<Unit> {
+        val uid = user.uid
+        val docId = publicPlaylistDocId(uid, playlistWithSongs.playlist.playlistId)
+        val docRef = db.collection("public_playlists").document(docId)
+        return try {
+            val signedInUid = requireUserId()
+            check(signedInUid == uid) { "Signed-in user mismatch for public playlist publish." }
+
+            val safeCreatorName = (displayNameOverride?.trim()?.takeIf { it.isNotBlank() }
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "JH Music Listener").take(100)
+            val safeCreatorPhoto = user.photoUrl?.toString()?.trim()?.take(500).orEmpty()
+            val safeName = playlistWithSongs.playlist.name.trim().ifBlank { "Untitled Playlist" }.take(120)
+            val safeDesc = playlistWithSongs.playlist.description.trim().take(500)
+
+            // Include up to 200 playable online tracks so any user can play them directly
+            val onlineTracks = playlistWithSongs.songs
+                .filter { !it.isLocal && it.id.isNotBlank() }
+                .take(200)
+                .map { song ->
+                    mapOf(
+                        "trackId" to song.id.trim().take(200),
+                        "title" to song.title.trim().ifBlank { "Unknown Track" }.take(200),
+                        "artist" to song.artist.trim().ifBlank { "Unknown Artist" }.take(200),
+                        "album" to song.album.trim().take(200),
+                        "durationMs" to song.durationMs.coerceIn(0L, 86_400_000L),
+                        "thumbnailUrl" to (song.thumbnailUrl?.trim()?.take(500) ?: ""),
+                    )
+                }
+
+            val safeCover = (playlistWithSongs.playlist.coverUrl?.trim()?.takeIf { it.isNotBlank() }
+                ?: playlistWithSongs.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl?.trim()
+                ?: "").take(500)
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updatePayload = mapOf<String, Any>(
+                    "creatorName" to safeCreatorName,
+                    "creatorPhotoUrl" to safeCreatorPhoto,
+                    "name" to safeName,
+                    "description" to safeDesc,
+                    "coverUrl" to safeCover,
+                    "publicPlaylist" to true,
+                    "trackCount" to onlineTracks.size.toLong(),
+                    "tracks" to onlineTracks,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = mapOf<String, Any>(
+                    "creatorUid" to uid,
+                    "creatorName" to safeCreatorName,
+                    "creatorPhotoUrl" to safeCreatorPhoto,
+                    "localPlaylistId" to playlistWithSongs.playlist.playlistId.coerceIn(0L, 999_999_999L),
+                    "name" to safeName,
+                    "description" to safeDesc,
+                    "coverUrl" to safeCover,
+                    "publicPlaylist" to true,
+                    "trackCount" to onlineTracks.size.toLong(),
+                    "tracks" to onlineTracks,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unpublishPublicPlaylist(localPlaylistId: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val docId = publicPlaylistDocId(uid, localPlaylistId)
+        val docRef = db.collection("public_playlists").document(docId)
+        return try {
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Friends-Only Live "Now Listening" Presence (/listening_presence) ---
+
+    fun observeFriendsListeningPresence(currentUserId: String): Flow<List<ListeningPresence>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "listening_presence"
+        emitAll(
+            db.collection("listening_presence")
+                .whereArrayContains("friendUids", currentUserId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ListeningPresence::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                },
+        )
+    }
+
+    suspend fun updateListeningPresence(
+        user: FirebaseUser,
+        displayNameOverride: String?,
+        listening: Boolean,
+        track: Track?,
+        friendUids: List<String>,
+        shareEnabled: Boolean,
+    ): Result<Unit> {
+        val uid = user.uid
+        val docRef = db.collection("listening_presence").document(uid)
+        return try {
+            val signedInUid = requireUserId()
+            check(signedInUid == uid) { "Signed-in user mismatch for listening presence." }
+
+            val safeName = (displayNameOverride?.trim()?.takeIf { it.isNotBlank() }
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "JH Music Listener").take(100)
+            val safePhoto = user.photoUrl?.toString()?.trim()?.take(500).orEmpty()
+            val safeFriends = friendUids
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != uid }
+                .distinct()
+                .take(200)
+
+            val activeTrack = if (shareEnabled && listening && track != null) track else null
+            val effectiveListening = activeTrack != null
+            val playableOnline = activeTrack != null && !activeTrack.isLocal && activeTrack.id.isNotBlank()
+
+            val safeTrackId = if (playableOnline) activeTrack!!.id.trim().take(200) else ""
+            val safeTrackTitle = activeTrack?.title?.trim()?.take(200).orEmpty()
+            val safeTrackArtist = activeTrack?.artist?.trim()?.take(200).orEmpty()
+            val safeTrackThumb = activeTrack?.thumbnailUrl?.trim()?.take(500).orEmpty()
+            val safeDurationMs = activeTrack?.durationMs?.coerceIn(0L, 86_400_000L) ?: 0L
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updatePayload = mapOf<String, Any>(
+                    "displayName" to safeName,
+                    "photoUrl" to safePhoto,
+                    "listening" to effectiveListening,
+                    "shareEnabled" to shareEnabled,
+                    "trackId" to safeTrackId,
+                    "trackTitle" to safeTrackTitle,
+                    "trackArtist" to safeTrackArtist,
+                    "trackThumbnailUrl" to safeTrackThumb,
+                    "trackDurationMs" to safeDurationMs,
+                    "playableOnline" to playableOnline,
+                    "friendUids" to safeFriends,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = mapOf<String, Any>(
+                    "userId" to uid,
+                    "displayName" to safeName,
+                    "photoUrl" to safePhoto,
+                    "listening" to effectiveListening,
+                    "shareEnabled" to shareEnabled,
+                    "trackId" to safeTrackId,
+                    "trackTitle" to safeTrackTitle,
+                    "trackArtist" to safeTrackArtist,
+                    "trackThumbnailUrl" to safeTrackThumb,
+                    "trackDurationMs" to safeDurationMs,
+                    "playableOnline" to playableOnline,
+                    "friendUids" to safeFriends,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
             Result.failure(e)
         }
     }

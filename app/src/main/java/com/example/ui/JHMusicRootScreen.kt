@@ -81,6 +81,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.data.cloud.CloudLibraryRepository
+import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.LyricsState
@@ -102,6 +103,7 @@ import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.ManualLyricsSearchSheet
+import com.example.ui.components.PublicPlaylistDetailOverlay
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.TrackOptionsBottomSheet
 import com.example.ui.components.shareTrack
@@ -112,6 +114,7 @@ import com.example.ui.screens.PlaylistEditorDialog
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.YouTubeImportDialog
+import kotlinx.coroutines.delay
 import com.example.ui.util.rememberDynamicAlbumColors
 import com.example.ui.viewmodel.CloudLibraryViewModel
 import com.example.ui.viewmodel.CloudUiState
@@ -244,6 +247,16 @@ fun JHMusicRootScreen(
     } else {
         false
     }
+    val publicPlaylists = if (cloudViewModel != null) {
+        cloudViewModel.publicPlaylists.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+    val friendsListening = if (cloudViewModel != null) {
+        cloudViewModel.friendsListening.collectAsStateWithLifecycle().value
+    } else {
+        emptyMap()
+    }
 
     val cloudFavoritesCount = (cloudFavoritesState as? CloudUiState.Success)?.data?.size ?: 0
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
@@ -251,6 +264,7 @@ fun JHMusicRootScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var isPlayerExpanded by remember { mutableStateOf(false) }
+    var selectedPublicPlaylist by remember { mutableStateOf<PublicPlaylist?>(null) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showCommuteAlarmSheet by remember { mutableStateOf(false) }
@@ -367,6 +381,89 @@ fun JHMusicRootScreen(
         chatUiState?.statusMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             chatViewModel?.clearStatusMessage()
+        }
+    }
+
+    // Real-time Friends-Only Live Listening Presence Sync (updates on play/pause/track/friends/privacy change + 8-min heartbeat)
+    val acceptedFriendUids = remember(chatFriendships, currentUser?.uid) {
+        val uid = currentUser?.uid.orEmpty()
+        if (uid.isBlank()) {
+            emptyList()
+        } else {
+            chatFriendships.map { it.friendUid(uid) }.distinct().sorted()
+        }
+    }
+    LaunchedEffect(
+        currentUser?.uid,
+        playbackState.isPlaying,
+        playbackState.currentTrack?.id,
+        playbackState.currentTrack?.title,
+        acceptedFriendUids,
+        userPreferences.shareListeningActivity,
+        currentChatUser?.effectiveName,
+    ) {
+        val user = currentUser ?: return@LaunchedEffect
+        val cvm = cloudViewModel ?: return@LaunchedEffect
+        val displayNameOverride = currentChatUser?.effectiveName?.takeIf { it.isNotBlank() }
+        val activeTrack = playbackState.currentTrack
+        val isActivelyPlaying = playbackState.isPlaying && activeTrack != null
+
+        cvm.updateListeningPresence(
+            user = user,
+            displayNameOverride = displayNameOverride,
+            listening = isActivelyPlaying,
+            track = activeTrack,
+            friendUids = acceptedFriendUids,
+            shareEnabled = userPreferences.shareListeningActivity,
+        )
+
+        // Keep timestamp fresh every 8 minutes while actively playing so friends never see stale presence
+        if (isActivelyPlaying && userPreferences.shareListeningActivity) {
+            while (true) {
+                delay(8 * 60_000L)
+                cvm.updateListeningPresence(
+                    user = user,
+                    displayNameOverride = displayNameOverride,
+                    listening = true,
+                    track = activeTrack,
+                    friendUids = acceptedFriendUids,
+                    shareEnabled = true,
+                )
+            }
+        }
+    }
+
+    // Automatically keep any local Public Playlists synced to Firestore when tracks or details change
+    val lastSyncedPublicSignatures = remember(currentUser?.uid) { mutableMapOf<Long, String>() }
+    LaunchedEffect(currentUser?.uid, libraryState.playlists, currentChatUser?.effectiveName) {
+        val user = currentUser ?: return@LaunchedEffect
+        val cvm = cloudViewModel ?: return@LaunchedEffect
+        val displayNameOverride = currentChatUser?.effectiveName?.takeIf { it.isNotBlank() }
+        libraryState.playlists.forEach { entry ->
+            val pid = entry.playlist.playlistId
+            if (entry.playlist.isPublic) {
+                val signature = buildString {
+                    append(displayNameOverride.orEmpty())
+                    append('|')
+                    append(entry.playlist.name)
+                    append('|')
+                    append(entry.playlist.description)
+                    append('|')
+                    append(entry.playlist.coverUrl.orEmpty())
+                    append('|')
+                    append(entry.songs.joinToString(",") { it.id })
+                }
+                if (lastSyncedPublicSignatures[pid] != signature) {
+                    lastSyncedPublicSignatures[pid] = signature
+                    cvm.syncPublicPlaylist(
+                        user = user,
+                        displayNameOverride = displayNameOverride,
+                        playlistWithSongs = entry,
+                    )
+                }
+            } else {
+                lastSyncedPublicSignatures.remove(pid)
+            }
         }
     }
 
@@ -519,6 +616,10 @@ fun JHMusicRootScreen(
                                     HomeScreen(
                                         homeState = homeState,
                                         recentHistory = libraryState.history,
+                                        currentUserId = currentUser?.uid,
+                                        friendships = chatFriendships,
+                                        friendsListening = friendsListening,
+                                        publicPlaylists = publicPlaylists,
                                         currentPlayingId = playbackState.currentTrack?.id,
                                         favoriteIds = libraryState.favoriteIds,
                                         downloadedIds = libraryState.downloadedIds,
@@ -532,6 +633,16 @@ fun JHMusicRootScreen(
                                         onSelectMood = viewModel::selectHomeMood,
                                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                                         onTrackMoreClick = { optionsTrack = it },
+                                        onPlayFriendSong = { presence ->
+                                            viewModel.playFriendListeningTrack(presence)
+                                        },
+                                        onOpenFriendChat = { friendship ->
+                                            navigateTopLevel(ChatRoute)
+                                            if (chatUiState?.isUnlocked == true) {
+                                                chatViewModel?.startDirectChatWithFriend(friendship)
+                                            }
+                                        },
+                                        onOpenPublicPlaylist = { selectedPublicPlaylist = it },
                                     )
                                 }
 
@@ -557,13 +668,52 @@ fun JHMusicRootScreen(
                                 composable<LibraryRoute> {
                                     LibraryScreen(
                                         libraryState = libraryState,
+                                        publicPlaylists = publicPlaylists,
+                                        isSignedIn = currentUser != null,
                                         currentPlayingId = playbackState.currentTrack?.id,
                                         spotifyImportProgress = spotifyImportProgress,
                                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                                         onTrackMoreClick = { optionsTrack = it },
                                         onPlayQueue = viewModel::playQueue,
-                                        onCreatePlaylist = viewModel::createPlaylist,
-                                        onRenamePlaylist = viewModel::renamePlaylist,
+                                        onCreatePlaylist = { name, desc, isPublic ->
+                                            val allowPublic = isPublic && currentUser != null
+                                            viewModel.createPlaylist(name, desc, allowPublic) { created ->
+                                                if (allowPublic && currentUser != null) {
+                                                    cloudViewModel?.syncPublicPlaylist(
+                                                        user = currentUser,
+                                                        displayNameOverride = currentChatUser?.effectiveName,
+                                                        playlistWithSongs = created,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onRenamePlaylist = { playlistId, name, desc, isPublic ->
+                                            val allowPublic = isPublic && currentUser != null
+                                            viewModel.renamePlaylist(playlistId, name, desc, allowPublic) { updated ->
+                                                if (currentUser != null) {
+                                                    cloudViewModel?.syncPublicPlaylist(
+                                                        user = currentUser,
+                                                        displayNameOverride = currentChatUser?.effectiveName,
+                                                        playlistWithSongs = updated,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onTogglePlaylistPublic = { playlistId, nextPublic ->
+                                            val user = currentUser
+                                            if (user == null) {
+                                                viewModel.showUserMessage("Sign in with Google to publish playlists publicly")
+                                            } else {
+                                                viewModel.setPlaylistPublic(playlistId, nextPublic) { updated ->
+                                                    cloudViewModel?.syncPublicPlaylist(
+                                                        user = user,
+                                                        displayNameOverride = currentChatUser?.effectiveName,
+                                                        playlistWithSongs = updated,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onOpenPublicPlaylist = { selectedPublicPlaylist = it },
                                         onDeletePlaylist = { playlistId ->
                                             viewModel.deletePlaylist(playlistId)
                                             cloudViewModel?.syncPlaylistDeleted(playlistId)
@@ -580,7 +730,15 @@ fun JHMusicRootScreen(
 
                                 composable<ChatRoute> {
                                     if (chatViewModel != null) {
-                                        SecureChatTabContent(chatViewModel = chatViewModel)
+                                        SecureChatTabContent(
+                                            chatViewModel = chatViewModel,
+                                            friendsListening = friendsListening,
+                                            shareListeningActivity = userPreferences.shareListeningActivity,
+                                            onToggleShareListeningActivity = viewModel::setShareListeningActivity,
+                                            onPlayFriendSong = { presence ->
+                                                viewModel.playFriendListeningTrack(presence)
+                                            },
+                                        )
                                     } else {
                                         GuestChatSignInPrompt(
                                             isSigningIn = isSigningInFromSettings,
@@ -803,10 +961,16 @@ fun JHMusicRootScreen(
                     val st = chatUiState
                     val me = currentChatUser
                     if (room != null && vm != null && st != null && me != null) {
+                        val peerUid = if (!room.groupChat && !room.community) {
+                            room.memberUids.firstOrNull { it != me.userId }
+                        } else {
+                            null
+                        }
                         ChatRoomScreen(
                             room = room,
                             currentUser = me,
                             friendships = chatFriendships,
+                            peerListeningPresence = peerUid?.let { friendsListening[it] },
                             messages = chatMessages,
                             replyingToMessage = st.replyingToMessage,
                             isSendingMedia = st.isSendingMedia,
@@ -820,6 +984,9 @@ fun JHMusicRootScreen(
                                 if (playbackState.isPlaying) {
                                     viewModel.playbackController.togglePlayPause()
                                 }
+                            },
+                            onPlayFriendSong = { presence ->
+                                viewModel.playFriendListeningTrack(presence)
                             },
                             onSetReplyingTo = vm::setReplyingTo,
                             onSendText = { text, mentions -> vm.sendTextMessage(room, text, mentions) },
@@ -889,6 +1056,30 @@ fun JHMusicRootScreen(
                             showCommuteAlarmSheet = true
                         },
                     )
+                }
+
+                // Full-screen Community Public Playlist Detail Overlay (YouTube Music style)
+                AnimatedVisibility(
+                    visible = selectedPublicPlaylist != null,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    val activePublicPlaylist = selectedPublicPlaylist
+                    if (activePublicPlaylist != null) {
+                        PublicPlaylistDetailOverlay(
+                            playlist = activePublicPlaylist,
+                            currentUserId = currentUser?.uid,
+                            currentPlayingId = playbackState.currentTrack?.id,
+                            favoriteIds = libraryState.favoriteIds,
+                            downloadedIds = libraryState.downloadedIds,
+                            onBack = { selectedPublicPlaylist = null },
+                            onPlayAll = { tracks -> if (tracks.isNotEmpty()) viewModel.playQueue(tracks, 0) },
+                            onShuffleAll = { tracks -> if (tracks.isNotEmpty()) viewModel.playQueue(tracks.shuffled(), 0) },
+                            onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                            onTrackMoreClick = { optionsTrack = it },
+                            onSaveToLibrary = { pl -> viewModel.savePublicPlaylistToLibrary(pl) },
+                        )
+                    }
                 }
 
                 // App-open Christmas snowfall effect: falls for 4 seconds, then smoothly fades out
@@ -1047,10 +1238,21 @@ fun JHMusicRootScreen(
                 title = stringResource(R.string.playlist_create_title),
                 initialName = "",
                 initialDescription = "",
+                initialIsPublic = false,
+                canPublishPublic = currentUser != null,
                 confirmLabel = stringResource(R.string.playlist_create_action),
                 onDismiss = { showQuickCreatePlaylist = false },
-                onConfirm = { name, desc ->
-                    viewModel.createPlaylist(name, desc)
+                onConfirm = { name, desc, isPublic ->
+                    val allowPublic = isPublic && currentUser != null
+                    viewModel.createPlaylist(name, desc, allowPublic) { created ->
+                        if (allowPublic && currentUser != null) {
+                            cloudViewModel?.syncPublicPlaylist(
+                                user = currentUser,
+                                displayNameOverride = currentChatUser?.effectiveName,
+                                playlistWithSongs = created,
+                            )
+                        }
+                    }
                     showQuickCreatePlaylist = false
                 },
             )

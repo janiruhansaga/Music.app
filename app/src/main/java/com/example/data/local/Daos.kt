@@ -54,8 +54,15 @@ interface PlaylistDao {
     @Update
     suspend fun updatePlaylist(playlist: PlaylistEntity)
 
-    @Query("UPDATE playlists SET name = :name, description = :description WHERE playlistId = :playlistId")
-    suspend fun renamePlaylist(playlistId: Long, name: String, description: String)
+    @Transaction
+    @Query("SELECT * FROM playlists WHERE playlistId = :playlistId LIMIT 1")
+    suspend fun getPlaylistWithSongsById(playlistId: Long): PlaylistWithSongs?
+
+    @Query("UPDATE playlists SET name = :name, description = :description, isPublic = :isPublic WHERE playlistId = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, name: String, description: String, isPublic: Boolean)
+
+    @Query("UPDATE playlists SET isPublic = :isPublic WHERE playlistId = :playlistId")
+    suspend fun setPlaylistPublic(playlistId: Long, isPublic: Boolean)
 
     @Query("UPDATE playlists SET coverUrl = :coverUrl WHERE playlistId = :playlistId")
     suspend fun updateCover(playlistId: Long, coverUrl: String?)

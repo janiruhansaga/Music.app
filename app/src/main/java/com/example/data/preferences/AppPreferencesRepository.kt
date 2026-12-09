@@ -31,6 +31,7 @@ data class UserPreferences(
     val guestModeEnabled: Boolean = false,
     val recentCommuteStopsJson: String = "",
     val commuteVoiceLanguage: String = "BOTH",
+    val shareListeningActivity: Boolean = true,
 )
 
 @Singleton
@@ -50,6 +51,7 @@ class AppPreferencesRepository @Inject constructor(
             guestModeEnabled = prefs[KEY_GUEST_MODE] ?: false,
             recentCommuteStopsJson = prefs[KEY_RECENT_COMMUTE_STOPS] ?: "",
             commuteVoiceLanguage = prefs[KEY_COMMUTE_VOICE_LANGUAGE] ?: "BOTH",
+            shareListeningActivity = prefs[KEY_SHARE_LISTENING_ACTIVITY] ?: true,
         )
     }
 
@@ -93,6 +95,10 @@ class AppPreferencesRepository @Inject constructor(
         context.jhMusicDataStore.edit { it[KEY_COMMUTE_VOICE_LANGUAGE] = language }
     }
 
+    suspend fun setShareListeningActivity(enabled: Boolean) {
+        context.jhMusicDataStore.edit { it[KEY_SHARE_LISTENING_ACTIVITY] = enabled }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -104,5 +110,6 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
         private val KEY_RECENT_COMMUTE_STOPS = stringPreferencesKey("recent_commute_stops_json")
         private val KEY_COMMUTE_VOICE_LANGUAGE = stringPreferencesKey("commute_voice_language")
+        private val KEY_SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
     }
 }
