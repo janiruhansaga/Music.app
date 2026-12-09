@@ -169,6 +169,24 @@ class CloudLibraryViewModel(
         }
     }
 
+    fun togglePublicPlaylistLike(
+        playlist: PublicPlaylist,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        if (playlist.id.isBlank()) return
+        viewModelScope.launch {
+            repository.togglePublicPlaylistLike(playlist.id)
+                .onSuccess { nowLiked -> onResult?.invoke(nowLiked) }
+        }
+    }
+
+    fun recordPublicPlaylistSave(playlist: PublicPlaylist) {
+        if (playlist.id.isBlank()) return
+        viewModelScope.launch {
+            repository.incrementPublicPlaylistSaves(playlist.id)
+        }
+    }
+
     fun updateListeningPresence(
         user: FirebaseUser,
         displayNameOverride: String?,

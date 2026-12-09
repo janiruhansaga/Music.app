@@ -657,6 +657,18 @@
           "type": "array",
           "description": "Ordered list of track objects (trackId, title, artist, album, durationMs, thumbnailUrl), max 200 items."
         },
+        "likedByUids": {
+          "type": "array",
+          "description": "Optional list of signed-in user UIDs who liked this public playlist (max 500)."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Total number of likes on this public playlist (0 to 100000)."
+        },
+        "savesCount": {
+          "type": "integer",
+          "description": "Total number of times users saved this public playlist to their library (0 to 100000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

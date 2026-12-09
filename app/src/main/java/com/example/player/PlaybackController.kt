@@ -15,6 +15,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.HistoryDao
+import com.example.data.local.ListeningSessionEntity
+import com.example.data.local.ListeningStatsDao
 import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.SongDao
 import com.example.data.local.SongEntity
@@ -22,6 +24,7 @@ import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.remote.NewPipeStreamExtractor
 import com.example.data.remote.YouTubeMusicClient
 import com.example.domain.model.Track
+import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,17 +62,21 @@ data class PlaybackUiState(
 
 /**
  * Application-scoped controller wrapping Media3 [MediaController] connected to
- * [JHMusicPlaybackService]. Supports Smart Autoplay (endless YouTube Music radio),
- * Play Next, Playback Speed, Sleep Timer, Queue reordering, and Play History persistence.
+ * [JHMusicPlaybackService]. Supports Smart Autoplay, Crossfade & Gapless Playback,
+ * Shake-to-Skip, real-time Listening Stats tracking, Home Screen Widget sync,
+ * Play Next, Playback Speed, Sleep Timer, Queue reordering, and Play History.
  */
 @Singleton
 class PlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val songDao: SongDao,
     private val historyDao: HistoryDao,
+    private val listeningStatsDao: ListeningStatsDao,
     private val youTubeMusicClient: YouTubeMusicClient,
     private val preferencesRepository: AppPreferencesRepository,
     private val streamExtractor: NewPipeStreamExtractor,
+    private val shakeToSkipDetector: ShakeToSkipDetector,
+    private val widgetUpdater: JHMusicWidgetUpdater,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -84,20 +91,103 @@ class PlaybackController @Inject constructor(
     private var autoplayJob: Job? = null
     private var sleepTimerJob: Job? = null
 
+    // Crossfade & Gapless state
+    @Volatile private var crossfadeSeconds: Int = 0
+    @Volatile private var gaplessPlaybackEnabled: Boolean = true
+    private var crossfadeFadeInJob: Job? = null
+    private var isCrossfadeFadingIn: Boolean = false
+    private var crossfadeAdvancedForTrackId: String? = null
+
+    // Shake-to-Skip state
+    @Volatile private var shakeToSkipEnabled: Boolean = false
+    @Volatile private var shakeSensitivity: Int = 2
+
+    // Listening stats session accumulator (local Room JH Wrapped analytics)
+    private var activeListeningTrack: Track? = null
+    private var activeListeningAccumulatedMs: Long = 0L
+
     init {
         connectToService()
         startProgressTicker()
-        observeAutoplayPreference()
+        observePlaybackPreferences()
     }
 
-    private fun observeAutoplayPreference() {
+    private fun observePlaybackPreferences() {
         scope.launch {
             preferencesRepository.preferences.collect { prefs ->
+                crossfadeSeconds = prefs.crossfadeSeconds
+                gaplessPlaybackEnabled = prefs.gaplessPlaybackEnabled
+                shakeToSkipEnabled = prefs.shakeToSkipEnabled
+                shakeSensitivity = prefs.shakeSensitivity
+
+                if (crossfadeSeconds <= 0) {
+                    crossfadeFadeInJob?.cancel()
+                    isCrossfadeFadingIn = false
+                    mediaController?.volume = 1.0f
+                }
+
+                updateShakeDetectorState()
+
                 _state.update { it.copy(autoplayEnabled = prefs.autoplayEnabled) }
                 if (prefs.autoplayEnabled) {
                     maybeAppendAutoplayTracks()
                 }
             }
+        }
+    }
+
+    private fun updateShakeDetectorState() {
+        if (shakeToSkipEnabled && _state.value.isPlaying) {
+            shakeToSkipDetector.startListening(shakeSensitivity) {
+                scope.launch { skipNext() }
+            }
+            shakeToSkipDetector.updateSensitivity(shakeSensitivity)
+        } else {
+            shakeToSkipDetector.stopListening()
+        }
+    }
+
+    private fun flushListeningSession(minThresholdMs: Long = 5_000L) {
+        val track = activeListeningTrack ?: return
+        val accumulated = activeListeningAccumulatedMs
+        activeListeningAccumulatedMs = 0L
+        if (accumulated < minThresholdMs) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                listeningStatsDao.insertSession(
+                    ListeningSessionEntity(
+                        songId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        thumbnailUrl = track.thumbnailUrl,
+                        listenedMs = accumulated,
+                        playedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun startCrossfadeFadeIn(controller: MediaController) {
+        val cfMs = crossfadeSeconds * 1_000L
+        if (cfMs <= 0L) {
+            controller.volume = 1.0f
+            return
+        }
+        crossfadeFadeInJob?.cancel()
+        isCrossfadeFadingIn = true
+        val fadeInDurationMs = (cfMs / 2L).coerceIn(800L, 2_500L)
+        crossfadeFadeInJob = scope.launch {
+            val steps = 16
+            val stepDelay = (fadeInDurationMs / steps).coerceAtLeast(40L)
+            for (i in 1..steps) {
+                if (!isActive) break
+                val vol = 0.12f + (0.88f * i / steps)
+                controller.volume = vol.coerceIn(0.12f, 1.0f)
+                delay(stepDelay)
+            }
+            controller.volume = 1.0f
+            isCrossfadeFadingIn = false
         }
     }
 
@@ -122,8 +212,9 @@ class PlaybackController @Inject constructor(
                 val controller = mediaController
                 if (controller != null && (controller.isPlaying || controller.playbackState == Player.STATE_BUFFERING)) {
                     val pos = controller.currentPosition.coerceAtLeast(0L)
+                    val currentTrack = _state.value.currentTrack
                     val dur = controller.duration.takeIf { it > 0L }
-                        ?: _state.value.currentTrack?.durationMs
+                        ?: currentTrack?.durationMs
                         ?: 0L
                     _state.update {
                         it.copy(
@@ -132,6 +223,44 @@ class PlaybackController @Inject constructor(
                             isPlaying = controller.isPlaying,
                             isBuffering = controller.playbackState == Player.STATE_BUFFERING,
                         )
+                    }
+
+                    // Track real listening duration for JH Wrapped
+                    if (controller.isPlaying && currentTrack != null) {
+                        if (activeListeningTrack?.id != currentTrack.id) {
+                            flushListeningSession()
+                            activeListeningTrack = currentTrack
+                        }
+                        activeListeningAccumulatedMs += 250L
+                        if (activeListeningAccumulatedMs >= 15_000L) {
+                            flushListeningSession(minThresholdMs = 5_000L)
+                        }
+                    }
+
+                    // Smooth DJ-style Crossfade ramp-out near track end
+                    val cfMs = crossfadeSeconds * 1_000L
+                    if (controller.isPlaying &&
+                        cfMs > 0L &&
+                        dur > (cfMs * 2L + 2_000L) &&
+                        controller.hasNextMediaItem() &&
+                        controller.repeatMode != Player.REPEAT_MODE_ONE
+                    ) {
+                        val remainingMs = (dur - pos).coerceAtLeast(0L)
+                        if (remainingMs in 1L..cfMs) {
+                            crossfadeFadeInJob?.cancel()
+                            isCrossfadeFadingIn = false
+                            val frac = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1.0f)
+                            controller.volume = frac
+                            if (remainingMs <= 350L && crossfadeAdvancedForTrackId != currentTrack?.id) {
+                                crossfadeAdvancedForTrackId = currentTrack?.id
+                                controller.seekToNextMediaItem()
+                                startCrossfadeFadeIn(controller)
+                            }
+                        } else if (!isCrossfadeFadingIn && controller.volume < 0.99f) {
+                            controller.volume = 1.0f
+                        }
+                    } else if (cfMs <= 0L && controller.volume < 0.99f) {
+                        controller.volume = 1.0f
                     }
                 }
                 delay(250L)
@@ -145,12 +274,39 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            flushListeningSession()
+            crossfadeAdvancedForTrackId = null
             if (_state.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 mediaController?.pause()
                 cancelSleepTimer()
                 return
             }
+
+            val controller = mediaController
+            if (controller != null) {
+                if (crossfadeSeconds > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    startCrossfadeFadeIn(controller)
+                } else {
+                    crossfadeFadeInJob?.cancel()
+                    isCrossfadeFadingIn = false
+                    controller.volume = 1.0f
+                    if (!gaplessPlaybackEnabled &&
+                        crossfadeSeconds <= 0 &&
+                        reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        controller.isPlaying
+                    ) {
+                        // Brief non-gapless inter-track breath when user explicitly disabled Gapless
+                        scope.launch {
+                            controller.pause()
+                            delay(350L)
+                            controller.play()
+                        }
+                    }
+                }
+            }
+
             mediaItem?.toTrackOrNull()?.let { track ->
+                activeListeningTrack = track
                 recordPlayHistory(track)
                 maybeAppendAutoplayTracks()
             }
@@ -161,8 +317,11 @@ class PlaybackController @Inject constructor(
                 autoRetryCountForTrack = 0
                 lastAutoRetriedTrackId = null
             }
-            if (playbackState == Player.STATE_ENDED && _state.value.sleepTimerEndOfTrack) {
-                cancelSleepTimer()
+            if (playbackState == Player.STATE_ENDED) {
+                flushListeningSession()
+                if (_state.value.sleepTimerEndOfTrack) {
+                    cancelSleepTimer()
+                }
             }
         }
 
@@ -207,6 +366,10 @@ class PlaybackController @Inject constructor(
         val currentTrack = queue.getOrNull(currentIndex)
         val duration = player.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
 
+        if (!player.isPlaying) {
+            flushListeningSession()
+        }
+
         _state.update { prev ->
             prev.copy(
                 currentTrack = currentTrack,
@@ -222,6 +385,9 @@ class PlaybackController @Inject constructor(
                 errorMessage = if (player.playbackState == Player.STATE_READY) null else prev.errorMessage,
             )
         }
+
+        updateShakeDetectorState()
+        widgetUpdater.updatePlayback(currentTrack, player.isPlaying)
     }
 
     fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {

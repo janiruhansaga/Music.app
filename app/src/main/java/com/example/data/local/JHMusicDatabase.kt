@@ -10,8 +10,9 @@ import androidx.room.RoomDatabase
         PlaylistSongCrossRef::class,
         PlayHistoryEntity::class,
         SearchHistoryEntity::class,
+        ListeningSessionEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class JHMusicDatabase : RoomDatabase() {
@@ -19,4 +20,5 @@ abstract class JHMusicDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun historyDao(): HistoryDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun listeningStatsDao(): ListeningStatsDao
 }

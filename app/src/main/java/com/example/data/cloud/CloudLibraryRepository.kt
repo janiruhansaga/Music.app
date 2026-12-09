@@ -322,7 +322,10 @@ class CloudLibraryRepository(
                     snapshot.toObjects(
                         PublicPlaylist::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    ).sortedWith(
+                        compareByDescending<PublicPlaylist> { it.trendingScore() }
+                            .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -403,6 +406,9 @@ class CloudLibraryRepository(
                     "publicPlaylist" to true,
                     "trackCount" to onlineTracks.size.toLong(),
                     "tracks" to onlineTracks,
+                    "likedByUids" to emptyList<String>(),
+                    "likesCount" to 0L,
+                    "savesCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -431,6 +437,73 @@ class CloudLibraryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically toggles the signed-in user's Like on a community Public Playlist.
+     * Returns true if the playlist is now liked, false if unliked.
+     */
+    suspend fun togglePublicPlaylistLike(playlistDocId: String): Result<Boolean> {
+        val docRef = db.collection("public_playlists").document(playlistDocId)
+        return try {
+            val uid = requireUserId()
+            val nowLiked = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Public playlist no longer exists.")
+                }
+                val currentLiked = (snap.get("likedByUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.distinct()
+                    .orEmpty()
+                val alreadyLiked = uid in currentLiked
+                val nextLiked = if (alreadyLiked) {
+                    currentLiked.filter { it != uid }
+                } else {
+                    if (currentLiked.size >= 500) {
+                        throw IllegalStateException("This playlist has reached the like list limit.")
+                    }
+                    currentLiked + uid
+                }
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "likedByUids" to nextLiked,
+                        "likesCount" to nextLiked.size.toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                !alreadyLiked
+            }.await()
+            Result.success(nowLiked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Increments the savesCount on a community Public Playlist by +1 when a user saves a copy.
+     */
+    suspend fun incrementPublicPlaylistSaves(playlistDocId: String): Result<Unit> {
+        val docRef = db.collection("public_playlists").document(playlistDocId)
+        return try {
+            requireUserId()
+            docRef.update(
+                mapOf(
+                    "savesCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }

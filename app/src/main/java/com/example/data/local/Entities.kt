@@ -134,3 +134,17 @@ data class SearchHistoryEntity(
     @PrimaryKey val query: String,
     val searchedAt: Long = System.currentTimeMillis(),
 )
+
+@Entity(
+    tableName = "listening_sessions",
+    indices = [Index("playedAt"), Index("songId")],
+)
+data class ListeningSessionEntity(
+    @PrimaryKey(autoGenerate = true) val sessionId: Long = 0L,
+    val songId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String? = null,
+    val listenedMs: Long,
+    val playedAt: Long = System.currentTimeMillis(),
+)

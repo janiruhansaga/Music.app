@@ -110,3 +110,15 @@ interface SearchHistoryDao {
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
 }
+
+@Dao
+interface ListeningStatsDao {
+    @Query("SELECT * FROM listening_sessions ORDER BY playedAt DESC")
+    fun observeAllSessions(): Flow<List<ListeningSessionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSession(session: ListeningSessionEntity)
+
+    @Query("DELETE FROM listening_sessions")
+    suspend fun clearStats()
+}

@@ -198,11 +198,32 @@
     <string name="playlist_public_hint">Anyone on JH Music can discover, play, and save this playlist</string>
     <string name="playlist_private_hint">Only visible in your own library on this device</string>
     <string name="playlist_public_signin_hint">Sign in with Google to publish playlists publicly</string>
-    <string name="public_playlists_title">Public Playlists</string>
-    <string name="public_playlists_subtitle">Community playlists shared by JH Music listeners</string>
+    <string name="public_playlists_title">Top Community Playlists</string>
+    <string name="public_playlists_subtitle">Ranked by community likes &amp; saves on JH Music</string>
     <string name="public_playlists_empty">No public playlists yet. Create a playlist and turn on Public to share yours!</string>
     <string name="public_playlist_save">Save to Library</string>
     <string name="friends_listening_title">Friends Listening Now</string>
     <string name="friends_listening_subtitle">Live song activity from your accepted friends</string>
     <string name="friends_not_listening">Not listening right now</string>
+
+    <!-- Home Screen Music Widget -->
+    <string name="widget_description">Control Play/Pause, Next, Previous &amp; view live synced lyrics from your home screen</string>
+    <string name="widget_default_title">JH Music</string>
+    <string name="widget_default_artist">Tap to play your music</string>
+    <string name="widget_default_lyric">Live synced lyrics appear here while playing</string>
+    <string name="widget_artwork_desc">Current track artwork</string>
+    <string name="widget_prev_desc">Previous song</string>
+    <string name="widget_play_pause_desc">Play or pause</string>
+    <string name="widget_next_desc">Next song</string>
+
+    <!-- JH Wrapped, Quote Card Maker, Song Finder, Crossfade & Shake to Skip -->
+    <string name="jh_wrapped_title">JH Wrapped</string>
+    <string name="lyrics_quote_card_title">Create Lyrics Quote Card</string>
+    <string name="song_finder_title">Song Finder</string>
+    <string name="settings_crossfade_title">Crossfade (DJ Mix)</string>
+    <string name="settings_crossfade_subtitle">Smoothly fade between tracks when a song ends</string>
+    <string name="settings_gapless_title">Gapless Playback</string>
+    <string name="settings_gapless_subtitle">Seamless transition with zero silence between tracks</string>
+    <string name="settings_shake_title">Shake to Skip</string>
+    <string name="settings_shake_subtitle">Shake your phone while playing to skip to the next song</string>
 </resources>

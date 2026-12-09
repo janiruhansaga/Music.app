@@ -26,8 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeadsetOff
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -297,8 +300,17 @@ fun FriendsListeningStrip(
 fun PublicPlaylistSquareCard(
     playlist: PublicPlaylist,
     onClick: () -> Unit,
+    rankBadge: Int? = null,
     modifier: Modifier = Modifier,
 ) {
+    val likesCount = playlist.effectiveLikesCount()
+    val rankColor = when (rankBadge) {
+        1 -> Color(0xFFFFD54F)
+        2 -> Color(0xFFE0E7FF)
+        3 -> Color(0xFFFFAB76)
+        else -> EmeraldSuccess
+    }
+
     Column(
         modifier = modifier
             .width(156.dp)
@@ -323,7 +335,7 @@ fun PublicPlaylistSquareCard(
                     .align(Alignment.TopStart)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.68f))
+                    .background(Color.Black.copy(alpha = 0.72f))
                     .padding(horizontal = 6.dp, vertical = 3.dp),
             ) {
                 Row(
@@ -331,18 +343,48 @@ fun PublicPlaylistSquareCard(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Public,
+                        imageVector = if (rankBadge != null) Icons.Rounded.LocalFireDepartment else Icons.Rounded.Public,
                         contentDescription = null,
-                        tint = EmeraldSuccess,
+                        tint = rankColor,
                         modifier = Modifier.size(11.dp),
                     )
                     Text(
-                        text = "Public",
+                        text = if (rankBadge != null) "#$rankBadge" else "Public",
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = if (rankBadge != null) rankColor else Color.White,
                     )
+                }
+            }
+
+            if (likesCount > 0L || playlist.savesCount > 0L) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFFFF4D6D),
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Text(
+                            text = likesCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
@@ -355,7 +397,10 @@ fun PublicPlaylistSquareCard(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = "By ${playlist.creatorName} • ${playlist.trackCount} ${if (playlist.trackCount == 1L) "song" else "songs"}",
+            text = buildString {
+                append("By ${playlist.creatorName}")
+                append(" • ${playlist.trackCount} ${if (playlist.trackCount == 1L) "song" else "songs"}")
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -379,12 +424,15 @@ fun PublicPlaylistDetailOverlay(
     onShuffleAll: (List<Track>) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
+    onToggleLike: (PublicPlaylist) -> Unit,
     onSaveToLibrary: (PublicPlaylist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
     val tracks = remember(playlist) { playlist.toDomainTracks() }
     val isOwnPlaylist = currentUserId != null && playlist.creatorUid == currentUserId
+    val isLiked = playlist.isLikedBy(currentUserId)
+    val likesCount = playlist.effectiveLikesCount()
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -513,15 +561,46 @@ fun PublicPlaylistDetailOverlay(
                                 Text("Shuffle")
                             }
                         }
-                        if (!isOwnPlaylist && tracks.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             OutlinedButton(
-                                onClick = { onSaveToLibrary(playlist) },
-                                modifier = Modifier.testTag("public_playlist_save_button"),
+                                onClick = { onToggleLike(playlist) },
+                                enabled = !currentUserId.isNullOrBlank(),
+                                modifier = Modifier.testTag("public_playlist_like_button"),
                             ) {
-                                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Like playlist",
+                                    tint = if (isLiked) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.public_playlist_save))
+                                Text(
+                                    text = if (likesCount > 0L) {
+                                        "${if (isLiked) "Liked" else "Like"} ($likesCount)"
+                                    } else {
+                                        if (isLiked) "Liked" else "Like"
+                                    },
+                                )
+                            }
+                            if (!isOwnPlaylist && tracks.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { onSaveToLibrary(playlist) },
+                                    modifier = Modifier.testTag("public_playlist_save_button"),
+                                ) {
+                                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (playlist.savesCount > 0L) {
+                                            "${stringResource(R.string.public_playlist_save)} (${playlist.savesCount})"
+                                        } else {
+                                            stringResource(R.string.public_playlist_save)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

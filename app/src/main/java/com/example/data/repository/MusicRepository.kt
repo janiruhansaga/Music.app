@@ -8,6 +8,8 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import com.example.data.local.HistoryDao
+import com.example.data.local.ListeningSessionEntity
+import com.example.data.local.ListeningStatsDao
 import com.example.data.local.LocalAudioScanner
 import com.example.data.local.PlaylistDao
 import com.example.data.local.PlaylistEntity
@@ -37,6 +39,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -56,6 +61,7 @@ class MusicRepository @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val historyDao: HistoryDao,
     private val searchHistoryDao: SearchHistoryDao,
+    private val listeningStatsDao: ListeningStatsDao,
     private val localAudioScanner: LocalAudioScanner,
     private val lyricsRepository: LyricsRepository,
     private val spotifyImporter: SpotifyPlaylistImporter,
@@ -117,7 +123,48 @@ class MusicRepository @Inject constructor(
         youTubeMusicClient.getMoodTracks(moodQuery)
 
     suspend fun searchOnline(query: String, filter: SearchFilter): List<Track> =
-        youTubeMusicClient.search(query, filter)
+        if (filter == SearchFilter.LYRICS) {
+            searchByLyrics(query)
+        } else {
+            youTubeMusicClient.search(query, filter)
+        }
+
+    /**
+     * Finds playable tracks from remembered lyrics phrases or hummed/sung speech transcripts
+     * by combining LRCLIB lyrics matches with targeted YouTube Music song queries.
+     */
+    suspend fun searchByLyrics(lyricsQuery: String): List<Track> = withContext(Dispatchers.IO) {
+        val clean = lyricsQuery.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        coroutineScope {
+            val lrcDeferred = async {
+                runCatching { lyricsRepository.searchManualCandidates(clean) }
+                    .getOrDefault(emptyList())
+            }
+            val ytDirectDeferred = async {
+                runCatching { youTubeMusicClient.search("$clean lyrics song", SearchFilter.SONGS) }
+                    .getOrDefault(emptyList())
+            }
+
+            val candidates = lrcDeferred.await().take(3)
+            val candidateTracksDeferred = candidates.map { candidate ->
+                async {
+                    val q = "${candidate.trackName} ${candidate.artistName}".trim()
+                    runCatching { youTubeMusicClient.search(q, SearchFilter.SONGS).take(2) }
+                        .getOrDefault(emptyList())
+                }
+            }
+
+            val combined = LinkedHashMap<String, Track>()
+            candidateTracksDeferred.awaitAll().flatten().forEach { track ->
+                combined.putIfAbsent(track.id, track)
+            }
+            ytDirectDeferred.await().forEach { track ->
+                combined.putIfAbsent(track.id, track)
+            }
+            combined.values.toList()
+        }
+    }
 
     suspend fun searchArtists(query: String): List<ArtistItem> =
         youTubeArtistClient.searchArtists(query)
@@ -171,6 +218,9 @@ class MusicRepository @Inject constructor(
 
     fun observePlaylists(): Flow<List<PlaylistWithSongs>> =
         playlistDao.observePlaylistsWithSongs()
+
+    fun observeListeningSessions(): Flow<List<ListeningSessionEntity>> =
+        listeningStatsDao.observeAllSessions()
 
     // Favorites
     suspend fun toggleFavorite(track: Track): Boolean {

@@ -85,6 +85,30 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `listening_sessions` (
+                    `sessionId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `songId` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `artist` TEXT NOT NULL,
+                    `thumbnailUrl` TEXT,
+                    `listenedMs` INTEGER NOT NULL,
+                    `playedAt` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_listening_sessions_playedAt` ON `listening_sessions` (`playedAt`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_listening_sessions_songId` ON `listening_sessions` (`songId`)",
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideJHMusicDatabase(
@@ -94,7 +118,7 @@ object DatabaseModule {
             context,
             JHMusicDatabase::class.java,
             "jhmusic_music.db",
-        ).addMigrations(MIGRATION_2_3)
+        ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -111,6 +135,10 @@ object DatabaseModule {
     @Provides
     fun provideSearchHistoryDao(db: JHMusicDatabase): com.example.data.local.SearchHistoryDao =
         db.searchHistoryDao()
+
+    @Provides
+    fun provideListeningStatsDao(db: JHMusicDatabase): com.example.data.local.ListeningStatsDao =
+        db.listeningStatsDao()
 }
 
 @OptIn(UnstableApi::class)

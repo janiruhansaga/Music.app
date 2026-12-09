@@ -8,7 +8,9 @@ import com.example.commute.CommuteAlarmManager
 import com.example.commute.CommuteAlarmState
 import com.example.data.cloud.ListeningPresence
 import com.example.data.cloud.PublicPlaylist
+import com.example.data.local.ListeningSessionEntity
 import com.example.data.local.PlaylistWithSongs
+import com.example.data.lyrics.LrcParser
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.UserPreferences
@@ -32,6 +34,7 @@ import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import com.example.player.SpatialAudioState
 import com.example.player.SpatialReverbAudioProcessor
+import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -118,6 +121,7 @@ class MainViewModel @Inject constructor(
     val commuteAlarmManager: CommuteAlarmManager,
     private val preferencesRepository: AppPreferencesRepository,
     private val appUpdateChecker: AppUpdateChecker,
+    private val widgetUpdater: JHMusicWidgetUpdater,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
@@ -139,6 +143,19 @@ class MainViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = emptyList(),
         )
+
+    val listeningSessions: StateFlow<List<ListeningSessionEntity>> = repository.observeListeningSessions()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList(),
+        )
+
+    private val _songFinderResults = MutableStateFlow<List<Track>>(emptyList())
+    val songFinderResults: StateFlow<List<Track>> = _songFinderResults.asStateFlow()
+
+    private val _isSearchingSongFinder = MutableStateFlow(false)
+    val isSearchingSongFinder: StateFlow<Boolean> = _isSearchingSongFinder.asStateFlow()
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
@@ -222,9 +239,27 @@ class MainViewModel @Inject constructor(
         loadHomeRecommendations()
         observeRecentHistoryForSuggestions()
         observeCurrentTrackForLyrics()
+        observeActiveLyricForWidget()
         observeAudioPreferences()
         refreshCacheSize()
         checkUpdatesOnStartup()
+    }
+
+    private fun observeActiveLyricForWidget() {
+        viewModelScope.launch {
+            combine(playbackState, lyricsState) { pb, lyr ->
+                when (lyr) {
+                    is LyricsState.Synced -> {
+                        val idx = LrcParser.findActiveLineIndex(lyr.lines, pb.positionMs)
+                        lyr.lines.getOrNull(idx)?.text
+                    }
+                    is LyricsState.Plain -> lyr.text.lineSequence().firstOrNull { it.isNotBlank() }
+                    else -> null
+                }
+            }.collect { activeLine ->
+                widgetUpdater.updateActiveLyric(activeLine)
+            }
+        }
     }
 
     private fun observeRecentHistoryForSuggestions() {
@@ -598,6 +633,62 @@ class MainViewModel @Inject constructor(
     // Settings & Preferences
     fun setAutoplayEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoplayEnabled(enabled) }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setCrossfadeSeconds(seconds)
+            showMessage(
+                if (seconds == 0) "Crossfade turned off"
+                else "Smooth Crossfade set to ${seconds}s",
+            )
+        }
+    }
+
+    fun setGaplessPlaybackEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setGaplessPlaybackEnabled(enabled)
+            showMessage(if (enabled) "Gapless playback enabled" else "Gapless playback disabled")
+        }
+    }
+
+    fun setShakeToSkipEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShakeToSkipEnabled(enabled)
+            showMessage(
+                if (enabled) "Shake to Skip ON — shake phone while playing to skip"
+                else "Shake to Skip OFF",
+            )
+        }
+    }
+
+    fun setShakeSensitivity(level: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setShakeSensitivity(level)
+            val label = when (level) {
+                1 -> "Gentle"
+                3 -> "Firm"
+                else -> "Normal"
+            }
+            showMessage("Shake sensitivity: $label")
+        }
+    }
+
+    fun searchSongFinderByLyrics(lyricsQuery: String) {
+        val clean = lyricsQuery.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            _isSearchingSongFinder.value = true
+            val tracks = runCatching { repository.searchByLyrics(clean) }
+                .getOrDefault(emptyList())
+            _songFinderResults.value = tracks
+            _isSearchingSongFinder.value = false
+        }
+    }
+
+    fun clearSongFinderResults() {
+        _songFinderResults.value = emptyList()
+        _isSearchingSongFinder.value = false
     }
 
     fun setGlassUiEnabled(enabled: Boolean) {

@@ -26,11 +26,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -120,6 +122,7 @@ fun LibraryScreen(
     onDismissSpotifyImport: () -> Unit,
     onOpenYouTubeImport: () -> Unit,
     onOpenArtistOnline: (ArtistItem) -> Unit,
+    onOpenWrapped: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activeSection by remember { mutableStateOf(LibrarySection.PLAYLISTS) }
@@ -240,6 +243,18 @@ fun LibraryScreen(
                             text = "Spotify",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenWrapped,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_wrapped_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = stringResource(R.string.jh_wrapped_title),
+                            tint = MaterialTheme.colorScheme.secondary,
                         )
                     }
                     IconButton(
@@ -607,13 +622,14 @@ private fun PublicPlaylistsTabContent(
     ) {
         item(key = "public_pl_header") {
             Text(
-                text = "${publicPlaylists.size} public community ${if (publicPlaylists.size == 1) "playlist" else "playlists"}",
+                text = "Top Community Playlists • ${publicPlaylists.size} ranked by likes & saves",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
         }
-        items(publicPlaylists, key = { it.id }) { pl ->
+        itemsIndexed(publicPlaylists, key = { _, it -> it.id }) { idx, pl ->
+            val likesCount = pl.effectiveLikesCount()
             AdaptiveGlassCard(
                 cornerRadius = 18.dp,
                 onClick = { onOpenPublicPlaylist(pl) },
@@ -625,6 +641,14 @@ private fun PublicPlaylistsTabContent(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (idx < 3) {
+                        Text(
+                            text = "#${idx + 1}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.width(30.dp),
+                        )
+                    }
                     AlbumArtwork(
                         url = pl.effectiveCoverUrl(),
                         contentDescription = pl.name,
@@ -648,7 +672,12 @@ private fun PublicPlaylistsTabContent(
                         }
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "By ${pl.creatorName} • ${pl.trackCount} ${if (pl.trackCount == 1L) "song" else "songs"}",
+                            text = buildString {
+                                append("By ${pl.creatorName} • ${pl.trackCount} ")
+                                append(if (pl.trackCount == 1L) "song" else "songs")
+                                if (likesCount > 0L) append(" • ♥ $likesCount")
+                                if (pl.savesCount > 0L) append(" • ${pl.savesCount} saves")
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

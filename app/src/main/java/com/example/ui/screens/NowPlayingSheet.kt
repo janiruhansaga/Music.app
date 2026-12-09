@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -148,6 +149,7 @@ fun NowPlayingSheet(
     onImportLocalLrc: (Uri) -> Unit,
     onOpenManualLyricsSearch: () -> Unit,
     onOpenCustomLyricsEditor: () -> Unit,
+    onOpenLyricsQuoteCard: () -> Unit = {},
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onToggleSlowedReverb: (Boolean) -> Unit,
@@ -320,6 +322,7 @@ fun NowPlayingSheet(
                         },
                         onOpenManualSearch = onOpenManualLyricsSearch,
                         onOpenPasteEditor = onOpenCustomLyricsEditor,
+                        onOpenQuoteCard = onOpenLyricsQuoteCard,
                     )
 
                     NowPlayingTab.QUEUE -> UpNextQueueBody(
@@ -1050,6 +1053,7 @@ private fun SyncedLyricsBody(
     onPickLocalLrc: () -> Unit,
     onOpenManualSearch: () -> Unit,
     onOpenPasteEditor: () -> Unit,
+    onOpenQuoteCard: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1083,6 +1087,21 @@ private fun SyncedLyricsBody(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (lyricsState is LyricsState.Synced || lyricsState is LyricsState.Plain) {
+                    IconButton(
+                        onClick = onOpenQuoteCard,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("lyrics_quote_card_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatQuote,
+                            contentDescription = stringResource(R.string.lyrics_quote_card_title),
+                            tint = accentColor,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onOpenManualSearch,
                     modifier = Modifier

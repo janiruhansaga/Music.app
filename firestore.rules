@@ -205,6 +205,9 @@ service cloud.firestore {
              data.trackCount is int && data.trackCount >= 0 && data.trackCount <= 200 &&
              data.tracks is list && data.tracks.size() <= 200 && data.tracks.size() == data.trackCount &&
              (data.tracks.size() == 0 || (data.tracks[0] is map && data.tracks[0].title is string && data.tracks[0].artist is string)) &&
+             (!('likedByUids' in data) || (data.likedByUids is list && data.likedByUids.size() <= 500 && (data.likedByUids.size() == 0 || data.likedByUids[0] is string))) &&
+             (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000)) &&
+             (!('savesCount' in data) || (data.savesCount is int && data.savesCount >= 0 && data.savesCount <= 100000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -606,17 +609,55 @@ service cloud.firestore {
                        isValidId(playlistId) &&
                        isValidPublicPlaylist(incoming()) &&
                        incoming().creatorUid == request.auth.uid &&
+                       (!('likedByUids' in incoming()) || incoming().likedByUids.size() == 0) &&
+                       (!('likesCount' in incoming()) || incoming().likesCount == 0) &&
+                       (!('savesCount' in incoming()) || incoming().savesCount == 0) &&
                        incoming().keys().hasAll(['creatorUid', 'creatorName', 'localPlaylistId', 'name', 'publicPlaylist', 'trackCount', 'tracks', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['creatorUid', 'creatorName', 'creatorPhotoUrl', 'localPlaylistId', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['creatorUid', 'creatorName', 'creatorPhotoUrl', 'localPlaylistId', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'likedByUids', 'likesCount', 'savesCount', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(playlistId) &&
-                       existing().creatorUid == request.auth.uid &&
                        isValidPublicPlaylist(incoming()) &&
                        incoming().creatorUid == existing().creatorUid &&
                        incoming().localPlaylistId == existing().localPlaylistId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['creatorName', 'creatorPhotoUrl', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'updatedAt']);
+                       (
+                         // Action 1: Creator updates playlist details & tracks
+                         (
+                           existing().creatorUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['creatorName', 'creatorPhotoUrl', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'updatedAt'])
+                         ) ||
+                         // Action 2: Any signed-in user toggles ONLY their own Like on a public playlist
+                         (
+                           existing().publicPlaylist == true &&
+                           'likedByUids' in incoming() &&
+                           'likesCount' in incoming() &&
+                           incoming().likesCount == incoming().likedByUids.size() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'likesCount', 'updatedAt']) &&
+                           (
+                             (
+                               (!('likedByUids' in existing()) || !(request.auth.uid in existing().likedByUids)) &&
+                               request.auth.uid in incoming().likedByUids &&
+                               (!('likedByUids' in existing()) || incoming().likedByUids.hasAll(existing().likedByUids)) &&
+                               incoming().likedByUids.size() == (('likedByUids' in existing()) ? existing().likedByUids.size() + 1 : 1)
+                             ) ||
+                             (
+                               'likedByUids' in existing() &&
+                               request.auth.uid in existing().likedByUids &&
+                               !(request.auth.uid in incoming().likedByUids) &&
+                               existing().likedByUids.hasAll(incoming().likedByUids) &&
+                               incoming().likedByUids.size() == existing().likedByUids.size() - 1
+                             )
+                           )
+                         ) ||
+                         // Action 3: Any signed-in user increments savesCount by exactly +1 when saving to library
+                         (
+                           existing().publicPlaylist == true &&
+                           'savesCount' in incoming() &&
+                           incoming().savesCount == (('savesCount' in existing()) ? existing().savesCount + 1 : 1) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['savesCount', 'updatedAt'])
+                         )
+                       );
 
       allow delete: if isSignedIn() && isValidId(playlistId) && existing().creatorUid == request.auth.uid;
     }

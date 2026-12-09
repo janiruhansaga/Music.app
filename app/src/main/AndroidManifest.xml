@@ -88,6 +88,39 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Scoped FileProvider for sharing Lyrics Quote Cards & JH Wrapped Story PNGs -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Home Screen Music Widget with Play/Pause, Next, Previous & Live Synced Lyrics -->
+        <receiver
+            android:name=".widget.JHMusicWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_PLAY_PAUSE" />
+                <action android:name="com.example.widget.ACTION_NEXT" />
+                <action android:name="com.example.widget.ACTION_PREV" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/jh_music_widget_info" />
+        </receiver>
+
     </application>
+
+    <!-- Allow Android 11+ visibility for system SpeechRecognizer service (Mic Song Finder) -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
 </manifest>

@@ -1,0 +1,235 @@
+package com.example.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.widget.RemoteViews
+import androidx.core.graphics.drawable.toBitmap
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.example.MainActivity
+import com.example.R
+import com.example.domain.model.Track
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Coordinates Home Screen Music Widget snapshots and updates across active playback
+ * and live synced lyrics line transitions without requiring the app UI to stay open.
+ */
+@Singleton
+class JHMusicWidgetUpdater @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefs by lazy {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    @Volatile
+    private var cachedArtworkUrl: String? = null
+
+    @Volatile
+    private var cachedArtworkBitmap: Bitmap? = null
+
+    @Volatile
+    private var lastTitle: String? = null
+
+    @Volatile
+    private var lastArtist: String? = null
+
+    @Volatile
+    private var lastIsPlaying: Boolean? = null
+
+    @Volatile
+    private var lastLyricLine: String? = null
+
+    fun updatePlayback(
+        track: Track?,
+        isPlaying: Boolean,
+    ) {
+        val title = track?.title?.ifBlank { null }
+            ?: context.getString(R.string.widget_default_title)
+        val artist = track?.artist?.ifBlank { null }
+            ?: context.getString(R.string.widget_default_artist)
+        val thumbUrl = track?.thumbnailUrl
+
+        val trackChanged = title != lastTitle || artist != lastArtist || thumbUrl != cachedArtworkUrl
+        if (!trackChanged && isPlaying == lastIsPlaying) return
+
+        lastTitle = title
+        lastArtist = artist
+        lastIsPlaying = isPlaying
+
+        if (trackChanged) {
+            lastLyricLine = null
+        }
+
+        prefs.edit()
+            .putString(KEY_TITLE, title)
+            .putString(KEY_ARTIST, artist)
+            .putString(KEY_THUMB, thumbUrl)
+            .putBoolean(KEY_IS_PLAYING, isPlaying)
+            .apply {
+                if (trackChanged) remove(KEY_LYRIC)
+            }
+            .apply()
+
+        pushUpdate(loadArtworkIfNeeded = trackChanged, thumbUrl = thumbUrl)
+    }
+
+    fun updateActiveLyric(lyricLine: String?) {
+        val normalized = lyricLine?.trim()?.takeIf { it.isNotBlank() }
+        if (normalized == lastLyricLine) return
+        lastLyricLine = normalized
+        prefs.edit().putString(KEY_LYRIC, normalized).apply()
+        pushUpdate(loadArtworkIfNeeded = false, thumbUrl = cachedArtworkUrl)
+    }
+
+    fun refreshAllWidgets() {
+        val thumb = prefs.getString(KEY_THUMB, null)
+        pushUpdate(loadArtworkIfNeeded = thumb != null && cachedArtworkBitmap == null, thumbUrl = thumb)
+    }
+
+    private fun pushUpdate(loadArtworkIfNeeded: Boolean, thumbUrl: String?) {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val component = ComponentName(context, JHMusicWidgetProvider::class.java)
+        val widgetIds = appWidgetManager.getAppWidgetIds(component)
+        if (widgetIds.isEmpty()) return
+
+        // Immediate update with current cached bitmap/text so Play/Pause & lyrics feel instant
+        applyRemoteViews(appWidgetManager, widgetIds)
+
+        if (loadArtworkIfNeeded && !thumbUrl.isNullOrBlank()) {
+            scope.launch {
+                val bitmap = loadRoundedBitmap(thumbUrl)
+                cachedArtworkUrl = thumbUrl
+                cachedArtworkBitmap = bitmap
+                val latestIds = appWidgetManager.getAppWidgetIds(component)
+                if (latestIds.isNotEmpty()) {
+                    applyRemoteViews(appWidgetManager, latestIds)
+                }
+            }
+        } else if (thumbUrl.isNullOrBlank()) {
+            cachedArtworkUrl = null
+            cachedArtworkBitmap = null
+        }
+    }
+
+    private fun applyRemoteViews(
+        appWidgetManager: AppWidgetManager,
+        widgetIds: IntArray,
+    ) {
+        val title = prefs.getString(KEY_TITLE, null) ?: context.getString(R.string.widget_default_title)
+        val artist = prefs.getString(KEY_ARTIST, null) ?: context.getString(R.string.widget_default_artist)
+        val isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false)
+        val lyric = prefs.getString(KEY_LYRIC, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.widget_default_lyric)
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openAppPending = PendingIntent.getActivity(
+            context,
+            100,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val views = RemoteViews(context.packageName, R.layout.widget_jh_music).apply {
+            setTextViewText(R.id.widget_title, title)
+            setTextViewText(R.id.widget_artist, artist)
+            setTextViewText(R.id.widget_lyric_line, "♪  $lyric")
+            setImageViewResource(
+                R.id.widget_btn_play_pause,
+                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            )
+
+            val art = cachedArtworkBitmap
+            if (art != null) {
+                setImageViewBitmap(R.id.widget_artwork, art)
+            } else {
+                setImageViewResource(R.id.widget_artwork, R.mipmap.ic_launcher)
+            }
+
+            setOnClickPendingIntent(R.id.widget_root, openAppPending)
+            setOnClickPendingIntent(
+                R.id.widget_btn_prev,
+                buildActionPendingIntent(JHMusicWidgetProvider.ACTION_PREV, 101),
+            )
+            setOnClickPendingIntent(
+                R.id.widget_btn_play_pause,
+                buildActionPendingIntent(JHMusicWidgetProvider.ACTION_PLAY_PAUSE, 102),
+            )
+            setOnClickPendingIntent(
+                R.id.widget_btn_next,
+                buildActionPendingIntent(JHMusicWidgetProvider.ACTION_NEXT, 103),
+            )
+        }
+
+        appWidgetManager.updateAppWidget(widgetIds, views)
+    }
+
+    private fun buildActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, JHMusicWidgetProvider::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private suspend fun loadRoundedBitmap(url: String): Bitmap? = runCatching {
+        val loader = ImageLoader(context)
+        val request = ImageRequest.Builder(context)
+            .data(url)
+            .size(192, 192)
+            .allowHardware(false)
+            .build()
+        val result = loader.execute(request) as? SuccessResult ?: return null
+        val src = result.drawable.toBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        roundCorners(src, 28f)
+    }.getOrNull()
+
+    private fun roundCorners(source: Bitmap, radiusPx: Float): Bitmap {
+        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(
+            RectF(0f, 0f, source.width.toFloat(), source.height.toFloat()),
+            radiusPx,
+            radiusPx,
+            paint,
+        )
+        return output
+    }
+
+    companion object {
+        private const val PREFS_NAME = "jh_music_widget_state"
+        private const val KEY_TITLE = "title"
+        private const val KEY_ARTIST = "artist"
+        private const val KEY_THUMB = "thumb"
+        private const val KEY_IS_PLAYING = "is_playing"
+        private const val KEY_LYRIC = "lyric"
+    }
+}

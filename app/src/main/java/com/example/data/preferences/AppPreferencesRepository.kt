@@ -32,6 +32,10 @@ data class UserPreferences(
     val recentCommuteStopsJson: String = "",
     val commuteVoiceLanguage: String = "BOTH",
     val shareListeningActivity: Boolean = true,
+    val crossfadeSeconds: Int = 0,
+    val gaplessPlaybackEnabled: Boolean = true,
+    val shakeToSkipEnabled: Boolean = false,
+    val shakeSensitivity: Int = 2, // 1 = Gentle, 2 = Normal, 3 = Firm
 )
 
 @Singleton
@@ -52,6 +56,10 @@ class AppPreferencesRepository @Inject constructor(
             recentCommuteStopsJson = prefs[KEY_RECENT_COMMUTE_STOPS] ?: "",
             commuteVoiceLanguage = prefs[KEY_COMMUTE_VOICE_LANGUAGE] ?: "BOTH",
             shareListeningActivity = prefs[KEY_SHARE_LISTENING_ACTIVITY] ?: true,
+            crossfadeSeconds = (prefs[KEY_CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
+            gaplessPlaybackEnabled = prefs[KEY_GAPLESS_PLAYBACK] ?: true,
+            shakeToSkipEnabled = prefs[KEY_SHAKE_TO_SKIP] ?: false,
+            shakeSensitivity = (prefs[KEY_SHAKE_SENSITIVITY] ?: 2).coerceIn(1, 3),
         )
     }
 
@@ -99,6 +107,22 @@ class AppPreferencesRepository @Inject constructor(
         context.jhMusicDataStore.edit { it[KEY_SHARE_LISTENING_ACTIVITY] = enabled }
     }
 
+    suspend fun setCrossfadeSeconds(seconds: Int) {
+        context.jhMusicDataStore.edit { it[KEY_CROSSFADE_SECONDS] = seconds.coerceIn(0, 12) }
+    }
+
+    suspend fun setGaplessPlaybackEnabled(enabled: Boolean) {
+        context.jhMusicDataStore.edit { it[KEY_GAPLESS_PLAYBACK] = enabled }
+    }
+
+    suspend fun setShakeToSkipEnabled(enabled: Boolean) {
+        context.jhMusicDataStore.edit { it[KEY_SHAKE_TO_SKIP] = enabled }
+    }
+
+    suspend fun setShakeSensitivity(level: Int) {
+        context.jhMusicDataStore.edit { it[KEY_SHAKE_SENSITIVITY] = level.coerceIn(1, 3) }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -111,5 +135,9 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_RECENT_COMMUTE_STOPS = stringPreferencesKey("recent_commute_stops_json")
         private val KEY_COMMUTE_VOICE_LANGUAGE = stringPreferencesKey("commute_voice_language")
         private val KEY_SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
+        private val KEY_CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
+        private val KEY_GAPLESS_PLAYBACK = booleanPreferencesKey("gapless_playback_enabled")
+        private val KEY_SHAKE_TO_SKIP = booleanPreferencesKey("shake_to_skip_enabled")
+        private val KEY_SHAKE_SENSITIVITY = intPreferencesKey("shake_sensitivity")
     }
 }

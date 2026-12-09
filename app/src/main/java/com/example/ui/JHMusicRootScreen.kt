@@ -101,10 +101,13 @@ import com.example.ui.components.CustomLyricsEditorSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
+import com.example.ui.components.JHWrappedSheet
 import com.example.ui.components.LocalGlassUiEnabled
+import com.example.ui.components.LyricsQuoteCardSheet
 import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.PublicPlaylistDetailOverlay
 import com.example.ui.components.SleepTimerBottomSheet
+import com.example.ui.components.SongFinderSheet
 import com.example.ui.components.TrackOptionsBottomSheet
 import com.example.ui.components.shareTrack
 import com.example.ui.screens.HomeScreen
@@ -231,6 +234,9 @@ fun JHMusicRootScreen(
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val listeningSessions by viewModel.listeningSessions.collectAsStateWithLifecycle()
+    val songFinderResults by viewModel.songFinderResults.collectAsStateWithLifecycle()
+    val isSearchingSongFinder by viewModel.isSearchingSongFinder.collectAsStateWithLifecycle()
 
     val cloudFavoritesState = if (cloudViewModel != null) {
         cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
@@ -271,6 +277,9 @@ fun JHMusicRootScreen(
     var showCommuteMapPicker by remember { mutableStateOf(false) }
     var showManualLyricsSearchSheet by remember { mutableStateOf(false) }
     var showCustomLyricsEditorSheet by remember { mutableStateOf(false) }
+    var showWrappedSheet by remember { mutableStateOf(false) }
+    var showLyricsQuoteCardSheet by remember { mutableStateOf(false) }
+    var showSongFinderSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(commuteShareOpenEvent) {
         if (commuteShareOpenEvent > 0L) {
@@ -643,6 +652,11 @@ fun JHMusicRootScreen(
                                             }
                                         },
                                         onOpenPublicPlaylist = { selectedPublicPlaylist = it },
+                                        onOpenWrapped = { showWrappedSheet = true },
+                                        onOpenSongFinder = {
+                                            viewModel.clearSongFinderResults()
+                                            showSongFinderSheet = true
+                                        },
                                     )
                                 }
 
@@ -662,6 +676,10 @@ fun JHMusicRootScreen(
                                         onArtistClick = viewModel::openArtist,
                                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                                         onTrackMoreClick = { optionsTrack = it },
+                                        onOpenSongFinder = {
+                                            viewModel.clearSongFinderResults()
+                                            showSongFinderSheet = true
+                                        },
                                     )
                                 }
 
@@ -725,6 +743,7 @@ fun JHMusicRootScreen(
                                         onDismissSpotifyImport = viewModel::dismissSpotifyImport,
                                         onOpenYouTubeImport = { showYouTubeImportDialog = true },
                                         onOpenArtistOnline = viewModel::openArtist,
+                                        onOpenWrapped = { showWrappedSheet = true },
                                     )
                                 }
 
@@ -841,6 +860,10 @@ fun JHMusicRootScreen(
                                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,
                                         onSelectAudioQuality = viewModel::setAudioQuality,
+                                        onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,
+                                        onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
+                                        onToggleShakeToSkip = viewModel::setShakeToSkipEnabled,
+                                        onSelectShakeSensitivity = viewModel::setShakeSensitivity,
                                         onOpenEqualizer = { showEqualizerSheet = true },
                                         onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
                                         onOpenYouTubePlaylistImport = { showYouTubeImportDialog = true },
@@ -909,6 +932,9 @@ fun JHMusicRootScreen(
                         },
                         onOpenCustomLyricsEditor = {
                             showCustomLyricsEditorSheet = true
+                        },
+                        onOpenLyricsQuoteCard = {
+                            showLyricsQuoteCardSheet = true
                         },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenEqualizer = { showEqualizerSheet = true },
@@ -1064,7 +1090,9 @@ fun JHMusicRootScreen(
                     enter = slideInVertically(initialOffsetY = { it / 2 }),
                     exit = slideOutVertically(targetOffsetY = { it / 2 }),
                 ) {
-                    val activePublicPlaylist = selectedPublicPlaylist
+                    val activePublicPlaylist = selectedPublicPlaylist?.let { sel ->
+                        publicPlaylists.firstOrNull { it.id == sel.id } ?: sel
+                    }
                     if (activePublicPlaylist != null) {
                         PublicPlaylistDetailOverlay(
                             playlist = activePublicPlaylist,
@@ -1077,7 +1105,22 @@ fun JHMusicRootScreen(
                             onShuffleAll = { tracks -> if (tracks.isNotEmpty()) viewModel.playQueue(tracks.shuffled(), 0) },
                             onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                             onTrackMoreClick = { optionsTrack = it },
-                            onSaveToLibrary = { pl -> viewModel.savePublicPlaylistToLibrary(pl) },
+                            onToggleLike = { pl ->
+                                val cvm = cloudViewModel
+                                if (cvm == null) {
+                                    viewModel.showUserMessage("Sign in with Google to like community playlists")
+                                } else {
+                                    cvm.togglePublicPlaylistLike(pl) { liked ->
+                                        viewModel.showUserMessage(
+                                            if (liked) "Liked \"${pl.name}\"" else "Removed like from \"${pl.name}\"",
+                                        )
+                                    }
+                                }
+                            },
+                            onSaveToLibrary = { pl ->
+                                viewModel.savePublicPlaylistToLibrary(pl)
+                                cloudViewModel?.recordPublicPlaylistSave(pl)
+                            },
                         )
                     }
                 }
@@ -1301,6 +1344,43 @@ fun JHMusicRootScreen(
                     onDismiss = { showCustomLyricsEditorSheet = false },
                 )
             }
+        }
+
+        // JH Wrapped Listening Stats & Story Card Sheet
+        if (showWrappedSheet) {
+            JHWrappedSheet(
+                sessions = listeningSessions,
+                onPlayTrack = { track ->
+                    viewModel.playTrackWithRadio(track)
+                    showWrappedSheet = false
+                },
+                onMessage = viewModel::showUserMessage,
+                onDismiss = { showWrappedSheet = false },
+            )
+        }
+
+        // Lyrics Quote Card Maker Sheet
+        if (showLyricsQuoteCardSheet) {
+            val activeTrack = playbackState.currentTrack
+            if (activeTrack != null) {
+                LyricsQuoteCardSheet(
+                    track = activeTrack,
+                    lyricsState = lyricsState,
+                    onMessage = viewModel::showUserMessage,
+                    onDismiss = { showLyricsQuoteCardSheet = false },
+                )
+            }
+        }
+
+        // Mic / Hum / Lyrics Song Finder Sheet
+        if (showSongFinderSheet) {
+            SongFinderSheet(
+                results = songFinderResults,
+                isSearching = isSearchingSongFinder,
+                onSearchByLyrics = viewModel::searchSongFinderByLyrics,
+                onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+                onDismiss = { showSongFinderSheet = false },
+            )
         }
     }
 }

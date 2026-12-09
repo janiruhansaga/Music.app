@@ -1166,6 +1166,119 @@ test("Listening presence: only owner and accepted friends can read/list, strange
   );
 });
 
+// --- 13. Public Playlist Likes, Unlikes & Trending Save Counter ---
+
+test("Public playlists enforce atomic self-only likes/unlikes and +1 save increments while blocking tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 3000);
+  const plId = `pub_${ALICE_UID}_99`;
+
+  const playlist = {
+    creatorUid: ALICE_UID,
+    creatorName: "DJ Alice",
+    localPlaylistId: 99,
+    name: "Top Sinhala Acoustic",
+    publicPlaylist: true,
+    trackCount: 1,
+    tracks: [
+      {
+        trackId: "song1",
+        title: "Sanda Renu",
+        artist: "Kasun Kalhara",
+        album: "",
+        durationMs: 210000,
+        thumbnailUrl: "",
+      },
+    ],
+    likedByUids: [],
+    likesCount: 0,
+    savesCount: 0,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Alice cannot pre-inflate likesCount on create
+  await assertFails(
+    aliceDb.collection("public_playlists").doc(plId).set({
+      ...playlist,
+      likesCount: 500,
+    })
+  );
+
+  // Valid create succeeds
+  await assertSucceeds(aliceDb.collection("public_playlists").doc(plId).set(playlist));
+
+  // Bob likes Alice's playlist
+  await assertSucceeds(
+    bobDb.collection("public_playlists").doc(plId).update({
+      likedByUids: [BOB_UID],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Charlie cannot forge Bob's unlike or inflate likesCount
+  await assertFails(
+    charlieDb.collection("public_playlists").doc(plId).update({
+      likedByUids: [CHARLIE_UID],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("public_playlists").doc(plId).update({
+      likedByUids: [BOB_UID, CHARLIE_UID],
+      likesCount: 99,
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+
+  // Charlie likes cleanly (adds only self)
+  await assertSucceeds(
+    charlieDb.collection("public_playlists").doc(plId).update({
+      likedByUids: [BOB_UID, CHARLIE_UID],
+      likesCount: 2,
+      updatedAt: new Date(Date.now() - 1600),
+    })
+  );
+
+  // Bob unlikes cleanly (removes only self)
+  await assertSucceeds(
+    bobDb.collection("public_playlists").doc(plId).update({
+      likedByUids: [CHARLIE_UID],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 1400),
+    })
+  );
+
+  // Bob cannot alter playlist name while liking
+  await assertFails(
+    bobDb.collection("public_playlists").doc(plId).update({
+      name: "Hacked Playlist",
+      likedByUids: [CHARLIE_UID, BOB_UID],
+      likesCount: 2,
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+
+  // Save counter increments by exactly +1 (cannot jump by +10)
+  await assertFails(
+    bobDb.collection("public_playlists").doc(plId).update({
+      savesCount: 10,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_playlists").doc(plId).update({
+      savesCount: 1,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+});
+
+
 
 
 

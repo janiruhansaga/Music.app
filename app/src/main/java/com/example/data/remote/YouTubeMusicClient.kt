@@ -43,6 +43,7 @@ class YouTubeMusicClient @Inject constructor(
         when (filter) {
             SearchFilter.LATEST -> searchLatestUploads(trimmed)
             SearchFilter.SONGS -> searchSongsWithFreshUploads(trimmed)
+            SearchFilter.LYRICS -> searchSongsWithFreshUploads("$trimmed lyrics")
             SearchFilter.VIDEOS -> searchVideosWithFallback(trimmed)
             SearchFilter.ALBUMS,
             SearchFilter.ARTISTS,

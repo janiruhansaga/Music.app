@@ -23,7 +23,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
@@ -75,6 +77,7 @@ fun SearchScreen(
     onArtistClick: (ArtistItem) -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
+    onOpenSongFinder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -114,16 +117,33 @@ fun SearchScreen(
                 )
             },
             trailingIcon = {
-                if (searchState.query.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (searchState.query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("search_clear_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.search_clear),
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { onQueryChange("") },
+                        onClick = {
+                            keyboardController?.hide()
+                            onOpenSongFinder()
+                        },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("search_clear_button"),
+                            .testTag("search_song_finder_mic_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.search_clear),
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = stringResource(R.string.song_finder_title),
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -313,6 +333,34 @@ fun SearchScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Surface(
+                            onClick = {
+                                keyboardController?.hide()
+                                onOpenSongFinder()
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.testTag("search_empty_song_finder_card"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = "Find Song by Mic or Lyrics",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
 

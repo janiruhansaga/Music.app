@@ -98,6 +98,9 @@ data class PublicPlaylist(
     val publicPlaylist: Boolean = true,
     val trackCount: Long = 0L,
     val tracks: List<PublicPlaylistTrack> = emptyList(),
+    val likedByUids: List<String> = emptyList(),
+    val likesCount: Long = 0L,
+    val savesCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -108,6 +111,12 @@ data class PublicPlaylist(
     fun effectiveCoverUrl(): String? =
         coverUrl?.takeIf { it.isNotBlank() }
             ?: tracks.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl
+
+    fun isLikedBy(uid: String?): Boolean = !uid.isNullOrBlank() && likedByUids.contains(uid)
+
+    fun effectiveLikesCount(): Long = maxOf(likesCount, likedByUids.size.toLong())
+
+    fun trendingScore(): Long = (effectiveLikesCount() * 2L) + savesCount
 }
 
 @Keep

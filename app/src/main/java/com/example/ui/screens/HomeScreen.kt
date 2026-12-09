@@ -20,11 +20,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -97,6 +100,8 @@ fun HomeScreen(
     onPlayFriendSong: (ListeningPresence) -> Unit,
     onOpenFriendChat: (Friendship) -> Unit,
     onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
+    onOpenWrapped: () -> Unit = {},
+    onOpenSongFinder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val glassEnabled = LocalGlassUiEnabled.current
@@ -193,6 +198,21 @@ fun HomeScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilledTonalIconButton(
+                                onClick = onOpenWrapped,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.45f),
+                                    contentColor = Color(0xFF86EFAC),
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_wrapped_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BarChart,
+                                    contentDescription = stringResource(R.string.jh_wrapped_title),
+                                )
+                            }
+                            FilledTonalIconButton(
                                 onClick = onOpenCommuteAlarm,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = if (commuteAlarmState.isActive) {
@@ -285,7 +305,24 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            FilledTonalIconButton(
+                                onClick = onOpenSongFinder,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("home_song_finder_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = stringResource(R.string.song_finder_title),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -504,9 +541,10 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.testTag("home_public_playlists_row"),
                 ) {
-                    items(publicPlaylists.take(15), key = { "home_pub_pl_${it.id}" }) { playlist ->
+                    itemsIndexed(publicPlaylists.take(15), key = { _, it -> "home_pub_pl_${it.id}" }) { idx, playlist ->
                         PublicPlaylistSquareCard(
                             playlist = playlist,
+                            rankBadge = if (idx < 3) idx + 1 else null,
                             onClick = { onOpenPublicPlaylist(playlist) },
                         )
                     }
