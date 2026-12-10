@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,7 @@ import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.LyricsQuoteCardSheet
 import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.PublicPlaylistDetailOverlay
+import com.example.ui.components.SantaSleighIntroOverlay
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.SongFinderSheet
 import com.example.ui.components.TrackOptionsBottomSheet
@@ -270,6 +272,7 @@ fun JHMusicRootScreen(
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var hasPlayedSantaIntro by rememberSaveable { mutableStateOf(false) }
     var snowPreviewTrigger by remember { mutableIntStateOf(0) }
     var liveSnowfallScale by remember(userPreferences.snowfallScale) {
         mutableFloatStateOf(userPreferences.snowfallScale)
@@ -1161,6 +1164,13 @@ fun JHMusicRootScreen(
                     periodicBurstMs = 6_000L,
                     fadeOutDurationMs = 900,
                 )
+
+                // App-open Santa & galloping reindeer sleigh flying smoothly across the middle
+                if (!hasPlayedSantaIntro) {
+                    SantaSleighIntroOverlay(
+                        onFinished = { hasPlayedSantaIntro = true },
+                    )
+                }
             }
         }
 
