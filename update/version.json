@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 19,
-  "latestVersionName": "1.5.9",
-  "releaseNotes": "JH Music v1.5.9 — New Snowfall Effect Customization in Settings! Turn snowfall ON/OFF anytime, choose On App Open, Always On, or Periodic schedule with custom repeat interval (10s to 5 min), and adjust snowflake size (scale) with live preview.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.5.9/JH-Music-v1.5.9.apk"
+  "latestVersionCode": 20,
+  "latestVersionName": "1.6.0",
+  "releaseNotes": "JH Music v1.6.0 — Festive App-Open Snowman Animation! A cheerful snowman hops in when you open JH Music, waves hello, and dashes across the screen leaving a snow trail. Plus full Snowfall Effect customization in Settings (ON/OFF, On App Open / Always On / Periodic interval & live snowflake size scale).",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.6.0/JH-Music-v1.6.0.apk"
 }
