@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    JH Music Network Security Policy:
+    - Enforces HTTPS-only traffic across all connections (cleartextTrafficPermitted="false").
+    - Trusts ONLY pre-installed Android system root CAs in production so user-installed
+      MitM proxy certificates (Charles, Burp, mitmproxy, Fiddler) are rejected by the OS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

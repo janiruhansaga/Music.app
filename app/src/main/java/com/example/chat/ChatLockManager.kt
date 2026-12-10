@@ -1,6 +1,7 @@
 package com.example.chat
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -12,17 +13,20 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.fragment.app.FragmentActivity
+import com.example.security.SecureStorageFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-private val Context.chatLockDataStore: DataStore<Preferences> by preferencesDataStore(name = "jh_chat_lock_prefs")
+// Legacy plaintext DataStore kept solely for one-time automatic migration into Keystore EncryptedSharedPreferences
+private val Context.legacyChatLockDataStore: DataStore<Preferences> by preferencesDataStore(name = "jh_chat_lock_prefs")
 
 data class ChatLockConfig(
     val hasPasscode: Boolean = false,
@@ -31,38 +35,96 @@ data class ChatLockConfig(
 )
 
 /**
- * Manages the Secure Chat vault passcode (salted PBKDF2WithHmacSHA256 hash in DataStore;
- * never stores plaintext passcodes), Android BiometricPrompt (Fingerprint / Face Unlock),
- * and lock-screen notification privacy preferences.
+ * Manages the Secure Chat vault passcode (salted PBKDF2WithHmacSHA256 hash stored inside
+ * Android Keystore-backed EncryptedSharedPreferences; never stores plaintext passcodes),
+ * Android BiometricPrompt (Fingerprint / Face Unlock), and lock-screen notification privacy.
  */
 class ChatLockManager(private val appContext: Context) {
 
     private companion object {
-        val KEY_PASSCODE_HASH = stringPreferencesKey("chat_passcode_hash")
-        val KEY_PASSCODE_SALT = stringPreferencesKey("chat_passcode_salt")
-        val KEY_BIOMETRIC_ENABLED = booleanPreferencesKey("chat_biometric_enabled")
-        val KEY_HIDE_NOTIF_PREVIEW = booleanPreferencesKey("chat_hide_notif_preview")
+        const val ENCRYPTED_PREFS_NAME = "jh_chat_lock_vault_enc"
+        const val KEY_HASH = "chat_passcode_hash"
+        const val KEY_SALT = "chat_passcode_salt"
+        const val KEY_BIOMETRIC = "chat_biometric_enabled"
+        const val KEY_HIDE_PREVIEW = "chat_hide_notif_preview"
+        const val KEY_MIGRATED_FROM_DS = "migrated_from_legacy_ds"
+
+        val LEGACY_KEY_HASH = stringPreferencesKey("chat_passcode_hash")
+        val LEGACY_KEY_SALT = stringPreferencesKey("chat_passcode_salt")
+        val LEGACY_KEY_BIOMETRIC = booleanPreferencesKey("chat_biometric_enabled")
+        val LEGACY_KEY_HIDE_PREVIEW = booleanPreferencesKey("chat_hide_notif_preview")
+
         const val PBKDF2_ITERATIONS = 100_000
         const val PBKDF2_KEY_LENGTH_BITS = 256
     }
 
-    val configFlow: Flow<ChatLockConfig> = appContext.chatLockDataStore.data.map { prefs ->
-        ChatLockConfig(
-            hasPasscode = !prefs[KEY_PASSCODE_HASH].isNullOrBlank() && !prefs[KEY_PASSCODE_SALT].isNullOrBlank(),
-            biometricEnabled = prefs[KEY_BIOMETRIC_ENABLED] ?: false,
-            hideNotificationPreview = prefs[KEY_HIDE_NOTIF_PREVIEW] ?: false,
+    private val encryptedPrefs: SharedPreferences by lazy {
+        SecureStorageFactory.createEncryptedPrefs(appContext, ENCRYPTED_PREFS_NAME)
+    }
+
+    private val _configFlow = MutableStateFlow(readConfigSnapshot())
+    val configFlow: Flow<ChatLockConfig> = _configFlow.asStateFlow()
+
+    private fun readConfigSnapshot(): ChatLockConfig {
+        val hash = encryptedPrefs.getString(KEY_HASH, null)
+        val salt = encryptedPrefs.getString(KEY_SALT, null)
+        return ChatLockConfig(
+            hasPasscode = !hash.isNullOrBlank() && !salt.isNullOrBlank(),
+            biometricEnabled = encryptedPrefs.getBoolean(KEY_BIOMETRIC, false),
+            hideNotificationPreview = encryptedPrefs.getBoolean(KEY_HIDE_PREVIEW, false),
         )
     }
 
+    private fun refreshFlow() {
+        _configFlow.value = readConfigSnapshot()
+    }
+
+    private suspend fun ensureMigratedFromLegacyDataStore() {
+        if (encryptedPrefs.getBoolean(KEY_MIGRATED_FROM_DS, false)) return
+        withContext(Dispatchers.IO) {
+            if (encryptedPrefs.getBoolean(KEY_MIGRATED_FROM_DS, false)) return@withContext
+            runCatching {
+                val legacy = appContext.legacyChatLockDataStore.data.first()
+                val legacyHash = legacy[LEGACY_KEY_HASH]
+                val legacySalt = legacy[LEGACY_KEY_SALT]
+                val legacyBio = legacy[LEGACY_KEY_BIOMETRIC] ?: false
+                val legacyHide = legacy[LEGACY_KEY_HIDE_PREVIEW] ?: false
+
+                encryptedPrefs.edit().apply {
+                    if (!legacyHash.isNullOrBlank() && !legacySalt.isNullOrBlank() &&
+                        encryptedPrefs.getString(KEY_HASH, null).isNullOrBlank()
+                    ) {
+                        putString(KEY_HASH, legacyHash)
+                        putString(KEY_SALT, legacySalt)
+                        putBoolean(KEY_BIOMETRIC, legacyBio)
+                    }
+                    if (legacyHide) {
+                        putBoolean(KEY_HIDE_PREVIEW, true)
+                    }
+                    putBoolean(KEY_MIGRATED_FROM_DS, true)
+                }.apply()
+
+                // Wipe migrated credentials out of the legacy unencrypted DataStore
+                if (!legacyHash.isNullOrBlank() || !legacySalt.isNullOrBlank()) {
+                    appContext.legacyChatLockDataStore.edit { it.clear() }
+                }
+            }
+            refreshFlow()
+        }
+    }
+
     suspend fun shouldHideNotificationPreview(): Boolean {
+        ensureMigratedFromLegacyDataStore()
         return runCatching {
-            appContext.chatLockDataStore.data.first()[KEY_HIDE_NOTIF_PREVIEW] ?: false
+            encryptedPrefs.getBoolean(KEY_HIDE_PREVIEW, false)
         }.getOrDefault(false)
     }
 
     suspend fun setHideNotificationPreview(hide: Boolean) {
-        appContext.chatLockDataStore.edit { prefs ->
-            prefs[KEY_HIDE_NOTIF_PREVIEW] = hide
+        ensureMigratedFromLegacyDataStore()
+        withContext(Dispatchers.IO) {
+            encryptedPrefs.edit().putBoolean(KEY_HIDE_PREVIEW, hide).apply()
+            refreshFlow()
         }
     }
 
@@ -75,6 +137,7 @@ class ChatLockManager(private val appContext: Context) {
     }
 
     suspend fun savePasscode(passcode: String, enableBiometric: Boolean): Result<Unit> {
+        ensureMigratedFromLegacyDataStore()
         val trimmed = passcode.trim()
         if (trimmed.length < 4 || trimmed.length > 32) {
             return Result.failure(IllegalArgumentException("Password / PIN must be 4 to 32 characters."))
@@ -83,23 +146,25 @@ class ChatLockManager(private val appContext: Context) {
             runCatching {
                 val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
                 val hash = deriveHash(trimmed, salt)
-                appContext.chatLockDataStore.edit { prefs ->
-                    prefs[KEY_PASSCODE_SALT] = Base64.encodeToString(salt, Base64.NO_WRAP)
-                    prefs[KEY_PASSCODE_HASH] = Base64.encodeToString(hash, Base64.NO_WRAP)
-                    prefs[KEY_BIOMETRIC_ENABLED] = enableBiometric && isBiometricAvailable()
-                }
+                encryptedPrefs.edit()
+                    .putString(KEY_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+                    .putString(KEY_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+                    .putBoolean(KEY_BIOMETRIC, enableBiometric && isBiometricAvailable())
+                    .putBoolean(KEY_MIGRATED_FROM_DS, true)
+                    .apply()
+                refreshFlow()
                 Unit
             }
         }
     }
 
     suspend fun verifyPasscode(candidate: String): Boolean {
+        ensureMigratedFromLegacyDataStore()
         val trimmed = candidate.trim()
         if (trimmed.isEmpty()) return false
         return withContext(Dispatchers.Default) {
-            val prefs = appContext.chatLockDataStore.data.first()
-            val storedHashB64 = prefs[KEY_PASSCODE_HASH] ?: return@withContext false
-            val storedSaltB64 = prefs[KEY_PASSCODE_SALT] ?: return@withContext false
+            val storedHashB64 = encryptedPrefs.getString(KEY_HASH, null) ?: return@withContext false
+            val storedSaltB64 = encryptedPrefs.getString(KEY_SALT, null) ?: return@withContext false
             val salt = runCatching { Base64.decode(storedSaltB64, Base64.NO_WRAP) }.getOrNull()
                 ?: return@withContext false
             val expectedHash = runCatching { Base64.decode(storedHashB64, Base64.NO_WRAP) }.getOrNull()
@@ -110,9 +175,11 @@ class ChatLockManager(private val appContext: Context) {
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
+        ensureMigratedFromLegacyDataStore()
         val allowed = enabled && isBiometricAvailable()
-        appContext.chatLockDataStore.edit { prefs ->
-            prefs[KEY_BIOMETRIC_ENABLED] = allowed
+        withContext(Dispatchers.IO) {
+            encryptedPrefs.edit().putBoolean(KEY_BIOMETRIC, allowed).apply()
+            refreshFlow()
         }
     }
 
@@ -166,7 +233,6 @@ class ChatLockManager(private val appContext: Context) {
             val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             skf.generateSecret(spec).encoded
         } catch (_: Exception) {
-            // Fallback for older crypto providers: salted SHA-256 iterated
             val digest = MessageDigest.getInstance("SHA-256")
             var current = salt + passcode.toByteArray(Charsets.UTF_8)
             repeat(10_000) {

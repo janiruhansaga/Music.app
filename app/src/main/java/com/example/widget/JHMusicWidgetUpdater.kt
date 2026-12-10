@@ -19,6 +19,7 @@ import coil.request.SuccessResult
 import com.example.MainActivity
 import com.example.R
 import com.example.domain.model.Track
+import com.example.security.SecureStorageFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,7 @@ class JHMusicWidgetUpdater @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs by lazy {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        SecureStorageFactory.createEncryptedPrefs(context, PREFS_NAME)
     }
 
     @Volatile

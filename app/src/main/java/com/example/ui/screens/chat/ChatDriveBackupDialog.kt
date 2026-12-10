@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.chat.DriveBackupUiState
+import com.example.security.SecureScreenEffect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,6 +80,7 @@ fun ChatGoogleDriveBackupDialog(
     onToggleAutoCleanRelay: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SecureScreenEffect(enabled = true)
     var encryptionPassphrase by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 

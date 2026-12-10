@@ -233,4 +233,9 @@
     <string name="settings_snowfall_mode_label">Snowfall Schedule</string>
     <string name="settings_snowfall_interval_label">Repeat Interval (Gap Between Snowfalls)</string>
     <string name="settings_snowfall_scale_label">Snowflake Size (Scale)</string>
+
+    <!-- Security & Protection Settings -->
+    <string name="settings_section_security">Security &amp; Protection</string>
+    <string name="settings_screen_protection_title">Block Screenshots App-Wide</string>
+    <string name="settings_screen_protection_subtitle">Apply FLAG_SECURE everywhere (Private Chat, PIN Lock &amp; View-Once photos are always protected)</string>
 </resources>

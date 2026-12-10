@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.example.chat.ChatLockConfig
 import com.example.chat.ChatLockManager
+import com.example.security.SecureScreenEffect
 import com.example.ui.components.AdaptiveGlassCard
 
 internal fun Context.findFragmentActivity(): FragmentActivity? {
@@ -190,6 +191,7 @@ fun ChatLockScreen(
     onBiometricError: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
+    SecureScreenEffect(enabled = true)
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
 

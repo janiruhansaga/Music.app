@@ -126,11 +126,12 @@ private object NativeMapTileCache {
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
+        com.example.security.SecureNetworkConfig.applyHardening(
+            OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true),
+        ).build()
     }
 
     fun get(key: String): ImageBitmap? = cache.get(key)

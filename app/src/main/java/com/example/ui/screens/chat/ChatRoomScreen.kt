@@ -108,6 +108,7 @@ import com.example.chat.ChatRoom
 import com.example.chat.ChatUser
 import com.example.chat.Friendship
 import com.example.data.cloud.ListeningPresence
+import com.example.security.SecureScreenEffect
 import java.util.Locale
 
 private val WaCanvasDark = Color(0xFF0B141A)
@@ -157,6 +158,7 @@ fun ChatRoomScreen(
     onLeaveRoom: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    SecureScreenEffect(enabled = true)
 
     val currentUserId = currentUser.userId
     val context = LocalContext.current

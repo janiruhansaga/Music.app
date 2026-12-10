@@ -21,6 +21,8 @@ import com.example.data.local.SongDao
 import com.example.data.lyrics.LrcLibApi
 import com.example.data.remote.NewPipeStreamExtractor
 import com.example.player.JHMusicDataSourceFactory
+import com.example.security.SecureEndpointVault
+import com.example.security.SecureNetworkConfig
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import dagger.Module
@@ -43,13 +45,14 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
-        return OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        return SecureNetworkConfig.applyHardening(
+            OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true),
+        ).build()
     }
 
     @Provides
@@ -67,7 +70,7 @@ object NetworkModule {
         moshi: Moshi,
     ): LrcLibApi {
         return Retrofit.Builder()
-            .baseUrl("https://lrclib.net/")
+            .baseUrl(SecureEndpointVault.lrclibBaseUrl)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()

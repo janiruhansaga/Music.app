@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 21,
-  "latestVersionName": "1.6.1",
-  "releaseNotes": "JH Music v1.6.1 — Magical App-Open Santa & Galloping Reindeer Animation! Watch Rudolph and his galloping reindeer team pull waving Santa's glowing sleigh across the screen with a golden stardust trail when you open JH Music. Plus full Snowfall Effect customization in Settings.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.6.1/JH-Music-v1.6.1.apk"
+  "latestVersionCode": 22,
+  "latestVersionName": "1.6.2",
+  "releaseNotes": "JH Music v1.6.2 — Major Security Update! Added Android Keystore AES-256 encrypted local storage, strict HTTPS-only & SSL Certificate Pinning, R8 code obfuscation, backup extraction blocking, runtime root/hook/anti-tampering protection, automatic screenshot blocking (FLAG_SECURE) for Private Chat, PIN Lock & Drive Backup, plus a new Security & Protection dashboard in Settings.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.6.2/JH-Music-v1.6.2.apk"
 }

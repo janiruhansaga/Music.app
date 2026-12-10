@@ -14,6 +14,7 @@ import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.security.SecureStorageFactory
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -49,7 +50,9 @@ class ChatNotificationMonitor @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lockManager = ChatLockManager(appContext)
-    private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    private val prefs by lazy {
+        SecureStorageFactory.createEncryptedPrefs(appContext, PREFS_NAME)
+    }
 
     private var roomsListener: ListenerRegistration? = null
     private var attachedUid: String? = null

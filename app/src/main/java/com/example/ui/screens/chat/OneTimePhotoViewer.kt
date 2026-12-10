@@ -1,7 +1,6 @@
 package com.example.ui.screens.chat
 
 import android.graphics.Bitmap
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,23 +28,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.chat.ChatMediaHelper
 import com.example.chat.ChatMessage
+import com.example.security.SecureScreenEffect
 
 /**
  * Full-screen View-Once photo viewer hardened with Android `WindowManager.LayoutParams.FLAG_SECURE`
@@ -59,16 +56,8 @@ fun OneTimePhotoViewer(
 ) {
     BackHandler(onBack = onCloseAndConsume)
 
-    val context = LocalContext.current
-    val activity = remember(context) { context.findFragmentActivity() }
-
-    // Enforce OS-level screenshot & screen-recording block while View-Once photo is open
-    DisposableEffect(activity) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    // Enforce reference-counted OS-level screenshot & screen-recording block while View-Once photo is open
+    SecureScreenEffect(enabled = true)
 
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = message.mediaBase64) {
         value = ChatMediaHelper.decodeBase64Bitmap(message.mediaBase64)

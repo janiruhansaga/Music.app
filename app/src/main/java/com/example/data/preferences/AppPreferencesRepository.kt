@@ -47,6 +47,7 @@ data class UserPreferences(
     val snowfallMode: SnowfallMode = SnowfallMode.ON_OPEN,
     val snowfallIntervalSeconds: Int = 30,
     val snowfallScale: Float = 1.0f,
+    val appWideScreenProtection: Boolean = false,
 )
 
 @Singleton
@@ -76,6 +77,7 @@ class AppPreferencesRepository @Inject constructor(
                 ?: SnowfallMode.ON_OPEN,
             snowfallIntervalSeconds = (prefs[KEY_SNOWFALL_INTERVAL_SECONDS] ?: 30).coerceIn(10, 600),
             snowfallScale = (prefs[KEY_SNOWFALL_SCALE] ?: 1.0f).coerceIn(0.5f, 2.2f),
+            appWideScreenProtection = prefs[KEY_APP_WIDE_SCREEN_PROTECTION] ?: false,
         )
     }
 
@@ -155,6 +157,10 @@ class AppPreferencesRepository @Inject constructor(
         context.jhMusicDataStore.edit { it[KEY_SNOWFALL_SCALE] = scale.coerceIn(0.5f, 2.2f) }
     }
 
+    suspend fun setAppWideScreenProtection(enabled: Boolean) {
+        context.jhMusicDataStore.edit { it[KEY_APP_WIDE_SCREEN_PROTECTION] = enabled }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -175,5 +181,6 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_SNOWFALL_MODE = stringPreferencesKey("snowfall_mode")
         private val KEY_SNOWFALL_INTERVAL_SECONDS = intPreferencesKey("snowfall_interval_seconds")
         private val KEY_SNOWFALL_SCALE = floatPreferencesKey("snowfall_scale")
+        private val KEY_APP_WIDE_SCREEN_PROTECTION = booleanPreferencesKey("app_wide_screen_protection")
     }
 }

@@ -887,6 +887,8 @@ fun JHMusicRootScreen(
                                             liveSnowfallScale = scale
                                             viewModel.setSnowfallScale(scale)
                                         },
+                                        securityReport = viewModel.securityReport,
+                                        onToggleAppWideScreenProtection = viewModel::setAppWideScreenProtection,
                                         onSelectAudioQuality = viewModel::setAudioQuality,
                                         onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,
                                         onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,

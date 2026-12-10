@@ -35,6 +35,8 @@ import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import com.example.player.SpatialAudioState
 import com.example.player.SpatialReverbAudioProcessor
+import com.example.security.SecurityIntegrityManager
+import com.example.security.SecurityIntegrityReport
 import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -123,7 +125,11 @@ class MainViewModel @Inject constructor(
     private val preferencesRepository: AppPreferencesRepository,
     private val appUpdateChecker: AppUpdateChecker,
     private val widgetUpdater: JHMusicWidgetUpdater,
+    private val securityIntegrityManager: SecurityIntegrityManager,
 ) : ViewModel() {
+
+    val securityReport: SecurityIntegrityReport
+        get() = securityIntegrityManager.cachedReport
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
@@ -728,6 +734,16 @@ class MainViewModel @Inject constructor(
     fun setSnowfallScale(scale: Float) {
         viewModelScope.launch {
             preferencesRepository.setSnowfallScale(scale)
+        }
+    }
+
+    fun setAppWideScreenProtection(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAppWideScreenProtection(enabled)
+            showMessage(
+                if (enabled) "App-wide screenshot protection (FLAG_SECURE) enabled"
+                else "App-wide screenshot block off (Private Chat stays protected)",
+            )
         }
     }
 

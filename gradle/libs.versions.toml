@@ -50,10 +50,12 @@ palette = "1.0.0"
 newpipeExtractor = "v0.27.1"
 desugarJdkLibs = "2.1.4"
 biometric = "1.1.0"
+securityCrypto = "1.1.0"
 
 
 [libraries]
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
+androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
@@ -85,6 +87,7 @@ import com.example.data.preferences.SnowfallMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.update.UpdateCheckResult
 import com.example.player.AudioEffectsState
+import com.example.security.SecurityIntegrityReport
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.formatCacheSize
 import com.example.ui.components.openUrlInBrowser
@@ -117,6 +120,8 @@ fun SettingsScreen(
     onSelectSnowfallIntervalSeconds: (Int) -> Unit = {},
     onPreviewSnowfallScale: (Float) -> Unit = {},
     onCommitSnowfallScale: (Float) -> Unit = {},
+    securityReport: SecurityIntegrityReport? = null,
+    onToggleAppWideScreenProtection: (Boolean) -> Unit = {},
     onSelectAudioQuality: (AudioQuality) -> Unit,
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -1043,7 +1048,104 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. In-App Update Checker Section
+            // 4. Security & Integrity Protection Section
+            item(key = "security_section") {
+                SettingsSectionCard(title = stringResource(R.string.settings_section_security)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenshotMonitor,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_screen_protection_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_screen_protection_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = preferences.appWideScreenProtection,
+                            onCheckedChange = onToggleAppWideScreenProtection,
+                            modifier = Modifier.testTag("settings_screen_protection_switch"),
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Active Runtime Protections",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
+                    SecurityStatusRow(
+                        label = "Keystore AES-256 Encrypted Storage",
+                        status = "Active",
+                        isSafe = true,
+                    )
+                    SecurityStatusRow(
+                        label = "HTTPS-Only & SSL Certificate Pinning",
+                        status = "Active",
+                        isSafe = true,
+                    )
+                    SecurityStatusRow(
+                        label = "R8 Obfuscation & Backup Block",
+                        status = "Hardened",
+                        isSafe = true,
+                    )
+                    if (securityReport != null) {
+                        SecurityStatusRow(
+                            label = "Device Root Check",
+                            status = if (securityReport.isRooted) "Root Detected" else "Clean",
+                            isSafe = !securityReport.isRooted,
+                        )
+                        SecurityStatusRow(
+                            label = "Environment Check",
+                            status = if (securityReport.isEmulator) "Emulator" else "Physical Device",
+                            isSafe = !securityReport.isEmulator,
+                        )
+                        SecurityStatusRow(
+                            label = "APK Signature & Hook Integrity",
+                            status = if (securityReport.isTampered || securityReport.isHookOrDebuggerDetected) {
+                                "Alert"
+                            } else {
+                                "Verified"
+                            },
+                            isSafe = !securityReport.isTampered && !securityReport.isHookOrDebuggerDetected,
+                        )
+                    }
+                }
+            }
+
+            // 5. In-App Update Checker Section
             item(key = "updates_section") {
                 SettingsSectionCard(title = stringResource(R.string.settings_section_updates)) {
                     Row(
@@ -1204,5 +1306,36 @@ private fun formatSnowfallInterval(seconds: Int): String {
         seconds >= 60 && seconds % 60 == 0 -> "${seconds / 60} min"
         seconds > 60 -> "${seconds / 60}m ${seconds % 60}s"
         else -> "${seconds}s"
+    }
+}
+
+@Composable
+private fun SecurityStatusRow(
+    label: String,
+    status: String,
+    isSafe: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = status,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = if (isSafe) EmeraldSuccess else MaterialTheme.colorScheme.error,
+        )
     }
 }

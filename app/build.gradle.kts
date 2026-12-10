@@ -18,12 +18,24 @@ android {
     applicationId = "com.aistudio.hidaramusic.vqmtxr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "1.6.1"
+    versionCode = 22
+    versionName = "1.6.2"
 
     val builtInUpdateFeed = (System.getenv("UPDATE_FEED_URL")
       ?: "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json").replace("\"", "")
+    val lrclibBaseUrl = (System.getenv("LRCLIB_BASE_URL")
+      ?: "https://lrclib.net/").replace("\"", "")
+    val driveFilesEndpoint = (System.getenv("DRIVE_FILES_ENDPOINT")
+      ?: "https://www.googleapis.com/drive/v3/files").replace("\"", "")
+    val driveUploadEndpoint = (System.getenv("DRIVE_UPLOAD_ENDPOINT")
+      ?: "https://www.googleapis.com/upload/drive/v3/files").replace("\"", "")
+    val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "").replace("\"", "").trim()
+
     buildConfigField("String", "UPDATE_FEED_URL", "\"$builtInUpdateFeed\"")
+    buildConfigField("String", "LRCLIB_BASE_URL", "\"$lrclibBaseUrl\"")
+    buildConfigField("String", "DRIVE_FILES_ENDPOINT", "\"$driveFilesEndpoint\"")
+    buildConfigField("String", "DRIVE_UPLOAD_ENDPOINT", "\"$driveUploadEndpoint\"")
+    buildConfigField("String", "RELEASE_SIGNING_CERT_SHA256", "\"$releaseCertSha256\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -49,7 +61,9 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      isDebuggable = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -160,8 +174,9 @@ dependencies {
   // Location tracking for Bus/Train Stop Alarm
   implementation(libs.play.services.location)
 
-  // Biometric vault lock (Fingerprint / Face Unlock) for Secure Chat
+  // Biometric vault lock & Android Keystore EncryptedSharedPreferences
   implementation(libs.androidx.biometric)
+  implementation(libs.androidx.security.crypto)
 
   // Unused dependencies kept commented for APK size optimization:
   // implementation(libs.firebase.ai)

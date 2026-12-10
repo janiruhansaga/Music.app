@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.security.SecureEndpointVault
+import com.example.security.SecureNetworkConfig
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -75,15 +77,16 @@ class GoogleDriveChatBackupManager(
 ) {
     private companion object {
         const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
-        const val DRIVE_FILES_API = "https://www.googleapis.com/drive/v3/files"
-        const val DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
+        val DRIVE_FILES_API: String get() = SecureEndpointVault.driveFilesEndpoint
+        val DRIVE_UPLOAD_API: String get() = SecureEndpointVault.driveUploadEndpoint
     }
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = SecureNetworkConfig.applyHardening(
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS),
+    ).build()
 
     private fun keyConnected(uid: String) = booleanPreferencesKey("drive_connected_$uid")
     private fun keyAutoBackup(uid: String) = booleanPreferencesKey("drive_auto_backup_$uid")

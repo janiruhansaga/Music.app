@@ -2,6 +2,7 @@ package com.example.data.update
 
 import androidx.compose.runtime.Immutable
 import com.example.BuildConfig
+import com.example.security.SecureEndpointVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -42,12 +43,12 @@ sealed interface UpdateCheckResult {
 class AppUpdateChecker @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
-    suspend fun checkForUpdate(feedInput: String = BuildConfig.UPDATE_FEED_URL): UpdateCheckResult =
+    suspend fun checkForUpdate(feedInput: String = SecureEndpointVault.updateFeedUrl): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val candidates = buildList {
                 // 1. Prefer live GitHub Releases API first so users only see updates once the APK is uploaded (zero 404s)
                 add("janiruhansaga/Music.app")
-                val primary = feedInput.trim().ifBlank { BuildConfig.UPDATE_FEED_URL.trim() }
+                val primary = feedInput.trim().ifBlank { SecureEndpointVault.updateFeedUrl }
                 if (primary.isNotBlank() && primary !in this) add(primary)
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
                     if (src !in this) add(src)
@@ -81,12 +82,17 @@ class AppUpdateChecker @Inject constructor(
         return if (githubRepo != null && !cleanInput.endsWith(".json", ignoreCase = true)) {
             fetchFromGitHubReleases(githubRepo.first, githubRepo.second)
         } else {
-            val url = if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
+            val normalized = if (cleanInput.startsWith("https://", ignoreCase = true)) {
                 cleanInput
+            } else if (cleanInput.startsWith("http://", ignoreCase = true)) {
+                throw SecurityException("Cleartext HTTP update feeds are blocked. Use HTTPS.")
             } else {
                 "https://$cleanInput"
             }
-            fetchFromVersionJson(url)
+            if (!SecureEndpointVault.isSafeHttpsUrl(normalized)) {
+                throw SecurityException("Rejected unsafe update feed URL.")
+            }
+            fetchFromVersionJson(normalized)
         }
     }
 
@@ -114,11 +120,15 @@ class AppUpdateChecker @Inject constructor(
             val isNewer = latestCode > BuildConfig.VERSION_CODE ||
                 compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
 
-            // Prevent 404 download pages if version.json was pushed before the GitHub Release APK finished uploading
-            val verifiedUrl = if (isNewer && !isUrlReachable(rawDownloadUrl)) {
-                ""
-            } else {
+            // Enforce HTTPS-only download links and verify reachability before showing update popup
+            val verifiedUrl = if (
+                isNewer &&
+                SecureEndpointVault.isSafeHttpsUrl(rawDownloadUrl) &&
+                isUrlReachable(rawDownloadUrl)
+            ) {
                 rawDownloadUrl
+            } else {
+                ""
             }
 
             return AppUpdateInfo(

@@ -1,21 +1,125 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# ==============================================================================
+# JH Music — Production R8 / ProGuard Obfuscation & Shrinking Rules
+# ==============================================================================
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Repackage obfuscated classes into a flat package and strip original source names
+-repackageclasses 'o'
+-allowaccessmodification
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve runtime annotations, generic signatures, and Kotlin metadata needed by DI/JSON/Room
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations,Signature,InnerClasses,EnclosingMethod,AnnotationDefault
+-keep class kotlin.Metadata { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Strip verbose debug/info logs in release builds so internal traces cannot leak via logcat
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
+# ==============================================================================
+# Kotlinx Serialization (Navigation Compose @Serializable routes & JSON models)
+# ==============================================================================
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.example.**$$serializer { *; }
+-keepclassmembers class com.example.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# ==============================================================================
+# Moshi & Retrofit & OkHttp
+# ==============================================================================
+-keepclassmembers class * {
+    @com.squareup.moshi.FromJson <methods>;
+    @com.squareup.moshi.ToJson <methods>;
+}
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class com.example.data.lyrics.** { *; }
+-dontwarn okio.**
+-dontwarn okhttp3.**
+-dontwarn retrofit2.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# ==============================================================================
+# Room Database Entities, DAOs & Generated Implementations
+# ==============================================================================
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class com.example.data.local.** { *; }
+-keep class com.example.chat.archive.** { *; }
+
+# ==============================================================================
+# Firebase Firestore / Auth Data Models (POJO reflection deserialization)
+# ==============================================================================
+-keep class com.example.data.cloud.** { *; }
+-keep class com.example.chat.** { *; }
+-keepclassmembers class com.example.data.cloud.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.example.chat.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+
+# ==============================================================================
+# Dagger / Hilt Dependency Injection
+# ==============================================================================
+-keep class dagger.hilt.** { *; }
+-keep class javax.inject.** { *; }
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# ==============================================================================
+# Media3 / ExoPlayer & Home Screen AppWidgetProvider
+# ==============================================================================
+-keep class androidx.media3.** { *; }
+-keep class com.example.player.JHMusicPlaybackService { *; }
+-keep class com.example.player.JHMusicDownloadService { *; }
+-keep class com.example.widget.JHMusicWidgetProvider { *; }
+-keep class com.example.commute.CommuteAlarmService { *; }
+-dontwarn androidx.media3.**
+
+# ==============================================================================
+# NewPipe Extractor & Mozilla Rhino JS Engine (YouTube Stream Signature Solving)
+# ==============================================================================
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.** { *; }
+-dontwarn org.schabi.newpipe.extractor.**
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.jsoup.**
+-dontwarn com.grack.nanojson.**
+
+# ==============================================================================
+# AndroidX Security Crypto (Tink / EncryptedSharedPreferences) & Biometric
+# ==============================================================================
+-keep class androidx.security.crypto.** { *; }
+-keep class com.google.crypto.tink.** { *; }
+-dontwarn com.google.crypto.tink.**
+-keep class androidx.biometric.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }

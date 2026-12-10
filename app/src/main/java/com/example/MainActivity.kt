@@ -20,6 +20,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.chat.ChatNotificationMonitor
 import com.example.commute.CommuteAlarmManager
 import com.example.data.preferences.AppPreferencesRepository
+import com.example.security.SecureScreenEffect
+import com.example.security.SecurityIntegrityManager
+import com.example.security.SecurityTamperBlockingScreen
 import com.example.ui.JHMusicRootScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
@@ -43,20 +46,33 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var chatNotificationMonitor: ChatNotificationMonitor
 
+    @Inject
+    lateinit var securityIntegrityManager: SecurityIntegrityManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        chatNotificationMonitor.ensureStarted()
-        handleIncomingIntents(intent)
+        val securityReport = securityIntegrityManager.cachedReport
+        if (!securityReport.shouldBlockInRelease) {
+            chatNotificationMonitor.ensureStarted()
+            handleIncomingIntents(intent)
+        }
         setContent {
             JHMusicTheme(darkTheme = true) {
-                JHMusicAppGate(
-                    preferencesRepository = preferencesRepository,
-                    chatNotificationMonitor = chatNotificationMonitor,
-                )
+                if (securityReport.shouldBlockInRelease) {
+                    SecurityTamperBlockingScreen(
+                        report = securityReport,
+                        onExitApp = { finishAffinity() },
+                    )
+                } else {
+                    JHMusicAppGate(
+                        preferencesRepository = preferencesRepository,
+                        chatNotificationMonitor = chatNotificationMonitor,
+                    )
+                }
             }
         }
     }
@@ -104,6 +120,9 @@ private fun JHMusicAppGate(
     val prefs by preferencesRepository.preferences
         .collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+
+    // Optional app-wide FLAG_SECURE protection (Private Chat, PIN Lock & View-Once Photos are ALWAYS protected)
+    SecureScreenEffect(enabled = prefs?.appWideScreenProtection == true)
 
     val user = currentUser
     when {
