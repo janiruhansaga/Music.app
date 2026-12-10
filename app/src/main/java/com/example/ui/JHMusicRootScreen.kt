@@ -52,6 +52,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -268,6 +270,10 @@ fun JHMusicRootScreen(
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var snowPreviewTrigger by remember { mutableIntStateOf(0) }
+    var liveSnowfallScale by remember(userPreferences.snowfallScale) {
+        mutableFloatStateOf(userPreferences.snowfallScale)
+    }
     val coroutineScope = rememberCoroutineScope()
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var selectedPublicPlaylist by remember { mutableStateOf<PublicPlaylist?>(null) }
@@ -859,6 +865,25 @@ fun JHMusicRootScreen(
                                         },
                                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,
+                                        onToggleSnowfall = { enabled ->
+                                            viewModel.setSnowfallEnabled(enabled)
+                                            if (enabled) snowPreviewTrigger++
+                                        },
+                                        onSelectSnowfallMode = { mode ->
+                                            viewModel.setSnowfallMode(mode)
+                                            snowPreviewTrigger++
+                                        },
+                                        onSelectSnowfallIntervalSeconds = { secs ->
+                                            viewModel.setSnowfallIntervalSeconds(secs)
+                                            snowPreviewTrigger++
+                                        },
+                                        onPreviewSnowfallScale = { scale ->
+                                            liveSnowfallScale = scale
+                                        },
+                                        onCommitSnowfallScale = { scale ->
+                                            liveSnowfallScale = scale
+                                            viewModel.setSnowfallScale(scale)
+                                        },
                                         onSelectAudioQuality = viewModel::setAudioQuality,
                                         onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,
                                         onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
@@ -1125,9 +1150,15 @@ fun JHMusicRootScreen(
                     }
                 }
 
-                // App-open Christmas snowfall effect: falls for 4 seconds, then smoothly fades out
+                // Customizable festive snowfall overlay (ON/OFF, On App Open / Always / Periodic, scale)
                 ChristmasSnowOverlay(
-                    holdDurationMs = 4_000L,
+                    enabled = userPreferences.snowfallEnabled,
+                    mode = userPreferences.snowfallMode,
+                    intervalSeconds = userPreferences.snowfallIntervalSeconds,
+                    scale = liveSnowfallScale,
+                    previewTrigger = snowPreviewTrigger,
+                    holdDurationMs = 4_500L,
+                    periodicBurstMs = 6_000L,
                     fadeOutDurationMs = 900,
                 )
             }

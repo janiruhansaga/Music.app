@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,8 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.SnowfallMode
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -40,22 +42,48 @@ private data class SnowflakeParticle(
 )
 
 /**
- * Full-screen non-blocking festive snowfall overlay rendered as soon as the app launches.
- * Stays actively snowing for [holdDurationMs] (4 seconds) and then smoothly fades out over
- * [fadeOutDurationMs] before removing itself completely from composition (zero idle overhead).
+ * Full-screen non-blocking festive snowfall overlay with user-configurable behavior:
+ * - [enabled]: Completely turns snowfall on or off (zero frame loop overhead when off).
+ * - [mode]:
+ *   - [SnowfallMode.ON_OPEN]: Falls on app launch for [holdDurationMs], then fades out cleanly.
+ *   - [SnowfallMode.ALWAYS]: Falls continuously while the app is open.
+ *   - [SnowfallMode.PERIODIC]: Falls for [periodicBurstMs], fades out, pauses for [intervalSeconds],
+ *     and repeats smoothly (frame loop pauses during wait intervals for battery efficiency).
+ * - [scale]: Live multiplier (`0.5f..2.2f`) scaling flake radius, moonlit halos, and crystal stars.
+ * - [previewTrigger]: Incremented when the user adjusts snowfall settings to show an immediate burst.
  */
 @Composable
 fun ChristmasSnowOverlay(
     modifier: Modifier = Modifier,
-    holdDurationMs: Long = 4_000L,
+    enabled: Boolean = true,
+    mode: SnowfallMode = SnowfallMode.ON_OPEN,
+    intervalSeconds: Int = 30,
+    scale: Float = 1.0f,
+    previewTrigger: Int = 0,
+    holdDurationMs: Long = 4_500L,
+    periodicBurstMs: Long = 6_000L,
+    fadeInDurationMs: Int = 650,
     fadeOutDurationMs: Int = 900,
 ) {
-    var isFinished by remember { mutableStateOf(false) }
-    if (isFinished) return
+    if (!enabled) return
 
     val overlayAlpha = remember { Animatable(1f) }
-    var elapsedSeconds by remember { mutableStateOf(0f) }
+    var isSnowing by remember { mutableStateOf(true) }
+    var elapsedSeconds by remember { mutableFloatStateOf(0f) }
     var lastFrameNanos by remember { mutableLongStateOf(0L) }
+    var scaleWakeCount by remember { mutableIntStateOf(0) }
+    var lastObservedScale by remember { mutableFloatStateOf(scale) }
+
+    // If user drags the flake-size slider while snow is currently idle/hidden, wake a fresh burst
+    // without interrupting already-falling snow so the scale change previews smoothly at 60fps.
+    LaunchedEffect(scale) {
+        if (scale != lastObservedScale) {
+            lastObservedScale = scale
+            if (!isSnowing) {
+                scaleWakeCount++
+            }
+        }
+    }
 
     val particles = remember {
         val rng = Random(20261225)
@@ -92,22 +120,77 @@ fun ChristmasSnowOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        // Fade-out timer coroutine: full snow for 4 seconds, then smooth fade out & remove
-        launch {
-            delay(holdDurationMs)
-            overlayAlpha.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = fadeOutDurationMs,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
-            isFinished = true
-        }
+    // Lifecycle & schedule controller for ON_OPEN, ALWAYS, and PERIODIC modes
+    LaunchedEffect(mode, intervalSeconds, previewTrigger, scaleWakeCount) {
+        when (mode) {
+            SnowfallMode.ALWAYS -> {
+                isSnowing = true
+                if (overlayAlpha.value < 0.99f) {
+                    overlayAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = fadeInDurationMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
+            }
 
-        // Frame-synced motion loop until completely faded out
-        while (!isFinished) {
+            SnowfallMode.ON_OPEN -> {
+                isSnowing = true
+                if (overlayAlpha.value < 0.99f) {
+                    overlayAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = fadeInDurationMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
+                delay(holdDurationMs)
+                overlayAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = fadeOutDurationMs,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+                isSnowing = false
+            }
+
+            SnowfallMode.PERIODIC -> {
+                val waitDurationMs = intervalSeconds.coerceIn(10, 600) * 1_000L
+                while (true) {
+                    isSnowing = true
+                    if (overlayAlpha.value < 0.99f) {
+                        overlayAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = fadeInDurationMs,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    }
+                    delay(periodicBurstMs)
+                    overlayAlpha.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = fadeOutDurationMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                    isSnowing = false
+                    delay(waitDurationMs)
+                }
+            }
+        }
+    }
+
+    // Frame-synced motion loop: automatically pauses during idle periods for zero CPU/GPU drain
+    LaunchedEffect(isSnowing) {
+        lastFrameNanos = 0L
+        if (!isSnowing) return@LaunchedEffect
+        while (true) {
             withFrameNanos { frameNanos ->
                 if (lastFrameNanos != 0L) {
                     val dt = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
@@ -120,6 +203,8 @@ fun ChristmasSnowOverlay(
 
     val currentMasterAlpha = overlayAlpha.value
     if (currentMasterAlpha <= 0.001f) return
+
+    val clampedScale = scale.coerceIn(0.5f, 2.2f)
 
     Canvas(
         modifier = modifier
@@ -138,7 +223,8 @@ fun ChristmasSnowOverlay(
             val swayPx = sin(t * p.swayFrequency + p.phaseOffset) * p.swayAmplitudeDp.dp.toPx()
             val x = ((p.startXFraction * width + swayPx) % width + width) % width
             val y = wrappedY * height
-            val rPx = p.radiusDp.dp.toPx()
+            val scaledRadiusDp = p.radiusDp * clampedScale
+            val rPx = scaledRadiusDp.dp.toPx()
             val alpha = (p.baseAlpha * currentMasterAlpha).coerceIn(0f, 1f)
 
             // Soft moonlit snow halo for larger flakes

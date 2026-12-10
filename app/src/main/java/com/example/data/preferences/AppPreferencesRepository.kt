@@ -3,6 +3,7 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,12 @@ enum class AudioQuality(val label: String, val targetMaxKbps: Int) {
     LOW("Data Saver (~64 kbps)", 72),
     MEDIUM("Normal (~128 kbps)", 140),
     HIGH("High (Best Available)", Int.MAX_VALUE),
+}
+
+enum class SnowfallMode(val label: String) {
+    ON_OPEN("On App Open"),
+    ALWAYS("Always On"),
+    PERIODIC("Periodic"),
 }
 
 data class UserPreferences(
@@ -36,6 +43,10 @@ data class UserPreferences(
     val gaplessPlaybackEnabled: Boolean = true,
     val shakeToSkipEnabled: Boolean = false,
     val shakeSensitivity: Int = 2, // 1 = Gentle, 2 = Normal, 3 = Firm
+    val snowfallEnabled: Boolean = true,
+    val snowfallMode: SnowfallMode = SnowfallMode.ON_OPEN,
+    val snowfallIntervalSeconds: Int = 30,
+    val snowfallScale: Float = 1.0f,
 )
 
 @Singleton
@@ -60,6 +71,11 @@ class AppPreferencesRepository @Inject constructor(
             gaplessPlaybackEnabled = prefs[KEY_GAPLESS_PLAYBACK] ?: true,
             shakeToSkipEnabled = prefs[KEY_SHAKE_TO_SKIP] ?: false,
             shakeSensitivity = (prefs[KEY_SHAKE_SENSITIVITY] ?: 2).coerceIn(1, 3),
+            snowfallEnabled = prefs[KEY_SNOWFALL_ENABLED] ?: true,
+            snowfallMode = SnowfallMode.entries.find { it.name == prefs[KEY_SNOWFALL_MODE] }
+                ?: SnowfallMode.ON_OPEN,
+            snowfallIntervalSeconds = (prefs[KEY_SNOWFALL_INTERVAL_SECONDS] ?: 30).coerceIn(10, 600),
+            snowfallScale = (prefs[KEY_SNOWFALL_SCALE] ?: 1.0f).coerceIn(0.5f, 2.2f),
         )
     }
 
@@ -123,6 +139,22 @@ class AppPreferencesRepository @Inject constructor(
         context.jhMusicDataStore.edit { it[KEY_SHAKE_SENSITIVITY] = level.coerceIn(1, 3) }
     }
 
+    suspend fun setSnowfallEnabled(enabled: Boolean) {
+        context.jhMusicDataStore.edit { it[KEY_SNOWFALL_ENABLED] = enabled }
+    }
+
+    suspend fun setSnowfallMode(mode: SnowfallMode) {
+        context.jhMusicDataStore.edit { it[KEY_SNOWFALL_MODE] = mode.name }
+    }
+
+    suspend fun setSnowfallIntervalSeconds(seconds: Int) {
+        context.jhMusicDataStore.edit { it[KEY_SNOWFALL_INTERVAL_SECONDS] = seconds.coerceIn(10, 600) }
+    }
+
+    suspend fun setSnowfallScale(scale: Float) {
+        context.jhMusicDataStore.edit { it[KEY_SNOWFALL_SCALE] = scale.coerceIn(0.5f, 2.2f) }
+    }
+
     companion object {
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -139,5 +171,9 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_GAPLESS_PLAYBACK = booleanPreferencesKey("gapless_playback_enabled")
         private val KEY_SHAKE_TO_SKIP = booleanPreferencesKey("shake_to_skip_enabled")
         private val KEY_SHAKE_SENSITIVITY = intPreferencesKey("shake_sensitivity")
+        private val KEY_SNOWFALL_ENABLED = booleanPreferencesKey("snowfall_enabled")
+        private val KEY_SNOWFALL_MODE = stringPreferencesKey("snowfall_mode")
+        private val KEY_SNOWFALL_INTERVAL_SECONDS = intPreferencesKey("snowfall_interval_seconds")
+        private val KEY_SNOWFALL_SCALE = floatPreferencesKey("snowfall_scale")
     }
 }

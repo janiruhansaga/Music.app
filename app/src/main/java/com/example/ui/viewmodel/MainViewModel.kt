@@ -13,6 +13,7 @@ import com.example.data.local.PlaylistWithSongs
 import com.example.data.lyrics.LrcParser
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.preferences.AudioQuality
+import com.example.data.preferences.SnowfallMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.remote.YouTubeImportProgress
 import com.example.data.repository.MusicRepository
@@ -695,6 +696,38 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.setGlassUiEnabled(enabled)
             showMessage(if (enabled) "Apple Liquid Glass UI enabled" else "Standard dark UI restored")
+        }
+    }
+
+    fun setSnowfallEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setSnowfallEnabled(enabled)
+            showMessage(if (enabled) "Snowfall effect enabled" else "Snowfall effect turned off")
+        }
+    }
+
+    fun setSnowfallMode(mode: SnowfallMode) {
+        viewModelScope.launch {
+            preferencesRepository.setSnowfallMode(mode)
+            showMessage("Snowfall schedule: ${mode.label}")
+        }
+    }
+
+    fun setSnowfallIntervalSeconds(seconds: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setSnowfallIntervalSeconds(seconds)
+            val label = if (seconds >= 60 && seconds % 60 == 0) {
+                "${seconds / 60} min"
+            } else {
+                "${seconds}s"
+            }
+            showMessage("Snowfall repeat gap set to $label")
+        }
+    }
+
+    fun setSnowfallScale(scale: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setSnowfallScale(scale)
         }
     }
 

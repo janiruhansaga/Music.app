@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -51,12 +53,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +81,7 @@ import com.example.R
 import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
 import com.example.data.preferences.AudioQuality
+import com.example.data.preferences.SnowfallMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.update.UpdateCheckResult
 import com.example.player.AudioEffectsState
@@ -104,6 +112,11 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleGlassUi: (Boolean) -> Unit,
+    onToggleSnowfall: (Boolean) -> Unit = {},
+    onSelectSnowfallMode: (SnowfallMode) -> Unit = {},
+    onSelectSnowfallIntervalSeconds: (Int) -> Unit = {},
+    onPreviewSnowfallScale: (Float) -> Unit = {},
+    onCommitSnowfallScale: (Float) -> Unit = {},
     onSelectAudioQuality: (AudioQuality) -> Unit,
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -421,7 +434,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Appearance — Opt-in Apple Liquid Glass UI
+            // 1. Appearance — Apple Liquid Glass UI & Snowfall Effect
             item(key = "appearance_section") {
                 SettingsSectionCard(title = stringResource(R.string.settings_section_appearance)) {
                     Row(
@@ -454,6 +467,200 @@ fun SettingsScreen(
                             onCheckedChange = onToggleGlassUi,
                             modifier = Modifier.testTag("settings_glass_ui_switch"),
                         )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+
+                    // Snowfall Effect Toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AcUnit,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_snowfall_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_snowfall_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = preferences.snowfallEnabled,
+                            onCheckedChange = onToggleSnowfall,
+                            modifier = Modifier.testTag("settings_snowfall_switch"),
+                        )
+                    }
+
+                    AnimatedVisibility(visible = preferences.snowfallEnabled) {
+                        var sliderScale by remember(preferences.snowfallScale) {
+                            mutableFloatStateOf(preferences.snowfallScale)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        ) {
+                            // Schedule Mode
+                            Text(
+                                text = stringResource(R.string.settings_snowfall_mode_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(SnowfallMode.entries) { mode ->
+                                    val selected = preferences.snowfallMode == mode
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectSnowfallMode(mode) },
+                                        label = { Text(mode.label, maxLines = 1) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
+                                        modifier = Modifier.testTag("settings_snowfall_mode_${mode.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val modeHint = when (preferences.snowfallMode) {
+                                SnowfallMode.ON_OPEN -> "Falls briefly each time you open JH Music, then fades out."
+                                SnowfallMode.ALWAYS -> "Falls continuously from app open while you use the app."
+                                SnowfallMode.PERIODIC -> "Falls in gentle bursts, pauses for ${formatSnowfallInterval(preferences.snowfallIntervalSeconds)}, then repeats."
+                            }
+                            Text(
+                                text = modeHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            // Periodic Repeat Interval Selector
+                            AnimatedVisibility(visible = preferences.snowfallMode == SnowfallMode.PERIODIC) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 14.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_snowfall_interval_label),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = formatSnowfallInterval(preferences.snowfallIntervalSeconds),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val intervalOptions = listOf(10, 20, 30, 60, 120, 300)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(intervalOptions) { secs ->
+                                            val selected = preferences.snowfallIntervalSeconds == secs
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { onSelectSnowfallIntervalSeconds(secs) },
+                                                label = { Text(formatSnowfallInterval(secs), maxLines = 1) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                ),
+                                                modifier = Modifier.testTag("settings_snowfall_interval_${secs}s"),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Snowflake Scale Slider
+                            Spacer(modifier = Modifier.height(14.dp))
+                            val scaleLabel = when {
+                                sliderScale < 0.75f -> "Tiny"
+                                sliderScale < 0.92f -> "Small"
+                                sliderScale <= 1.15f -> "Normal"
+                                sliderScale <= 1.65f -> "Large"
+                                else -> "Extra Large"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_snowfall_scale_label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "${String.format(java.util.Locale.US, "%.1fx", sliderScale)} • $scaleLabel",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Slider(
+                                value = sliderScale,
+                                onValueChange = { next ->
+                                    val rounded = (next * 10f).toInt() / 10f
+                                    sliderScale = rounded
+                                    onPreviewSnowfallScale(rounded)
+                                },
+                                onValueChangeFinished = {
+                                    onCommitSnowfallScale(sliderScale)
+                                },
+                                valueRange = 0.5f..2.2f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_snowfall_scale_slider"),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "0.5x Small",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "1.0x Normal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "2.2x Large",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -989,5 +1196,13 @@ private fun SettingsSectionCard(
                 content()
             }
         }
+    }
+}
+
+private fun formatSnowfallInterval(seconds: Int): String {
+    return when {
+        seconds >= 60 && seconds % 60 == 0 -> "${seconds / 60} min"
+        seconds > 60 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds}s"
     }
 }

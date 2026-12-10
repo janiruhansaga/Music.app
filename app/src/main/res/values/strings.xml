@@ -226,4 +226,11 @@
     <string name="settings_gapless_subtitle">Seamless transition with zero silence between tracks</string>
     <string name="settings_shake_title">Shake to Skip</string>
     <string name="settings_shake_subtitle">Shake your phone while playing to skip to the next song</string>
+
+    <!-- Snowfall Effect Settings -->
+    <string name="settings_snowfall_title">Snowfall Effect</string>
+    <string name="settings_snowfall_subtitle">Customize falling snow schedule, repeat gap &amp; snowflake size</string>
+    <string name="settings_snowfall_mode_label">Snowfall Schedule</string>
+    <string name="settings_snowfall_interval_label">Repeat Interval (Gap Between Snowfalls)</string>
+    <string name="settings_snowfall_scale_label">Snowflake Size (Scale)</string>
 </resources>
