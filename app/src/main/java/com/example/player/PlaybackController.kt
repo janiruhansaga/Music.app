@@ -684,11 +684,12 @@ class PlaybackController @Inject constructor(
             putString(EXTRA_LOCAL_URI, localUri)
             putString(EXTRA_THUMBNAIL, thumbnailUrl)
         }
+        val normalizedArtwork = com.example.util.ArtworkUrlNormalizer.normalize(thumbnailUrl, maxDimension = 720)
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album.ifBlank { null })
-            .setArtworkUri(thumbnailUrl?.let { Uri.parse(it) })
+            .setArtworkUri(normalizedArtwork?.let { Uri.parse(it) })
             .setExtras(extras)
             .build()
 

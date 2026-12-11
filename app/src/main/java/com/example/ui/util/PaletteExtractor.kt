@@ -54,8 +54,10 @@ fun rememberDynamicAlbumColors(artworkUrl: String?): DynamicAlbumColors {
         }
         val extracted = withContext(Dispatchers.IO) {
             runCatching {
+                val normalizedUrl = com.example.util.ArtworkUrlNormalizer.normalize(artworkUrl, maxDimension = 544)
                 val request = ImageRequest.Builder(context)
-                    .data(artworkUrl)
+                    .data(normalizedUrl)
+                    .transformations(com.example.util.SmartArtworkTrimTransformation)
                     .allowHardware(false)
                     .size(256)
                     .build()

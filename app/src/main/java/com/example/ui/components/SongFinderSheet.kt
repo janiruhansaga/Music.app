@@ -438,11 +438,12 @@ fun SongFinderSheet(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (!track.thumbnailUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = track.thumbnailUrl,
+                                                AlbumArtwork(
+                                                    url = track.thumbnailUrl,
                                                     contentDescription = track.title,
-                                                    contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
+                                                    cornerRadius = 10.dp,
+                                                    showSubtleBorder = false,
                                                 )
                                             } else {
                                                 Icon(

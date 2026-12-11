@@ -60,7 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.border
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.model.Track
 import com.example.player.AudioBeatState
@@ -68,6 +71,8 @@ import com.example.player.PlaybackUiState
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.util.DynamicAlbumColors
 import com.example.ui.util.formatDuration
+import com.example.util.ArtworkUrlNormalizer
+import com.example.util.SmartArtworkTrimTransformation
 
 @Composable
 fun AlbumArtwork(
@@ -75,15 +80,43 @@ fun AlbumArtwork(
     contentDescription: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
+    maxDimension: Int = 720,
+    showSubtleBorder: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val normalizedUrl = androidx.compose.runtime.remember(url, maxDimension) {
+        ArtworkUrlNormalizer.normalize(url, maxDimension = maxDimension)
+    }
+    val imageRequest = androidx.compose.runtime.remember(context, normalizedUrl) {
+        ImageRequest.Builder(context)
+            .data(normalizedUrl)
+            .transformations(SmartArtworkTrimTransformation)
+            .crossfade(220)
+            .build()
+    }
+    val shape = RoundedCornerShape(cornerRadius)
     AsyncImage(
-        model = url,
+        model = imageRequest,
         contentDescription = contentDescription,
         placeholder = painterResource(R.drawable.img_default_album_1796538477878),
         error = painterResource(R.drawable.img_default_album_1796538477878),
         fallback = painterResource(R.drawable.img_default_album_1796538477878),
         contentScale = ContentScale.Crop,
-        modifier = modifier.clip(RoundedCornerShape(cornerRadius)),
+        alignment = Alignment.Center,
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xFF141824))
+            .then(
+                if (showSubtleBorder) {
+                    Modifier.border(
+                        width = 0.75.dp,
+                        color = Color.White.copy(alpha = 0.12f),
+                        shape = shape,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
     )
 }
 

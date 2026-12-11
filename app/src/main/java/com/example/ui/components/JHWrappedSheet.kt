@@ -543,11 +543,12 @@ fun JHWrappedSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (!song.thumbnailUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = song.thumbnailUrl,
+                                    AlbumArtwork(
+                                        url = song.thumbnailUrl,
                                         contentDescription = song.title,
-                                        contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 10.dp,
+                                        showSubtleBorder = false,
                                     )
                                 } else {
                                     Icon(

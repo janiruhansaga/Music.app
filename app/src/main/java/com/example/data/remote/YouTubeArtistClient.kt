@@ -596,9 +596,8 @@ class YouTubeArtistClient @Inject constructor(
         return bestUrl
     }
 
-    private fun upgradeThumbnailResolution(url: String): String = url
-        .replace(Regex("w\\d+-h\\d+"), "w544-h544")
-        .replace(Regex("=s\\d+"), "=s544")
+    private fun upgradeThumbnailResolution(url: String): String =
+        com.example.util.ArtworkUrlNormalizer.normalize(url, maxDimension = 960) ?: url
 
     private fun parseDurationText(text: String): Long {
         val clean = text.trim()

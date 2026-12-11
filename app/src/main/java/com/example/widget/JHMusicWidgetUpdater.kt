@@ -200,15 +200,29 @@ class JHMusicWidgetUpdater @Inject constructor(
 
     private suspend fun loadRoundedBitmap(url: String): Bitmap? = runCatching {
         val loader = ImageLoader(context)
+        val normalizedUrl = com.example.util.ArtworkUrlNormalizer.normalize(url, maxDimension = 384) ?: url
         val request = ImageRequest.Builder(context)
-            .data(url)
-            .size(192, 192)
+            .data(normalizedUrl)
+            .transformations(com.example.util.SmartArtworkTrimTransformation)
+            .size(384)
             .allowHardware(false)
             .build()
         val result = loader.execute(request) as? SuccessResult ?: return null
-        val src = result.drawable.toBitmap(192, 192, Bitmap.Config.ARGB_8888)
-        roundCorners(src, 28f)
+        val raw = result.drawable.toBitmap(config = Bitmap.Config.ARGB_8888)
+        val square = centerCropSquare(raw, 192)
+        roundCorners(square, 28f)
     }.getOrNull()
+
+    private fun centerCropSquare(source: Bitmap, targetSize: Int): Bitmap {
+        val srcW = source.width
+        val srcH = source.height
+        if (srcW <= 0 || srcH <= 0) return source
+        val side = minOf(srcW, srcH)
+        val startX = (srcW - side) / 2
+        val startY = (srcH - side) / 2
+        val cropped = Bitmap.createBitmap(source, startX, startY, side, side)
+        return if (side == targetSize) cropped else Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
+    }
 
     private fun roundCorners(source: Bitmap, radiusPx: Float): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)

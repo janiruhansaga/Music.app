@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 23,
-  "latestVersionName": "1.6.3",
-  "releaseNotes": "JH Music v1.6.3 — Apple UI Collapsible Dock, Custom Color Palettes, Unified Search & Live Online Counter! Scroll down to smoothly shrink tabs into a circular Home button right beside a sleek pill-rounded mini player; switch between 7 custom Color Palettes in Settings; search now defaults to All so both Songs and Video-only tracks appear together; plus a real-time auto-updating online users badge in the top corner.",
-  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.6.3/JH-Music-v1.6.3.apk"
+  "latestVersionCode": 24,
+  "latestVersionName": "1.6.4",
+  "releaseNotes": "JH Music v1.6.4 — Crisp Unstretched Song Artwork, Seamless Artwork-to-Beat Fade & Sleek Orb Seekbar! Song covers now display cleanly at true aspect ratio with automatic black-bar removal, Now Playing blends the artwork smoothly into the live beat visualizer with an atmospheric glow fade, and the duration seekbar now features a slim gradient track with a smooth glowing circular thumb.",
+  "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/download/v1.6.4/JH-Music-v1.6.4.apk"
 }

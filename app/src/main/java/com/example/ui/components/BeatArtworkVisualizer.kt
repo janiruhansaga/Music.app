@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -33,17 +36,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.player.AudioBeatState
 import com.example.ui.util.DynamicAlbumColors
+import kotlin.math.PI
+import kotlin.math.pow
+import kotlin.math.sin
 
 /**
- * Album artwork container that reacts in real time to the song's sub-bass and kick-drum hits,
- * tinted dynamically with the playing song's extracted multi-color artwork palette:
- * - Scales smoothly outward on every bass kick (`1.0f..1.08f`)
- * - Radiates a dual-tone radial bass aura blending the artwork's primary & secondary vivid colors
- * - Emits artwork-colored expanding shockwave rings on strong kick transients
- * - Illuminates a luminous multi-color artwork edge rim that breathes with bass energy
+ * Unified Now Playing stage that blends the beat-reactive album artwork seamlessly into
+ * the live mirrored beat visualizer beneath it via a multi-stop atmospheric fade veil:
+ * - Soft bottom-edge dissolve over the lower rim of the artwork (no abrupt boxy cutoff)
+ * - Luminous mist bridge rising gently from the dancing beat bars into the artwork's base
+ * - Horizontally edge-faded mirrored spectrum bars with a soft downward ambient fade
  */
 @Composable
-fun BeatReactiveArtwork(
+fun BeatArtworkWithFadedVisualizer(
     artworkUrl: String?,
     contentDescription: String,
     artSize: Dp,
@@ -55,12 +60,122 @@ fun BeatReactiveArtwork(
 ) {
     val activeBass = if (isPlaying) beatState.bassLevel else 0f
     val activePulse = if (isPlaying) beatState.beatPulse else 0f
+
+    val smoothBass by animateFloatAsState(
+        targetValue = activeBass,
+        animationSpec = spring(
+            dampingRatio = 0.60f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "stage_bass",
+    )
+    val smoothPulse by animateFloatAsState(
+        targetValue = activePulse,
+        animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+        label = "stage_pulse",
+    )
+
+    val stageHeight = artSize + 56.dp
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(stageHeight)
+            .testTag("beat_artwork_faded_stage"),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        // 1. Beat-reactive artwork with soft bottom edge fade melting into the stage
+        BeatReactiveArtwork(
+            artworkUrl = artworkUrl,
+            contentDescription = contentDescription,
+            artSize = artSize,
+            cornerRadius = cornerRadius,
+            isPlaying = isPlaying,
+            beatState = beatState,
+            paletteColors = paletteColors,
+            fadeBottomIntoVisualizer = true,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
+        // 2. Atmospheric fade bridge between the artwork's dissolved bottom edge & the beat bars
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(84.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            val midX = w / 2f
+
+            // Soft backdrop mist seamlessly bridging artwork lower fade into the visualizer
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.34f to paletteColors.midTone.copy(alpha = 0.56f),
+                    0.66f to paletteColors.midTone.copy(alpha = 0.34f),
+                    1.00f to Color.Transparent,
+                ),
+            )
+
+            // Upward luminous beat glow blooming softly into the faded lower edge of the artwork
+            val mistAlpha = (0.16f + smoothBass * 0.34f + smoothPulse * 0.14f).coerceIn(0f, 0.58f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        paletteColors.accent.copy(alpha = mistAlpha),
+                        paletteColors.secondaryAccent.copy(alpha = mistAlpha * 0.55f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(midX, h * 0.54f),
+                    radius = (w * (0.42f + smoothBass * 0.10f)).coerceAtLeast(1f),
+                ),
+                topLeft = Offset(w * 0.06f, 0f),
+                size = Size(w * 0.88f, h),
+            )
+        }
+
+        // 3. Sculpted mirrored beat visualizer nestled cleanly inside the fade transition
+        LiveBeatVisualizerStrip(
+            isPlaying = isPlaying,
+            beatState = beatState,
+            paletteColors = paletteColors,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/**
+ * Album artwork container that reacts in real time to the song's sub-bass and kick-drum hits,
+ * tinted dynamically with the playing song's extracted multi-color artwork palette:
+ * - Scales smoothly outward on every bass kick (`1.0f..1.058f`)
+ * - Radiates a dual-tone radial bass aura blending the artwork's primary & secondary vivid colors
+ * - Emits artwork-colored expanding shockwave rings on strong kick transients
+ * - Optionally melts the bottom edge smoothly into the ambient backdrop when paired with the
+ *   live beat visualizer below it
+ */
+@Composable
+fun BeatReactiveArtwork(
+    artworkUrl: String?,
+    contentDescription: String,
+    artSize: Dp,
+    cornerRadius: Dp,
+    isPlaying: Boolean,
+    beatState: AudioBeatState,
+    paletteColors: DynamicAlbumColors,
+    modifier: Modifier = Modifier,
+    fadeBottomIntoVisualizer: Boolean = false,
+) {
+    val activeBass = if (isPlaying) beatState.bassLevel else 0f
+    val activePulse = if (isPlaying) beatState.beatPulse else 0f
     val activeEnergy = if (isPlaying) beatState.energyLevel else 0f
 
     val smoothBass by animateFloatAsState(
         targetValue = activeBass,
         animationSpec = spring(
-            dampingRatio = 0.56f,
+            dampingRatio = 0.58f,
             stiffness = Spring.StiffnessMediumLow,
         ),
         label = "artwork_bass",
@@ -83,8 +198,9 @@ fun BeatReactiveArtwork(
         }
     }
 
-    val scale = 1f + (smoothBass * 0.056f) + (smoothPulse * 0.026f)
-    val outerContainerSize = artSize + 38.dp
+    val scale = 1f + (smoothBass * 0.042f) + (smoothPulse * 0.018f)
+    val outerContainerSize = artSize + 30.dp
+    val artworkShape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
@@ -96,16 +212,16 @@ fun BeatReactiveArtwork(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val artPx = artSize.toPx()
-            val maxRadius = (size.minDimension / 2f) * (0.88f + smoothBass * 0.24f)
+            val maxRadius = (size.minDimension / 2f) * (0.88f + smoothBass * 0.22f)
 
             // 1. Dual-tone radial bass aura derived directly from the song's artwork colors
-            val auraAlpha = (0.22f + smoothBass * 0.46f + smoothPulse * 0.16f).coerceIn(0f, 0.84f)
+            val auraAlpha = (0.20f + smoothBass * 0.42f + smoothPulse * 0.14f).coerceIn(0f, 0.78f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         paletteColors.accent.copy(alpha = auraAlpha),
-                        paletteColors.secondaryAccent.copy(alpha = auraAlpha * 0.62f),
-                        paletteColors.topGlow.copy(alpha = auraAlpha * 0.28f),
+                        paletteColors.secondaryAccent.copy(alpha = auraAlpha * 0.58f),
+                        paletteColors.topGlow.copy(alpha = auraAlpha * 0.24f),
                         Color.Transparent,
                     ),
                     center = center,
@@ -115,14 +231,23 @@ fun BeatReactiveArtwork(
                 center = center,
             )
 
-            // 2. Gradient bass halo ring tightly hugging the pulsing artwork
-            val glowMargin = 4.dp.toPx() + (smoothBass * 10.dp.toPx())
+            // 2. Gradient bass halo ring tightly hugging the pulsing artwork (fades along bottom when blended)
+            val glowMargin = 4.dp.toPx() + (smoothBass * 8.dp.toPx())
             val glowSide = (artPx * scale) + glowMargin * 2f
             val glowTopLeft = Offset(center.x - glowSide / 2f, center.y - glowSide / 2f)
-            val glowRadius = cornerRadius.toPx() + glowMargin * 0.6f
-            val ringAlpha = (0.18f + smoothBass * 0.42f + smoothPulse * 0.16f).coerceIn(0f, 0.72f)
-            drawRoundRect(
-                brush = Brush.linearGradient(
+            val glowRadius = cornerRadius.toPx() + glowMargin * 0.55f
+            val ringAlpha = (0.16f + smoothBass * 0.36f + smoothPulse * 0.14f).coerceIn(0f, 0.64f)
+            val haloBrush = if (fadeBottomIntoVisualizer) {
+                Brush.verticalGradient(
+                    0.00f to paletteColors.highlight.copy(alpha = ringAlpha),
+                    0.48f to paletteColors.accent.copy(alpha = ringAlpha * 0.85f),
+                    0.80f to paletteColors.secondaryAccent.copy(alpha = ringAlpha * 0.32f),
+                    1.00f to Color.Transparent,
+                    startY = glowTopLeft.y,
+                    endY = glowTopLeft.y + glowSide,
+                )
+            } else {
+                Brush.linearGradient(
                     colors = listOf(
                         paletteColors.highlight.copy(alpha = ringAlpha),
                         paletteColors.accent.copy(alpha = ringAlpha),
@@ -130,40 +255,41 @@ fun BeatReactiveArtwork(
                     ),
                     start = glowTopLeft,
                     end = Offset(glowTopLeft.x + glowSide, glowTopLeft.y + glowSide),
-                ),
+                )
+            }
+            drawRoundRect(
+                brush = haloBrush,
                 topLeft = glowTopLeft,
                 size = Size(glowSide, glowSide),
                 cornerRadius = CornerRadius(glowRadius, glowRadius),
-                style = Stroke(width = (1.6.dp + (smoothBass * 2.8f).dp).toPx()),
+                style = Stroke(width = (1.5.dp + (smoothBass * 2.4f).dp).toPx()),
             )
 
             // 3. Expanding artwork-colored shockwave ring on kick-drum hits
             val waveProgress = shockwave.value
             if (isPlaying && waveProgress in 0.01f..0.98f) {
-                val expandPx = waveProgress * 24.dp.toPx()
+                val expandPx = waveProgress * 20.dp.toPx()
                 val waveSide = (artPx * scale) + expandPx * 2f
                 val waveTopLeft = Offset(center.x - waveSide / 2f, center.y - waveSide / 2f)
-                val waveCorner = cornerRadius.toPx() + expandPx * 0.55f
-                val waveAlpha = ((1f - waveProgress) * (0.55f + activeEnergy * 0.28f)).coerceIn(0f, 0.78f)
+                val waveCorner = cornerRadius.toPx() + expandPx * 0.50f
+                val waveAlpha = ((1f - waveProgress) * (0.48f + activeEnergy * 0.24f)).coerceIn(0f, 0.72f)
                 drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            paletteColors.highlight.copy(alpha = waveAlpha),
-                            paletteColors.accent.copy(alpha = waveAlpha * 0.92f),
-                            paletteColors.secondaryAccent.copy(alpha = waveAlpha * 0.85f),
-                        ),
-                        start = waveTopLeft,
-                        end = Offset(waveTopLeft.x + waveSide, waveTopLeft.y + waveSide),
+                    brush = Brush.verticalGradient(
+                        0.00f to paletteColors.highlight.copy(alpha = waveAlpha),
+                        0.55f to paletteColors.accent.copy(alpha = waveAlpha * 0.82f),
+                        1.00f to if (fadeBottomIntoVisualizer) Color.Transparent else paletteColors.secondaryAccent.copy(alpha = waveAlpha * 0.72f),
+                        startY = waveTopLeft.y,
+                        endY = waveTopLeft.y + waveSide,
                     ),
                     topLeft = waveTopLeft,
                     size = Size(waveSide, waveSide),
                     cornerRadius = CornerRadius(waveCorner, waveCorner),
-                    style = Stroke(width = (2.4.dp.toPx() * (1f - waveProgress * 0.58f)).coerceAtLeast(0.9f)),
+                    style = Stroke(width = (2.1.dp.toPx() * (1f - waveProgress * 0.58f)).coerceAtLeast(0.8f)),
                 )
             }
         }
 
-        // Main album artwork that punches/scales dynamically with the bass
+        // Main album artwork that breathes smoothly with the bass
         Box(
             modifier = Modifier
                 .size(artSize)
@@ -172,11 +298,12 @@ fun BeatReactiveArtwork(
                     scaleY = scale
                 }
                 .shadow(
-                    elevation = (22f + smoothBass * 18f).dp,
-                    shape = RoundedCornerShape(cornerRadius),
+                    elevation = (18f + smoothBass * 14f).dp,
+                    shape = artworkShape,
                     ambientColor = paletteColors.accent,
                     spotColor = paletteColors.secondaryAccent,
-                ),
+                )
+                .clip(artworkShape),
             contentAlignment = Alignment.Center,
         ) {
             AlbumArtwork(
@@ -184,22 +311,63 @@ fun BeatReactiveArtwork(
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = cornerRadius,
+                maxDimension = 960,
+                showSubtleBorder = false,
             )
 
-            // Crisp artwork-tinted specular rim highlight that brightens with kick hits
+            // Smooth bottom-edge fade veil melting the artwork gracefully into the beat visualizer
+            if (fadeBottomIntoVisualizer) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Primary atmospheric vertical fade dissolving the lower 38% of the artwork
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.58f to Color.Transparent,
+                            0.74f to paletteColors.topGlow.copy(alpha = 0.24f),
+                            0.88f to paletteColors.midTone.copy(alpha = 0.68f),
+                            1.00f to paletteColors.midTone.copy(alpha = 0.94f),
+                        ),
+                    )
+                    // Subtle bass-reactive color reflection rising from the beat visualizer onto the faded base
+                    val bottomLiftAlpha = (0.12f + smoothBass * 0.26f + smoothPulse * 0.12f).coerceIn(0f, 0.44f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                paletteColors.accent.copy(alpha = bottomLiftAlpha),
+                                paletteColors.secondaryAccent.copy(alpha = bottomLiftAlpha * 0.45f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width / 2f, size.height * 1.02f),
+                            radius = size.width * 0.66f,
+                        ),
+                    )
+                }
+            }
+
+            // Crisp specular rim highlight around the top & sides that dissolves smoothly at the bottom
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val rimAlpha = (0.22f + smoothBass * 0.34f + smoothPulse * 0.24f).coerceIn(0f, 0.78f)
+                val rimAlpha = (0.20f + smoothBass * 0.28f + smoothPulse * 0.18f).coerceIn(0f, 0.68f)
                 val radiusPx = cornerRadius.toPx()
-                drawRoundRect(
-                    brush = Brush.linearGradient(
+                val rimBrush = if (fadeBottomIntoVisualizer) {
+                    Brush.verticalGradient(
+                        0.00f to paletteColors.highlight.copy(alpha = rimAlpha),
+                        0.45f to paletteColors.accent.copy(alpha = rimAlpha * 0.72f),
+                        0.76f to paletteColors.secondaryAccent.copy(alpha = rimAlpha * 0.22f),
+                        0.96f to Color.Transparent,
+                    )
+                } else {
+                    Brush.linearGradient(
                         colors = listOf(
                             paletteColors.highlight.copy(alpha = rimAlpha),
                             paletteColors.accent.copy(alpha = rimAlpha * 0.85f),
                             paletteColors.secondaryAccent.copy(alpha = rimAlpha * 0.72f),
                         ),
-                    ),
+                    )
+                }
+                drawRoundRect(
+                    brush = rimBrush,
                     cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    style = Stroke(width = 1.5.dp.toPx()),
+                    style = Stroke(width = 1.4.dp.toPx()),
                 )
             }
         }
@@ -209,7 +377,8 @@ fun BeatReactiveArtwork(
 /**
  * Symmetrical mirrored 28-bar real-time beat visualizer strip whose colors flow seamlessly
  * across the playing song's extracted album artwork palette (highlight -> primary accent ->
- * secondary accent) with glowing center bass aura and luminous peak tips.
+ * secondary accent) with soft horizontal edge-fading, glowing center bass aura, and luminous
+ * peak sparkles.
  */
 @Composable
 fun LiveBeatVisualizerStrip(
@@ -241,17 +410,17 @@ fun LiveBeatVisualizerStrip(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(42.dp)
             .testTag("live_beat_visualizer"),
     ) {
         val totalBars = halfCount * 2
         val gapPx = 3.5.dp.toPx()
-        val barWidth = ((size.width - gapPx * (totalBars - 1)) / totalBars).coerceIn(2.5.dp.toPx(), 7.dp.toPx())
+        val barWidth = ((size.width - gapPx * (totalBars - 1)) / totalBars).coerceIn(2.5.dp.toPx(), 6.8.dp.toPx())
         val totalWidth = totalBars * barWidth + (totalBars - 1) * gapPx
         val startX = (size.width - totalWidth) / 2f
-        val centerY = size.height / 2f
-        val maxBarHeight = size.height * 0.88f
-        val minBarHeight = 3.5.dp.toPx()
+        val centerY = size.height * 0.48f
+        val maxBarHeight = size.height * 0.84f
+        val minBarHeight = 3.dp.toPx()
 
         // Dual-tone horizontal glow behind the equalizer reflecting the song's artwork colors
         if (smoothBass > 0.04f) {
@@ -274,7 +443,12 @@ fun LiveBeatVisualizerStrip(
             // Mirror so deep sub-bass (band 0) sits right in the center and radiates outward
             val bandIdx = if (i < halfCount) (halfCount - 1 - i) else (i - halfCount)
             val positionFraction = bandIdx.toFloat() / (halfCount - 1).coerceAtLeast(1)
-            val amp = smoothedHalf[bandIdx]
+
+            // Smooth sine edge envelope so leftmost & rightmost bars fade gracefully instead of clipping sharply
+            val horizontalT = (i.toFloat() + 0.5f) / totalBars.toFloat()
+            val edgeEnvelope = sin(PI * horizontalT).toFloat().coerceIn(0f, 1f).pow(0.55f)
+
+            val amp = smoothedHalf[bandIdx] * (0.45f + 0.55f * edgeEnvelope)
             val barH = (minBarHeight + amp * (maxBarHeight - minBarHeight)).coerceIn(minBarHeight, maxBarHeight)
             val x = startX + i * (barWidth + gapPx)
             val topY = centerY - barH / 2f
@@ -284,30 +458,32 @@ fun LiveBeatVisualizerStrip(
             val baseColor = lerp(paletteColors.accent, paletteColors.secondaryAccent, positionFraction)
             val tipColor = lerp(paletteColors.highlight, baseColor, positionFraction * 0.45f)
             val barBrush = Brush.verticalGradient(
-                colors = listOf(
-                    tipColor.copy(alpha = 0.96f),
-                    baseColor.copy(alpha = 0.92f),
-                    tipColor.copy(alpha = 0.88f),
-                ),
+                0.00f to tipColor.copy(alpha = 0.95f),
+                0.50f to baseColor.copy(alpha = 0.92f),
+                1.00f to baseColor.copy(alpha = 0.58f),
                 startY = topY,
                 endY = topY + barH,
             )
+
+            val baseAlpha = if (isPlaying) (0.46f + amp * 0.54f) else 0.28f
+            val fadedAlpha = (baseAlpha * (0.28f + 0.72f * edgeEnvelope)).coerceIn(0.08f, 1f)
 
             drawRoundRect(
                 brush = barBrush,
                 topLeft = Offset(x, topY),
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(corner, corner),
-                alpha = if (isPlaying) (0.50f + amp * 0.50f) else 0.30f,
+                alpha = fadedAlpha,
             )
 
             // Luminous artwork-tinted peak sparkle on active high-energy bars
-            if (isPlaying && amp > 0.58f) {
-                val dotRadius = (barWidth * 0.42f).coerceAtLeast(1.4.dp.toPx())
+            if (isPlaying && amp > 0.54f) {
+                val dotRadius = (barWidth * 0.40f).coerceAtLeast(1.3.dp.toPx())
+                val dotAlpha = (((amp - 0.48f) * 1.6f) * edgeEnvelope).coerceIn(0f, 0.85f)
                 drawCircle(
-                    color = paletteColors.highlight.copy(alpha = ((amp - 0.50f) * 1.6f).coerceIn(0f, 0.85f)),
+                    color = paletteColors.highlight.copy(alpha = dotAlpha),
                     radius = dotRadius,
-                    center = Offset(x + barWidth / 2f, (topY - 2.2.dp.toPx()).coerceAtLeast(dotRadius)),
+                    center = Offset(x + barWidth / 2f, (topY - 2.dp.toPx()).coerceAtLeast(dotRadius)),
                 )
             }
         }

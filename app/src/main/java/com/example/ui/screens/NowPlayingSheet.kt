@@ -5,10 +5,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,13 +66,13 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -85,7 +90,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -107,8 +114,7 @@ import com.example.player.AudioBeatState
 import com.example.player.PlaybackUiState
 import com.example.player.SpatialAudioState
 import com.example.ui.components.AlbumArtwork
-import com.example.ui.components.BeatReactiveArtwork
-import com.example.ui.components.LiveBeatVisualizerStrip
+import com.example.ui.components.BeatArtworkWithFadedVisualizer
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.EmeraldSuccess
@@ -385,7 +391,7 @@ private fun PlayerMainBody(
 
         if (isLandscape) {
             // Responsive 2-column landscape layout for phones in horizontal mode
-            val artSize = (maxHeight * 0.68f).coerceIn(124.dp, 232.dp)
+            val artSize = (maxHeight * 0.58f).coerceIn(118.dp, 212.dp)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -393,7 +399,7 @@ private fun PlayerMainBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                BeatReactiveArtwork(
+                BeatArtworkWithFadedVisualizer(
                     artworkUrl = track.thumbnailUrl,
                     contentDescription = track.title,
                     artSize = artSize,
@@ -401,6 +407,7 @@ private fun PlayerMainBody(
                     isPlaying = playbackState.isPlaying,
                     beatState = beatState,
                     paletteColors = paletteColors,
+                    modifier = Modifier.width(artSize + 44.dp),
                 )
 
                 Column(
@@ -410,12 +417,6 @@ private fun PlayerMainBody(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    LiveBeatVisualizerStrip(
-                        isPlaying = playbackState.isPlaying,
-                        beatState = beatState,
-                        paletteColors = paletteColors,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
                     PlayerControlsStack(
                         track = track,
                         playbackState = playbackState,
@@ -454,19 +455,19 @@ private fun PlayerMainBody(
             }
         } else {
             // Responsive portrait layout scaling smoothly from 320dp mini phones to large flagships
-            val artSize = minOf(maxWidth - (horizontalPad * 2) - 24.dp, maxHeight * 0.39f)
-                .coerceIn(144.dp, 296.dp)
+            val artSize = minOf(maxWidth - (horizontalPad * 2) - 18.dp, maxHeight * 0.40f)
+                .coerceIn(156.dp, 296.dp)
             val playButtonSize = if (isCompactHeight) 62.dp else 72.dp
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = horizontalPad, vertical = if (isCompactHeight) 6.dp else 10.dp),
+                    .padding(horizontal = horizontalPad, vertical = if (isCompactHeight) 4.dp else 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceEvenly,
             ) {
-                BeatReactiveArtwork(
+                BeatArtworkWithFadedVisualizer(
                     artworkUrl = track.thumbnailUrl,
                     contentDescription = track.title,
                     artSize = artSize,
@@ -474,13 +475,7 @@ private fun PlayerMainBody(
                     isPlaying = playbackState.isPlaying,
                     beatState = beatState,
                     paletteColors = paletteColors,
-                )
-
-                LiveBeatVisualizerStrip(
-                    isPlaying = playbackState.isPlaying,
-                    beatState = beatState,
-                    paletteColors = paletteColors,
-                    modifier = Modifier.padding(top = 2.dp, bottom = if (isCompactHeight) 6.dp else 10.dp),
+                    modifier = Modifier.padding(bottom = if (isCompactHeight) 4.dp else 8.dp),
                 )
 
                 PlayerControlsStack(
@@ -620,18 +615,14 @@ private fun PlayerControlsStack(
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        Slider(
+        PlayerSeekBar(
             value = displayedPositionMs.toFloat(),
+            valueRange = 0f..durationMs.toFloat(),
+            paletteColors = paletteColors,
             onValueChange = onDragChange,
             onValueChangeFinished = onDragFinished,
-            valueRange = 0f..durationMs.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = paletteColors.accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.20f),
-            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("player_seek_slider"),
@@ -1486,3 +1477,104 @@ private fun UpNextQueueBody(
         }
     }
 }
+
+/**
+ * Sleek music seekbar replacing the tall Material 3 Expressive vertical bar thumb with a
+ * small glowing circular orb and a slim, gapless artwork-gradient pill track.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerSeekBar(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    paletteColors: DynamicAlbumColors,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isDragged by interactionSource.collectIsDraggedAsState()
+
+    val thumbDiameter by animateDpAsState(
+        targetValue = if (isDragged) 16.dp else 12.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "seek_thumb_size",
+    )
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragged) 6.dp else 4.5.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "seek_track_height",
+    )
+
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        interactionSource = interactionSource,
+        thumb = {
+            Box(
+                modifier = Modifier.size(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(thumbDiameter)
+                        .shadow(
+                            elevation = if (isDragged) 8.dp else 5.dp,
+                            shape = CircleShape,
+                            ambientColor = paletteColors.accent,
+                            spotColor = paletteColors.highlight,
+                        )
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+        },
+        track = { sliderState ->
+            val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
+                .coerceAtLeast(1f)
+            val fraction = ((sliderState.value - sliderState.valueRange.start) / span)
+                .coerceIn(0f, 1f)
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp),
+            ) {
+                val trackH = trackHeight.toPx()
+                val topY = (size.height - trackH) / 2f
+                val corner = CornerRadius(trackH / 2f, trackH / 2f)
+
+                // Inactive slim pill track
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.22f),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, trackH),
+                    cornerRadius = corner,
+                )
+
+                // Active played gradient pill track (seamless right up to the small circular orb)
+                val activeW = (size.width * fraction).coerceAtLeast(0f)
+                if (activeW > 0.5f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                paletteColors.secondaryAccent,
+                                paletteColors.accent,
+                                paletteColors.highlight,
+                            ),
+                            startX = 0f,
+                            endX = activeW.coerceAtLeast(1f),
+                        ),
+                        topLeft = Offset(0f, topY),
+                        size = Size(activeW, trackH),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+        },
+        modifier = modifier.height(34.dp),
+    )
+}
+
