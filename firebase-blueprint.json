@@ -772,6 +772,37 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppPresence": {
+      "title": "AppPresence",
+      "description": "Minimal privacy-preserving heartbeat document (no PII) used to calculate the live auto-updating count of users currently active in JH Music.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the active user (matches document ID)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "True while the user has JH Music open in the foreground, false when backgrounded or signed out."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp refreshed periodically while foregrounded to expire stale sessions."
+        }
+      },
+      "required": [
+        "userId",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -840,6 +871,12 @@
         "$ref": "#/entities/ListeningPresence"
       },
       "description": "Real-time Now Listening status visible only to the owner and their accepted friends."
+    },
+    "/app_presence/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AppPresence"
+      },
+      "description": "Real-time foreground active heartbeat documents (no PII) queried with active == true to show live online users count."
     }
   }
 }

@@ -14,14 +14,19 @@ import com.example.domain.model.Track
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface CloudUiState<out T> {
     data object Loading : CloudUiState<Nothing>
@@ -112,6 +117,36 @@ class CloudLibraryViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = emptyMap(),
+            )
+
+    private val clockTicker = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(30_000L)
+        }
+    }
+
+    val liveActiveUsersCount: StateFlow<Int> =
+        combine(
+            repository.observeActiveAppPresences(currentUserId),
+            clockTicker,
+        ) { presences, nowMs ->
+            val freshActiveCount = presences
+                .filter { it.isCurrentlyActive(nowMs) }
+                .map { it.userId.ifBlank { it.id } }
+                .distinct()
+                .size
+            freshActiveCount.coerceAtLeast(1)
+        }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing live active users count", error)
+                emit(1)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = 1,
             )
 
     private val _isSyncing = MutableStateFlow(false)
@@ -205,6 +240,18 @@ class CloudLibraryViewModel(
                 friendUids = friendUids,
                 shareEnabled = shareEnabled,
             )
+        }
+    }
+
+    fun setAppPresenceActive(active: Boolean) {
+        viewModelScope.launch {
+            repository.updateAppPresence(active)
+        }
+    }
+
+    suspend fun markAppPresenceInactiveBeforeSignOut() {
+        withContext(NonCancellable) {
+            repository.updateAppPresence(active = false)
         }
     }
 

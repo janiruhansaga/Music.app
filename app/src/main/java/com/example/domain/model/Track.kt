@@ -33,10 +33,11 @@ data class Track(
 }
 
 enum class SearchFilter(val label: String, val ytMusicParams: String) {
+    ALL("All", ""),
     SONGS("Songs", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
-    LYRICS("Lyrics", ""),
-    LATEST("Latest", ""),
     VIDEOS("Videos", "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D"),
+    LATEST("Latest", ""),
+    LYRICS("Lyrics", ""),
     ALBUMS("Albums", "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"),
     ARTISTS("Artists", "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D"),
 }

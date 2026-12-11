@@ -66,6 +66,8 @@ import com.example.domain.model.Track
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.FriendsListeningStrip
+import com.example.ui.components.LiveActiveUsersBadge
+import com.example.ui.components.LocalBottomDockClearance
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.PublicPlaylistSquareCard
 import com.example.ui.components.TrackRowItem
@@ -102,15 +104,17 @@ fun HomeScreen(
     onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
     onOpenWrapped: () -> Unit = {},
     onOpenSongFinder: () -> Unit = {},
+    liveActiveUsersCount: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val glassEnabled = LocalGlassUiEnabled.current
+    val bottomDockClearance = LocalBottomDockClearance.current
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("home_screen"),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 24.dp + bottomDockClearance),
     ) {
         // Festive Christmas JH Music Hero Header — showcases Santa's Cozy Musical Christmas Night
         item(key = "hero_header") {
@@ -152,7 +156,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(56.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -262,6 +266,19 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+
+                    // Compact live active users count tucked cleanly in top-right corner
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 20.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        LiveActiveUsersBadge(
+                            activeCount = liveActiveUsersCount,
+                            onClickWhenSignedOut = onOpenSettings,
+                        )
                     }
 
                     // Quick search pill cue inside hero

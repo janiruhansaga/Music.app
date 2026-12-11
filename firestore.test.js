@@ -1278,6 +1278,92 @@ test("Public playlists enforce atomic self-only likes/unlikes and +1 save increm
   );
 });
 
+// --- 13. Live Active App Users Presence (/app_presence/{userId}) ---
+
+test("AppPresence: unauthenticated denied; owner writes heartbeat; signed-in reads active==true only", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 4000);
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("app_presence").where("active", "==", true).get());
+  await assertFails(
+    unauthDb.collection("app_presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice creates her own active heartbeat (matches CloudLibraryRepository.updateAppPresence)
+  await assertSucceeds(
+    aliceDb.collection("app_presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice cannot inject extra PII fields like email or displayName
+  await assertFails(
+    aliceDb.collection("app_presence").doc(ALICE_UID).update({
+      active: true,
+      email: "alice@example.com",
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Bob cannot overwrite Alice's presence document
+  await assertFails(
+    bobDb.collection("app_presence").doc(ALICE_UID).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Bob creates his own active heartbeat
+  await assertSucceeds(
+    bobDb.collection("app_presence").doc(BOB_UID).set({
+      userId: BOB_UID,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Filtered active == true query succeeds (matches Kotlin observeActiveAppPresences)
+  await assertSucceeds(
+    aliceDb.collection("app_presence").where("active", "==", true).get()
+  );
+
+  // Unfiltered list query on /app_presence MUST fail (rules are not filters)
+  await assertFails(aliceDb.collection("app_presence").get());
+
+  // Alice updates active -> false when app goes to background
+  await assertSucceeds(
+    aliceDb.collection("app_presence").doc(ALICE_UID).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice cannot tamper with immutable createdAt
+  await assertFails(
+    aliceDb.collection("app_presence").doc(ALICE_UID).update({
+      active: true,
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob cannot direct-get Alice's inactive presence doc
+  await assertFails(bobDb.collection("app_presence").doc(ALICE_UID).get());
+});
+
+
 
 
 

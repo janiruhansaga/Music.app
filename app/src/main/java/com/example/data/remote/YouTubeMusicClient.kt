@@ -35,15 +35,16 @@ class YouTubeMusicClient @Inject constructor(
 
     suspend fun search(
         query: String,
-        filter: SearchFilter = SearchFilter.SONGS,
+        filter: SearchFilter = SearchFilter.ALL,
     ): List<Track> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
 
         when (filter) {
+            SearchFilter.ALL -> searchAllSongsAndVideos(trimmed)
             SearchFilter.LATEST -> searchLatestUploads(trimmed)
             SearchFilter.SONGS -> searchSongsWithFreshUploads(trimmed)
-            SearchFilter.LYRICS -> searchSongsWithFreshUploads("$trimmed lyrics")
+            SearchFilter.LYRICS -> searchAllSongsAndVideos("$trimmed lyrics")
             SearchFilter.VIDEOS -> searchVideosWithFallback(trimmed)
             SearchFilter.ALBUMS,
             SearchFilter.ARTISTS,
@@ -310,8 +311,130 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     /**
+     * Unified default "All" search that combines official YouTube Music songs, YouTube Music
+     * videos, unfiltered Top Results, and full YouTube web video results in parallel.
+     * Ensures songs that only exist as videos appear right at the top alongside official audio
+     * tracks without forcing the user to switch to the Videos filter.
+     */
+    private suspend fun searchAllSongsAndVideos(query: String): List<Track> = coroutineScope {
+        val country = deviceCountryCode()
+        val ytmAllDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, "") }
+                .getOrDefault(emptyList())
+        }
+        val ytmSongsDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, SearchFilter.SONGS.ytMusicParams) }
+                .getOrDefault(emptyList())
+        }
+        val ytmVideosDeferred = async {
+            runCatching { searchYouTubeMusicOnly(query, SearchFilter.VIDEOS.ytMusicParams) }
+                .getOrDefault(emptyList())
+        }
+        val webRelevanceDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = null,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+        val freshWebDeferred = async {
+            runCatching {
+                searchWebVideos(
+                    query = query,
+                    sp = SP_THIS_WEEK_UPLOAD_DATE,
+                    gl = country,
+                    strictSongDuration = false,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val ytmAll = ytmAllDeferred.await()
+        val ytmSongs = ytmSongsDeferred.await()
+        val ytmVideos = ytmVideosDeferred.await()
+        val webRelevance = webRelevanceDeferred.await()
+        val freshWeb = freshWebDeferred.await()
+
+        // Deduplicate while assigning each track a blended relevance score combining
+        // source rank + query keyword match so video-only songs matching the exact query
+        // rise to the top rather than getting buried behind loosely related catalog songs.
+        data class ScoredTrack(val track: Track, val score: Double, val order: Int)
+
+        val scoredById = LinkedHashMap<String, ScoredTrack>()
+        var insertionOrder = 0
+
+        fun addPool(list: List<Track>, baseWeight: Double, decay: Double) {
+            list.forEachIndexed { index, track ->
+                val rankScore = (baseWeight - index * decay).coerceAtLeast(1.0)
+                val matchBoost = computeQueryMatchBoost(query, track)
+                val totalScore = rankScore + matchBoost
+                val existing = scoredById[track.id]
+                if (existing == null) {
+                    scoredById[track.id] = ScoredTrack(track, totalScore, insertionOrder++)
+                } else {
+                    // Track appeared in multiple sources (e.g. both YTM & Web): boost confidence
+                    // while keeping the first (higher-metadata YTM) Track instance.
+                    scoredById[track.id] = existing.copy(
+                        score = maxOf(existing.score, totalScore) + 6.0,
+                    )
+                }
+            }
+        }
+
+        // Unfiltered YTM top results + official Songs + YTM Videos + Web Videos all get balanced
+        // base weights so both audio songs and video-only songs surface immediately at the top.
+        addPool(ytmAll.take(15), baseWeight = 34.0, decay = 1.6)
+        addPool(ytmSongs.take(15), baseWeight = 30.0, decay = 1.6)
+        addPool(ytmVideos.take(15), baseWeight = 30.0, decay = 1.6)
+        addPool(webRelevance.take(20), baseWeight = 29.0, decay = 1.3)
+        addPool(freshWeb.filter { isRecentUpload(it.album) }.take(8), baseWeight = 25.0, decay = 1.5)
+
+        // Append any remaining items from each source so long result lists remain rich
+        addPool(ytmSongs.drop(15), baseWeight = 10.0, decay = 0.5)
+        addPool(ytmVideos.drop(15), baseWeight = 10.0, decay = 0.5)
+        addPool(webRelevance.drop(20), baseWeight = 9.0, decay = 0.5)
+
+        scoredById.values
+            .sortedWith(compareByDescending<ScoredTrack> { it.score }.thenBy { it.order })
+            .map { it.track }
+            .take(45)
+    }
+
+    /**
+     * Scores how closely a track's title & artist match the user's search query so exact-title
+     * video-only tracks jump ahead of partial/fuzzy catalog results.
+     */
+    private fun computeQueryMatchBoost(query: String, track: Track): Double {
+        val cleanQuery = query.lowercase(Locale.ROOT).trim()
+        if (cleanQuery.isBlank()) return 0.0
+        val titleLower = track.title.lowercase(Locale.ROOT)
+        val combinedLower = "$titleLower ${track.artist.lowercase(Locale.ROOT)}"
+
+        var boost = 0.0
+        if (titleLower == cleanQuery) {
+            boost += 24.0
+        } else if (titleLower.contains(cleanQuery)) {
+            boost += 16.0
+        } else if (combinedLower.contains(cleanQuery)) {
+            boost += 10.0
+        }
+
+        val tokens = cleanQuery.split(Regex("\\s+")).filter { it.length >= 2 }
+        if (tokens.isNotEmpty()) {
+            val matchedInTitle = tokens.count { titleLower.contains(it) }
+            val matchedInCombined = tokens.count { combinedLower.contains(it) }
+            val titleRatio = matchedInTitle.toDouble() / tokens.size
+            val combinedRatio = matchedInCombined.toDouble() / tokens.size
+            boost += titleRatio * 14.0 + combinedRatio * 8.0
+        }
+        return boost
+    }
+
+    /**
      * Merges YouTube Music catalog songs with fresh YouTube uploads so searching for a brand-new
-     * song released today/yesterday finds it immediately even on the default "Songs" tab.
+     * song released today/yesterday finds it immediately on the "Songs" tab as well.
      */
     private suspend fun searchSongsWithFreshUploads(query: String): List<Track> = coroutineScope {
         val country = deviceCountryCode()
@@ -356,13 +479,14 @@ class YouTubeMusicClient @Inject constructor(
         freshWeb.filter { isRecentUpload(it.album) }.take(6).forEach { merged.putIfAbsent(it.id, it) }
         // Then web relevance matches that are recent uploads (captures exact new song titles)
         webRelevance.filter { isRecentUpload(it.album) }.take(6).forEach { merged.putIfAbsent(it.id, it) }
-        // Remaining YTM songs & official music videos
+        // Interleave top music videos & remaining YTM songs so video-only tracks remain visible
+        ytmVideos.take(6).forEach { merged.putIfAbsent(it.id, it) }
         ytmSongs.drop(3).forEach { merged.putIfAbsent(it.id, it) }
-        ytmVideos.take(10).forEach { merged.putIfAbsent(it.id, it) }
+        ytmVideos.drop(6).take(8).forEach { merged.putIfAbsent(it.id, it) }
         // Remaining YouTube matches as catch-all for newly released/unindexed tracks
         webRelevance.forEach { merged.putIfAbsent(it.id, it) }
 
-        merged.values.take(35).toList()
+        merged.values.take(40).toList()
     }
 
     private suspend fun searchVideosWithFallback(query: String): List<Track> = coroutineScope {

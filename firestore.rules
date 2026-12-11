@@ -231,6 +231,13 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAppPresence(data) {
+      return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Collection: /users/{userId} (strictly owner-isolated PII; no listing) ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -681,6 +688,29 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'listening', 'shareEnabled', 'trackId', 'trackTitle', 'trackArtist', 'trackThumbnailUrl', 'trackDurationMs', 'playableOnline', 'friendUids', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- Collection: /app_presence/{userId} (Privacy-Safe Live Active App Users Heartbeat) ---
+    match /app_presence/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isOwner(userId) || existing().active == true
+      );
+      allow list: if isSignedIn() && existing().active == true;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidAppPresence(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'active', 'createdAt', 'updatedAt']);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidAppPresence(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }

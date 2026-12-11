@@ -297,7 +297,7 @@ fun JHMusicMiniPlayer(
     } else {
         0f
     }
-    val miniShape = RoundedCornerShape(if (glassEnabled) 24.dp else 18.dp)
+    val miniShape = RoundedCornerShape(if (glassEnabled) 28.dp else 26.dp)
 
     Surface(
         shape = miniShape,
@@ -346,7 +346,7 @@ fun JHMusicMiniPlayer(
                             scaleX = miniBassScale
                             scaleY = miniBassScale
                         },
-                    cornerRadius = 10.dp,
+                    cornerRadius = 14.dp,
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -418,14 +418,22 @@ fun JHMusicMiniPlayer(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp),
-                color = paletteColors.accent,
-                trackColor = Color.White.copy(alpha = 0.14f),
-            )
+                    .padding(horizontal = 20.dp, vertical = 2.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.16f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(paletteColors.accent),
+                )
+            }
         }
     }
 }

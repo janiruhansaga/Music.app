@@ -142,7 +142,7 @@ class MusicRepository @Inject constructor(
                     .getOrDefault(emptyList())
             }
             val ytDirectDeferred = async {
-                runCatching { youTubeMusicClient.search("$clean lyrics song", SearchFilter.SONGS) }
+                runCatching { youTubeMusicClient.search("$clean lyrics song", SearchFilter.ALL) }
                     .getOrDefault(emptyList())
             }
 
@@ -150,7 +150,7 @@ class MusicRepository @Inject constructor(
             val candidateTracksDeferred = candidates.map { candidate ->
                 async {
                     val q = "${candidate.trackName} ${candidate.artistName}".trim()
-                    runCatching { youTubeMusicClient.search(q, SearchFilter.SONGS).take(2) }
+                    runCatching { youTubeMusicClient.search(q, SearchFilter.ALL).take(2) }
                         .getOrDefault(emptyList())
                 }
             }

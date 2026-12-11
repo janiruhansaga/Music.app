@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.preferences.AppColorPalette
+import com.example.ui.theme.palettePreviewTokens
 import com.example.ui.util.DynamicAlbumColors
 
 /**
@@ -55,28 +57,31 @@ val LocalGlassUiEnabled = compositionLocalOf { false }
 
 /**
  * Ambient luminous iOS-style mesh canvas rendered behind the entire app when Glass UI is enabled,
- * giving translucent frosted cards, floating dock pills, and overlays vivid color refraction.
+ * giving translucent frosted cards, floating dock pills, and overlays vivid color refraction
+ * synchronized with the user's chosen [AppColorPalette].
  */
 @Composable
 fun GlassAmbientBackdrop(
     paletteColors: DynamicAlbumColors,
     enabled: Boolean,
+    colorPalette: AppColorPalette = AppColorPalette.CRIMSON_NIGHT,
     modifier: Modifier = Modifier,
 ) {
     if (!enabled) return
+    val tokens = palettePreviewTokens(colorPalette)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                drawRect(color = Color(0xFF050914))
+                drawRect(color = tokens.canvas)
 
-                // Top-left festive Santa crimson aurora
+                // Top-left primary palette aurora orb
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFD92642).copy(alpha = 0.30f),
-                            Color(0xFFD92642).copy(alpha = 0.08f),
+                            tokens.primary.copy(alpha = 0.30f),
+                            tokens.primary.copy(alpha = 0.08f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.16f, size.height * 0.14f),
@@ -84,11 +89,11 @@ fun GlassAmbientBackdrop(
                     ),
                 )
 
-                // Mid-right warm golden Christmas lantern / album accent orb
+                // Mid-right secondary accent & dynamic album orb
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFFFB732).copy(alpha = 0.24f),
+                            tokens.secondary.copy(alpha = 0.24f),
                             paletteColors.accent.copy(alpha = 0.14f),
                             Color.Transparent,
                         ),
@@ -97,12 +102,12 @@ fun GlassAmbientBackdrop(
                     ),
                 )
 
-                // Bottom-left moonlit winter ice-blue reflection behind floating dock
+                // Bottom-left luminous tertiary reflection behind floating dock
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.22f),
-                            Color(0xFF2EC486).copy(alpha = 0.06f),
+                            tokens.tertiary.copy(alpha = 0.22f),
+                            tokens.primary.copy(alpha = 0.06f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.25f, size.height * 0.88f),

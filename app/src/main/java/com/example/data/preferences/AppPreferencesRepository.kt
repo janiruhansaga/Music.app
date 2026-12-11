@@ -27,6 +27,16 @@ enum class SnowfallMode(val label: String) {
     PERIODIC("Periodic"),
 }
 
+enum class AppColorPalette(val label: String) {
+    CRIMSON_NIGHT("Crimson Night"),
+    OCEAN_CYAN("Ocean Pulse"),
+    ROYAL_AMETHYST("Royal Violet"),
+    EMERALD_AURORA("Emerald Neon"),
+    SUNSET_AMBER("Sunset Gold"),
+    ROSE_SAKURA("Rose Quartz"),
+    MIDNIGHT_MONO("Silver Mono"),
+}
+
 data class UserPreferences(
     val autoplayEnabled: Boolean = true,
     val audioQuality: AudioQuality = AudioQuality.HIGH,
@@ -35,6 +45,7 @@ data class UserPreferences(
     val bassBoostStrength: Int = 0,
     val updateFeedUrl: String = "",
     val glassUiEnabled: Boolean = false,
+    val colorPalette: AppColorPalette = AppColorPalette.CRIMSON_NIGHT,
     val guestModeEnabled: Boolean = false,
     val recentCommuteStopsJson: String = "",
     val commuteVoiceLanguage: String = "BOTH",
@@ -64,6 +75,8 @@ class AppPreferencesRepository @Inject constructor(
             bassBoostStrength = (prefs[KEY_BASS_BOOST] ?: 0).coerceIn(0, 1000),
             updateFeedUrl = prefs[KEY_UPDATE_FEED_URL] ?: "",
             glassUiEnabled = prefs[KEY_GLASS_UI] ?: false,
+            colorPalette = AppColorPalette.entries.find { it.name == prefs[KEY_COLOR_PALETTE] }
+                ?: AppColorPalette.CRIMSON_NIGHT,
             guestModeEnabled = prefs[KEY_GUEST_MODE] ?: false,
             recentCommuteStopsJson = prefs[KEY_RECENT_COMMUTE_STOPS] ?: "",
             commuteVoiceLanguage = prefs[KEY_COMMUTE_VOICE_LANGUAGE] ?: "BOTH",
@@ -107,6 +120,10 @@ class AppPreferencesRepository @Inject constructor(
 
     suspend fun setGlassUiEnabled(enabled: Boolean) {
         context.jhMusicDataStore.edit { it[KEY_GLASS_UI] = enabled }
+    }
+
+    suspend fun setColorPalette(palette: AppColorPalette) {
+        context.jhMusicDataStore.edit { it[KEY_COLOR_PALETTE] = palette.name }
     }
 
     suspend fun setGuestModeEnabled(enabled: Boolean) {
@@ -169,6 +186,7 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_BASS_BOOST = intPreferencesKey("bass_boost_strength")
         private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         private val KEY_GLASS_UI = booleanPreferencesKey("glass_ui_enabled")
+        private val KEY_COLOR_PALETTE = stringPreferencesKey("color_palette")
         private val KEY_GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
         private val KEY_RECENT_COMMUTE_STOPS = stringPreferencesKey("recent_commute_stops_json")
         private val KEY_COMMUTE_VOICE_LANGUAGE = stringPreferencesKey("commute_voice_language")

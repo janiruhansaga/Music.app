@@ -47,6 +47,7 @@ import com.example.R
 import com.example.domain.model.ArtistItem
 import com.example.domain.model.Track
 import com.example.ui.components.ArtistRowItem
+import com.example.ui.components.LocalBottomDockClearance
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.LibraryUiState
 import java.util.Locale
@@ -125,11 +126,17 @@ fun LibraryArtistsTabContent(
             )
         }
     } else {
+        val bottomDockClearance = LocalBottomDockClearance.current
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("library_artists_list"),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 8.dp,
+                end = 8.dp,
+                top = 8.dp,
+                bottom = 16.dp + bottomDockClearance,
+            ),
         ) {
             items(
                 items = artistGroups,
@@ -163,12 +170,13 @@ fun LibraryArtistDetailView(
         if (group.tracks.size == 1) "1 song in your library" else "${group.tracks.size} songs in your library"
     }
 
+    val bottomDockClearance = LocalBottomDockClearance.current
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .testTag("library_artist_detail"),
-        contentPadding = PaddingValues(bottom = 112.dp),
+        contentPadding = PaddingValues(bottom = 24.dp + bottomDockClearance),
     ) {
         item(key = "lib_artist_top_bar") {
             Row(

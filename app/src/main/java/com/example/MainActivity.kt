@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.chat.ChatNotificationMonitor
 import com.example.commute.CommuteAlarmManager
+import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.security.SecureScreenEffect
 import com.example.security.SecurityIntegrityManager
@@ -61,7 +62,14 @@ class MainActivity : FragmentActivity() {
             handleIncomingIntents(intent)
         }
         setContent {
-            JHMusicTheme(darkTheme = true) {
+            val topPrefs by preferencesRepository.preferences
+                .collectAsStateWithLifecycle(initialValue = null)
+            val activePalette = topPrefs?.colorPalette ?: AppColorPalette.CRIMSON_NIGHT
+
+            JHMusicTheme(
+                colorPalette = activePalette,
+                darkTheme = true,
+            ) {
                 if (securityReport.shouldBlockInRelease) {
                     SecurityTamperBlockingScreen(
                         report = securityReport,

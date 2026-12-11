@@ -57,6 +57,7 @@ import com.example.domain.model.ArtistItem
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import com.example.ui.components.ArtistRowItem
+import com.example.ui.components.LocalBottomDockClearance
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.TrackRowItem
 import com.example.ui.viewmodel.SearchUiState
@@ -208,11 +209,17 @@ fun SearchScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 searchState.query.isBlank() && searchHistory.isNotEmpty() -> {
+                    val bottomDockClearance = LocalBottomDockClearance.current
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("search_history_list"),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 4.dp,
+                            bottom = 16.dp + bottomDockClearance,
+                        ),
                     ) {
                         item(key = "history_header") {
                             Row(
@@ -379,13 +386,14 @@ fun SearchScreen(
                 }
 
                 else -> {
+                    val bottomDockClearance = LocalBottomDockClearance.current
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 8.dp,
                             end = 8.dp,
                             top = 4.dp,
-                            bottom = 24.dp,
+                            bottom = 24.dp + bottomDockClearance,
                         ),
                     ) {
                         // Live Suggestions from YouTube Music
@@ -477,7 +485,15 @@ fun SearchScreen(
                             if (searchState.results.isNotEmpty()) {
                                 item(key = "songs_section_header") {
                                     Text(
-                                        text = stringResource(R.string.search_filter_songs),
+                                        text = stringResource(
+                                            if (searchState.filter == SearchFilter.ALL ||
+                                                searchState.filter == SearchFilter.ARTISTS
+                                            ) {
+                                                R.string.search_results_songs_and_videos
+                                            } else {
+                                                R.string.search_filter_songs
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),

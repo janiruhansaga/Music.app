@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDone
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -82,6 +86,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
+import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.SnowfallMode
 import com.example.data.preferences.UserPreferences
@@ -89,10 +94,13 @@ import com.example.data.update.UpdateCheckResult
 import com.example.player.AudioEffectsState
 import com.example.security.SecurityIntegrityReport
 import com.example.ui.components.AdaptiveGlassCard
+import com.example.ui.components.LiveActiveUsersBadge
+import com.example.ui.components.LocalBottomDockClearance
 import com.example.ui.components.formatCacheSize
 import com.example.ui.components.openUrlInBrowser
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.palettePreviewTokens
 
 @Composable
 fun SettingsScreen(
@@ -115,6 +123,8 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleGlassUi: (Boolean) -> Unit,
+    onSelectColorPalette: (AppColorPalette) -> Unit = {},
+    liveActiveUsersCount: Int? = null,
     onToggleSnowfall: (Boolean) -> Unit = {},
     onSelectSnowfallMode: (SnowfallMode) -> Unit = {},
     onSelectSnowfallIntervalSeconds: (Int) -> Unit = {},
@@ -187,18 +197,28 @@ fun SettingsScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Playback, Apple Glass UI, Playlists & Updates",
+                    text = "Playback, Theme Colors, Apple Glass & Updates",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (liveActiveUsersCount != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                LiveActiveUsersBadge(activeCount = liveActiveUsersCount)
+            }
         }
 
+        val bottomDockClearance = LocalBottomDockClearance.current
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = 32.dp + bottomDockClearance,
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 0. Google Account & Cloud Sync (Optional — supports Guest Mode)
@@ -472,6 +492,120 @@ fun SettingsScreen(
                             onCheckedChange = onToggleGlassUi,
                             modifier = Modifier.testTag("settings_glass_ui_switch"),
                         )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+
+                    // Customizable App Color Palette Picker
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_color_palette_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_color_palette_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_color_palette_row"),
+                    ) {
+                        items(AppColorPalette.entries) { palette ->
+                            val selected = preferences.colorPalette == palette
+                            val tokens = palettePreviewTokens(palette)
+                            val cardShape = RoundedCornerShape(18.dp)
+
+                            Column(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .clip(cardShape)
+                                    .background(
+                                        color = if (selected) {
+                                            tokens.primary.copy(alpha = 0.20f)
+                                        } else {
+                                            tokens.canvas.copy(alpha = 0.85f)
+                                        },
+                                        shape = cardShape,
+                                    )
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) {
+                                            tokens.primary
+                                        } else {
+                                            Color.White.copy(alpha = 0.14f)
+                                        },
+                                        shape = cardShape,
+                                    )
+                                    .clickable { onSelectColorPalette(palette) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .testTag("settings_palette_${palette.name.lowercase()}"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(42.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = palette.label,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.secondary)
+                                            .border(1.5.dp, tokens.canvas, CircleShape),
+                                    )
+                                }
+                                Text(
+                                    text = palette.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
 
                     HorizontalDivider(

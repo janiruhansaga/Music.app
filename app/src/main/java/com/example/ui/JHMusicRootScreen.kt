@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,17 +64,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -83,6 +95,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.data.cloud.AppPresence
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.PlaylistWithSongs
@@ -93,7 +106,7 @@ import com.example.ui.auth.getAppSigningSha1
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.AppUpdateAvailableDialog
-import com.example.ui.components.AppleGlassFloatingNavBar
+import com.example.ui.components.AppleCollapsibleMusicDock
 import com.example.ui.components.ArtistDetailOverlay
 import com.example.ui.components.AudioEffectsBottomSheet
 import com.example.ui.components.ChristmasSnowOverlay
@@ -105,6 +118,7 @@ import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
 import com.example.ui.components.JHWrappedSheet
+import com.example.ui.components.LocalBottomDockClearance
 import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.LyricsQuoteCardSheet
 import com.example.ui.components.ManualLyricsSearchSheet
@@ -122,6 +136,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.YouTubeImportDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.ui.util.rememberDynamicAlbumColors
 import com.example.ui.viewmodel.CloudLibraryViewModel
 import com.example.ui.viewmodel.CloudUiState
@@ -266,6 +281,51 @@ fun JHMusicRootScreen(
         cloudViewModel.friendsListening.collectAsStateWithLifecycle().value
     } else {
         emptyMap()
+    }
+    val liveActiveUsersCount: Int? = if (cloudViewModel != null) {
+        cloudViewModel.liveActiveUsersCount.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppInForeground by remember { mutableStateOf(true) }
+
+    // Real-time App Presence heartbeat: marks user active while foregrounded and inactive on background
+    DisposableEffect(lifecycleOwner, currentUser?.uid, cloudViewModel) {
+        val cvm = cloudViewModel
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    isAppInForeground = true
+                    cvm?.setAppPresenceActive(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isAppInForeground = false
+                    cvm?.setAppPresenceActive(false)
+                }
+                else -> Unit
+            }
+        }
+        if (currentUser != null && cvm != null) {
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                isAppInForeground = true
+                cvm.setAppPresenceActive(true)
+            }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(currentUser?.uid, cloudViewModel, isAppInForeground) {
+        val cvm = cloudViewModel ?: return@LaunchedEffect
+        if (currentUser == null || !isAppInForeground) return@LaunchedEffect
+        while (true) {
+            delay(AppPresence.HEARTBEAT_INTERVAL_MS)
+            cvm.setAppPresenceActive(true)
+        }
     }
 
     val cloudFavoritesCount = (cloudFavoritesState as? CloudUiState.Success)?.data?.size ?: 0
@@ -500,8 +560,52 @@ fun JHMusicRootScreen(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    var isDockCollapsed by rememberSaveable { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(currentDestination?.route) {
+        isDockCollapsed = false
+    }
+
+    val dockScrollConnection = remember(density) {
+        val collapseThresholdPx = with(density) { 28.dp.toPx() }
+        val expandThresholdPx = with(density) { 22.dp.toPx() }
+        var accumulatedDy = 0f
+
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val dy = consumed.y
+                if (dy < -1f) {
+                    if (accumulatedDy > 0f) accumulatedDy = 0f
+                    accumulatedDy += dy
+                    if (accumulatedDy <= -collapseThresholdPx) {
+                        if (!isDockCollapsed) isDockCollapsed = true
+                        accumulatedDy = 0f
+                    }
+                } else if (dy > 1f) {
+                    if (accumulatedDy < 0f) accumulatedDy = 0f
+                    accumulatedDy += dy
+                    if (accumulatedDy >= expandThresholdPx) {
+                        if (isDockCollapsed) isDockCollapsed = false
+                        accumulatedDy = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                accumulatedDy = 0f
+                return Velocity.Zero
+            }
+        }
+    }
 
     fun navigateTopLevel(route: Any) {
+        isDockCollapsed = false
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -511,85 +615,53 @@ fun JHMusicRootScreen(
         }
     }
 
+    val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     CompositionLocalProvider(
         LocalGlassUiEnabled provides glassEnabled,
         LocalContentColor provides MaterialTheme.colorScheme.onBackground,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
+            val bottomDockClearance = when {
+                !useNavRail && playbackState.currentTrack != null -> 152.dp + navBarBottomInset
+                !useNavRail -> 88.dp + navBarBottomInset
+                playbackState.currentTrack != null -> 92.dp
+                else -> 0.dp
+            }
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            CompositionLocalProvider(
+                LocalBottomDockClearance provides bottomDockClearance,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                 // Ambient Apple iOS Liquid Glass Mesh Background (only rendered when Glass UI is ON)
                 GlassAmbientBackdrop(
                     paletteColors = paletteColors,
                     enabled = glassEnabled,
+                    colorPalette = userPreferences.colorPalette,
                 )
 
                 Scaffold(
                     containerColor = if (glassEnabled) Color.Transparent else MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (!useNavRail) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                if (playbackState.currentTrack != null) {
-                                    JHMusicMiniPlayer(
-                                        playbackState = playbackState,
-                                        beatState = beatState,
-                                        paletteColors = paletteColors,
-                                        onExpand = { isPlayerExpanded = true },
-                                        onTogglePlayPause = viewModel.playbackController::togglePlayPause,
-                                        onSkipNext = viewModel.playbackController::skipNext,
-                                    )
-                                }
-
-                                if (glassEnabled) {
-                                    // Authentic Apple iOS floating frosted pill dock
-                                    AppleGlassFloatingNavBar(
-                                        items = destinations.map { dest ->
-                                            GlassNavTabItem(
-                                                label = stringResource(dest.labelRes),
-                                                selectedIcon = dest.selectedIcon,
-                                                unselectedIcon = dest.unselectedIcon,
-                                                selected = currentDestination?.hasRoute(dest.route::class) == true,
-                                                tag = dest.tag,
-                                                onClick = { navigateTopLevel(dest.route) },
-                                            )
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = if (!useNavRail) {
+                                Modifier
+                                    .navigationBarsPadding()
+                                    .padding(
+                                        bottom = if (playbackState.currentTrack != null && !isDockCollapsed) {
+                                            142.dp
+                                        } else {
+                                            76.dp
                                         },
-                                        accentColor = paletteColors.accent,
                                     )
-                                } else {
-                                    NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        windowInsets = WindowInsets.navigationBars,
-                                    ) {
-                                        destinations.forEach { dest ->
-                                            val selected = currentDestination?.hasRoute(dest.route::class) == true
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = { navigateTopLevel(dest.route) },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                        contentDescription = stringResource(dest.labelRes),
-                                                    )
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = stringResource(dest.labelRes),
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag(dest.tag),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            } else {
+                                Modifier
+                            },
+                        )
                     },
                 ) { innerPadding ->
                     Row(
@@ -624,7 +696,18 @@ fun JHMusicRootScreen(
                             }
                         }
 
-                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .then(
+                                    if (!useNavRail) {
+                                        Modifier.nestedScroll(dockScrollConnection)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
                             NavHost(
                                 navController = navController,
                                 startDestination = HomeRoute,
@@ -666,6 +749,7 @@ fun JHMusicRootScreen(
                                             viewModel.clearSongFinderResults()
                                             showSongFinderSheet = true
                                         },
+                                        liveActiveUsersCount = liveActiveUsersCount,
                                     )
                                 }
 
@@ -861,13 +945,18 @@ fun JHMusicRootScreen(
                                         },
                                         onSignOut = {
                                             onResetGuestPromptAfterSignOut()
-                                            signOutGoogle(
-                                                credentialManager = credentialManager,
-                                                scope = coroutineScope,
-                                            )
+                                            coroutineScope.launch {
+                                                cloudViewModel?.markAppPresenceInactiveBeforeSignOut()
+                                                signOutGoogle(
+                                                    credentialManager = credentialManager,
+                                                    scope = coroutineScope,
+                                                )
+                                            }
                                         },
                                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,
+                                        onSelectColorPalette = viewModel::setColorPalette,
+                                        liveActiveUsersCount = liveActiveUsersCount,
                                         onToggleSnowfall = { enabled ->
                                             viewModel.setSnowfallEnabled(enabled)
                                             if (enabled) snowPreviewTrigger++
@@ -902,6 +991,31 @@ fun JHMusicRootScreen(
                                         onCheckForUpdates = viewModel::checkForUpdatesNow,
                                     )
                                 }
+                            }
+
+                            // Phone/Compact Apple iOS-style collapsible bottom dock + inline mini player
+                            if (!useNavRail) {
+                                AppleCollapsibleMusicDock(
+                                    items = destinations.map { dest ->
+                                        GlassNavTabItem(
+                                            label = stringResource(dest.labelRes),
+                                            selectedIcon = dest.selectedIcon,
+                                            unselectedIcon = dest.unselectedIcon,
+                                            selected = currentDestination?.hasRoute(dest.route::class) == true,
+                                            tag = dest.tag,
+                                            onClick = { navigateTopLevel(dest.route) },
+                                        )
+                                    },
+                                    playbackState = playbackState,
+                                    beatState = beatState,
+                                    paletteColors = paletteColors,
+                                    collapsed = isDockCollapsed,
+                                    onExpandDock = { isDockCollapsed = false },
+                                    onExpandPlayer = { isPlayerExpanded = true },
+                                    onTogglePlayPause = viewModel.playbackController::togglePlayPause,
+                                    onSkipNext = viewModel.playbackController::skipNext,
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
                             }
 
                             // Tablet/Expanded Mini-Player pinned cleanly at bottom
@@ -1167,11 +1281,12 @@ fun JHMusicRootScreen(
                     fadeOutDurationMs = 900,
                 )
 
-                // App-open Santa & galloping reindeer sleigh flying smoothly across the middle
-                if (!hasPlayedSantaIntro) {
-                    SantaSleighIntroOverlay(
-                        onFinished = { hasPlayedSantaIntro = true },
-                    )
+                    // App-open Santa & galloping reindeer sleigh flying smoothly across the middle
+                    if (!hasPlayedSantaIntro) {
+                        SantaSleighIntroOverlay(
+                            onFinished = { hasPlayedSantaIntro = true },
+                        )
+                    }
                 }
             }
         }

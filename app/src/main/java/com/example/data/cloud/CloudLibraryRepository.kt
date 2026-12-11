@@ -619,4 +619,73 @@ class CloudLibraryRepository(
             Result.failure(e)
         }
     }
+
+    // --- Real-Time Active App Users Presence (/app_presence) ---
+
+    fun observeActiveAppPresences(currentUserId: String): Flow<List<AppPresence>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "app_presence"
+        emitAll(
+            db.collection("app_presence")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AppPresence::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                },
+        )
+    }
+
+    suspend fun updateAppPresence(active: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("User must be signed in before updating app presence."))
+        }
+        val docRef = db.collection("app_presence").document(uid)
+        return try {
+            val signedInUid = requireUserId()
+            check(signedInUid == uid) { "Signed-in user mismatch for app presence." }
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
 }

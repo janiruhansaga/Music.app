@@ -6,6 +6,7 @@
     <string name="nav_search">Search</string>
     <string name="nav_library">Library</string>
     <string name="nav_chat">Chat</string>
+    <string name="dock_expand_navigation">Expand navigation tabs</string>
 
     <!-- Home -->
     <string name="home_greeting_subtitle">Merry Christmas • Pure, ad-free sound</string>
@@ -15,11 +16,18 @@
     <string name="home_retry">Retry</string>
     <string name="home_refresh">Refresh recommendations</string>
     <string name="home_empty_hint">Pull to refresh or search YouTube Music to start listening.</string>
+    <string name="live_users_online_suffix">online</string>
+    <string name="live_users_online_cd">%1$d people using JH Music right now</string>
+    <string name="live_users_sign_in_short">Live</string>
+    <string name="live_users_sign_in_cd">Sign in to see live online users</string>
+    <string name="settings_color_palette_title">Color Palette</string>
+    <string name="settings_color_palette_subtitle">Customize accent and theme colors across JH Music</string>
 
     <!-- Search -->
     <string name="search_placeholder">Search songs, artists, albums…</string>
     <string name="search_clear">Clear search</string>
     <string name="search_filter_songs">Songs</string>
+    <string name="search_results_songs_and_videos">Songs &amp; Videos</string>
     <string name="search_filter_albums">Albums</string>
     <string name="search_filter_artists">Artists</string>
     <string name="search_empty_title">Discover anything</string>

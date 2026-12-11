@@ -11,6 +11,7 @@ import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.ListeningSessionEntity
 import com.example.data.local.PlaylistWithSongs
 import com.example.data.lyrics.LrcParser
+import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.SnowfallMode
@@ -84,7 +85,7 @@ data class HomeUiState(
 @Immutable
 data class SearchUiState(
     val query: String = "",
-    val filter: SearchFilter = SearchFilter.SONGS,
+    val filter: SearchFilter = SearchFilter.ALL,
     val isLoading: Boolean = false,
     val artists: List<ArtistItem> = emptyList(),
     val results: List<Track> = emptyList(),
@@ -307,7 +308,7 @@ class MainViewModel @Inject constructor(
 
             if (collected.size < 6) {
                 val query = "${seed.artist} ${seed.title}".trim()
-                runCatching { repository.searchOnline(query, SearchFilter.SONGS) }
+                runCatching { repository.searchOnline(query, SearchFilter.ALL) }
                     .getOrDefault(emptyList())
                     .filter { it.id != seed.id }
                     .forEach { collected.putIfAbsent(it.id, it) }
@@ -505,13 +506,15 @@ class MainViewModel @Inject constructor(
                         runCatching { repository.searchArtists(query) }.getOrDefault(emptyList())
                     }
                     val songsDeferred = async {
-                        runCatching { repository.searchOnline(query, SearchFilter.SONGS) }.getOrDefault(emptyList())
+                        runCatching { repository.searchOnline(query, SearchFilter.ALL) }.getOrDefault(emptyList())
                     }
                     val matchedArtists = artistsDeferred.await()
                     val matchedSongs = songsDeferred.await()
                     matchedArtists to matchedSongs
                 }
-                SearchFilter.SONGS -> coroutineScope {
+                SearchFilter.ALL,
+                SearchFilter.SONGS,
+                -> coroutineScope {
                     val artistsDeferred = async {
                         runCatching { repository.searchArtists(query) }
                             .getOrDefault(emptyList())
@@ -705,6 +708,13 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun setColorPalette(palette: AppColorPalette) {
+        viewModelScope.launch {
+            preferencesRepository.setColorPalette(palette)
+            showMessage("Color palette changed to ${palette.label}")
+        }
+    }
+
     fun setSnowfallEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setSnowfallEnabled(enabled)
@@ -771,7 +781,7 @@ class MainViewModel @Inject constructor(
         if (query.isBlank()) return
         viewModelScope.launch {
             showMessage("Finding \"${presence.trackTitle}\"…")
-            val match = runCatching { repository.searchOnline(query, SearchFilter.SONGS) }
+            val match = runCatching { repository.searchOnline(query, SearchFilter.ALL) }
                 .getOrDefault(emptyList())
                 .firstOrNull()
             if (match != null) {

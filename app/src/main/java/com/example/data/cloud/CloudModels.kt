@@ -184,3 +184,29 @@ fun sanitizeFirestoreDocId(rawId: String): String {
 fun publicPlaylistDocId(creatorUid: String, localPlaylistId: Long): String =
     sanitizeFirestoreDocId("pub_${creatorUid}_$localPlaylistId")
 
+/**
+ * Privacy-safe foreground presence heartbeat (no PII) stored at `/app_presence/{userId}`.
+ * Queried with `.whereEqualTo("active", true)` to compute the real-time active users count.
+ */
+@Keep
+@IgnoreExtraProperties
+data class AppPresence(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val active: Boolean = false,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+) {
+    fun isCurrentlyActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!active) return false
+        val lastMs = updatedAt?.toDate()?.time ?: nowMs
+        return (nowMs - lastMs) <= ACTIVE_WINDOW_MS
+    }
+
+    companion object {
+        const val HEARTBEAT_INTERVAL_MS = 90_000L
+        const val ACTIVE_WINDOW_MS = 4 * 60_000L
+    }
+}
+
+
