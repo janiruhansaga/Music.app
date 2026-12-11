@@ -803,6 +803,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "Developer-published live app release metadata at /app_config/latest_release for instant in-app update popups across all signed-in JH Music users.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest Android versionCode (1 to 999999)."
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Latest semantic version string, e.g. 1.6.4 (1 to 40 chars)."
+        },
+        "releaseNotes": {
+          "type": "string",
+          "description": "Changelog shown inside the in-app update dialog (max 1000 chars)."
+        },
+        "downloadUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "HTTPS-only APK or release download URL (10 to 500 chars)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the developer who published this release."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "latestVersionCode",
+        "latestVersionName",
+        "releaseNotes",
+        "downloadUrl",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -877,6 +924,12 @@
         "$ref": "#/entities/AppPresence"
       },
       "description": "Real-time foreground active heartbeat documents (no PII) queried with active == true to show live online users count."
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppReleaseConfig"
+      },
+      "description": "Live app release config document (/app_config/latest_release) readable by signed-in users and writable only by the JH Music developer."
     }
   }
 }

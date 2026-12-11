@@ -96,6 +96,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.data.cloud.AppPresence
+import com.example.data.cloud.CloudAppRelease
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.PlaylistWithSongs
@@ -286,6 +287,21 @@ fun JHMusicRootScreen(
         cloudViewModel.liveActiveUsersCount.collectAsStateWithLifecycle().value
     } else {
         null
+    }
+    val latestCloudRelease: CloudAppRelease? = if (cloudViewModel != null) {
+        cloudViewModel.latestCloudRelease.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val isPublishingCloudRelease = if (cloudViewModel != null) {
+        cloudViewModel.isPublishingRelease.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
+    val isDeveloperUser = currentUser?.email.equals(CloudAppRelease.DEVELOPER_EMAIL, ignoreCase = true)
+
+    LaunchedEffect(latestCloudRelease) {
+        viewModel.onCloudReleaseReceived(latestCloudRelease)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -988,7 +1004,34 @@ fun JHMusicRootScreen(
                                         onOpenYouTubePlaylistImport = { showYouTubeImportDialog = true },
                                         onRefreshCacheSize = viewModel::refreshCacheSize,
                                         onClearCache = viewModel::clearAudioCache,
-                                        onCheckForUpdates = viewModel::checkForUpdatesNow,
+                                        onCheckForUpdates = {
+                                            coroutineScope.launch {
+                                                val freshCloud = cloudViewModel?.fetchLatestCloudReleaseOnce()
+                                                    ?: latestCloudRelease
+                                                viewModel.checkForUpdatesNow(freshCloud)
+                                            }
+                                        },
+                                        isDeveloper = isDeveloperUser,
+                                        latestCloudRelease = latestCloudRelease,
+                                        isPublishingCloudRelease = isPublishingCloudRelease,
+                                        onPublishCloudRelease = { versionCode, versionName, releaseNotes, downloadUrl ->
+                                            cloudViewModel?.publishAppRelease(
+                                                versionCode = versionCode,
+                                                versionName = versionName,
+                                                releaseNotes = releaseNotes,
+                                                downloadUrl = downloadUrl,
+                                            ) { result ->
+                                                result.onSuccess {
+                                                    viewModel.showMessage(
+                                                        "Update popup v$versionName sent live to all JH Music users!",
+                                                    )
+                                                }.onFailure { err ->
+                                                    viewModel.showMessage(
+                                                        err.message ?: "Failed to broadcast update popup.",
+                                                    )
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                             }

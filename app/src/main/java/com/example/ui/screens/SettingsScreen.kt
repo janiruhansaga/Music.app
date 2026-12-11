@@ -82,10 +82,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.BuildConfig
 import com.example.R
 import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
+import com.example.data.cloud.CloudAppRelease
 import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.SnowfallMode
@@ -143,6 +149,10 @@ fun SettingsScreen(
     onRefreshCacheSize: () -> Unit,
     onClearCache: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    isDeveloper: Boolean = false,
+    latestCloudRelease: CloudAppRelease? = null,
+    isPublishingCloudRelease: Boolean = false,
+    onPublishCloudRelease: (Int, String, String, String) -> Unit = { _, _, _, _ -> },
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1402,6 +1412,184 @@ fun SettingsScreen(
 
                         else -> Unit
                     }
+
+                    if (isDeveloper) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        DeveloperUpdateBroadcastPanel(
+                            latestCloudRelease = latestCloudRelease,
+                            isPublishing = isPublishingCloudRelease,
+                            onPublish = onPublishCloudRelease,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperUpdateBroadcastPanel(
+    latestCloudRelease: CloudAppRelease?,
+    isPublishing: Boolean,
+    onPublish: (Int, String, String, String) -> Unit,
+) {
+    var versionCodeText by remember(latestCloudRelease?.latestVersionCode) {
+        mutableStateOf(
+            maxOf(
+                BuildConfig.VERSION_CODE,
+                latestCloudRelease?.latestVersionCode ?: 0,
+            ).toString(),
+        )
+    }
+    var versionNameText by remember(latestCloudRelease?.latestVersionName) {
+        mutableStateOf(
+            latestCloudRelease?.latestVersionName?.takeIf { it.isNotBlank() }
+                ?: BuildConfig.VERSION_NAME,
+        )
+    }
+    var releaseNotesText by remember(latestCloudRelease?.releaseNotes) {
+        mutableStateOf(
+            latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
+                ?: "Unstretched album artwork, glowing orb seekbar, live online users & smoother playback.",
+        )
+    }
+    var downloadUrlText by remember(latestCloudRelease?.downloadUrl) {
+        mutableStateOf(
+            latestCloudRelease?.downloadUrl?.takeIf { it.isNotBlank() }
+                ?: "https://github.com/janiruhansaga/Music.app/releases/latest",
+        )
+    }
+
+    val parsedCode = versionCodeText.trim().toIntOrNull()
+    val isValidForm = parsedCode != null &&
+        parsedCode in 1..999_999 &&
+        versionNameText.trim().isNotBlank() &&
+        downloadUrlText.trim().startsWith("https://", ignoreCase = true) &&
+        downloadUrlText.trim().length >= 10
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Campaign,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_dev_broadcast_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_dev_broadcast_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (latestCloudRelease != null && latestCloudRelease.latestVersionName.isNotBlank()) {
+                Text(
+                    text = "Live broadcast: v${latestCloudRelease.latestVersionName} (Build ${latestCloudRelease.latestVersionCode})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldSuccess,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = versionCodeText,
+                    onValueChange = { versionCodeText = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Build Code") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(0.42f)
+                        .testTag("settings_dev_version_code_input"),
+                )
+                OutlinedTextField(
+                    value = versionNameText,
+                    onValueChange = { versionNameText = it.take(40) },
+                    label = { Text("Version") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(0.58f)
+                        .testTag("settings_dev_version_name_input"),
+                )
+            }
+
+            OutlinedTextField(
+                value = releaseNotesText,
+                onValueChange = { releaseNotesText = it.take(1000) },
+                label = { Text("Release Notes") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_dev_release_notes_input"),
+            )
+
+            OutlinedTextField(
+                value = downloadUrlText,
+                onValueChange = { downloadUrlText = it.take(500) },
+                label = { Text("HTTPS Download Link") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_dev_download_url_input"),
+            )
+
+            Button(
+                onClick = {
+                    val code = parsedCode ?: return@Button
+                    onPublish(
+                        code,
+                        versionNameText.trim(),
+                        releaseNotesText.trim(),
+                        downloadUrlText.trim(),
+                    )
+                },
+                enabled = isValidForm && !isPublishing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_dev_publish_update_button"),
+            ) {
+                if (isPublishing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_dev_broadcast_sending))
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_dev_broadcast_button))
                 }
             }
         }

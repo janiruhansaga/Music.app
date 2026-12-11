@@ -688,4 +688,122 @@ class CloudLibraryRepository(
             Result.failure(e)
         }
     }
+
+    // --- Live App Release Broadcast (/app_config/latest_release) ---
+
+    fun observeLatestAppRelease(currentUserId: String): Flow<CloudAppRelease?> = flow {
+        if (currentUserId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val docRef = db.collection(CloudAppRelease.CONFIG_COLLECTION)
+            .document(CloudAppRelease.LATEST_RELEASE_DOC_ID)
+        emitAll(
+            docRef.snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            CloudAppRelease::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
+                    }
+                    emit(null)
+                },
+        )
+    }
+
+    suspend fun fetchLatestAppReleaseOnce(): CloudAppRelease? {
+        if (auth.currentUser == null) return null
+        val docRef = db.collection(CloudAppRelease.CONFIG_COLLECTION)
+            .document(CloudAppRelease.LATEST_RELEASE_DOC_ID)
+        return try {
+            val snapshot = docRef.get().await()
+            if (snapshot.exists()) {
+                snapshot.toObject(
+                    CloudAppRelease::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                )
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docRef.path)
+            null
+        }
+    }
+
+    suspend fun publishAppReleaseUpdate(
+        versionCode: Int,
+        versionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+    ): Result<Unit> {
+        val docRef = db.collection(CloudAppRelease.CONFIG_COLLECTION)
+            .document(CloudAppRelease.LATEST_RELEASE_DOC_ID)
+        return try {
+            val uid = requireUserId()
+            val email = auth.currentUser?.email.orEmpty()
+            if (!email.equals(CloudAppRelease.DEVELOPER_EMAIL, ignoreCase = true)) {
+                return Result.failure(SecurityException("Only the JH Music developer can broadcast app updates."))
+            }
+
+            val safeVersionCode = versionCode.coerceIn(1, 999_999)
+            val safeVersionName = versionName.trim().take(40)
+            if (safeVersionName.isBlank()) {
+                return Result.failure(IllegalArgumentException("Version name cannot be empty."))
+            }
+            val safeNotes = releaseNotes.trim().take(1000)
+            val safeUrl = downloadUrl.trim().take(500)
+            if (!safeUrl.startsWith("https://", ignoreCase = true) || safeUrl.length < 10) {
+                return Result.failure(IllegalArgumentException("Download URL must be a valid https:// link."))
+            }
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "latestVersionCode" to safeVersionCode,
+                        "latestVersionName" to safeVersionName,
+                        "releaseNotes" to safeNotes,
+                        "downloadUrl" to safeUrl,
+                        "updatedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "latestVersionCode" to safeVersionCode,
+                        "latestVersionName" to safeVersionName,
+                        "releaseNotes" to safeNotes,
+                        "downloadUrl" to safeUrl,
+                        "updatedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
 }
+

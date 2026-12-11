@@ -209,4 +209,25 @@ data class AppPresence(
     }
 }
 
-
+/**
+ * Developer-published live app release metadata stored at `/app_config/latest_release`.
+ * Readable by all signed-in users for instant live update popups; writable only by the developer.
+ */
+@Keep
+@IgnoreExtraProperties
+data class CloudAppRelease(
+    @DocumentId val id: String = "",
+    val latestVersionCode: Int = 0,
+    val latestVersionName: String = "",
+    val releaseNotes: String = "",
+    val downloadUrl: String = "",
+    val updatedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    companion object {
+        const val DEVELOPER_EMAIL = "janiruhansaga2025@gmail.com"
+        const val CONFIG_COLLECTION = "app_config"
+        const val LATEST_RELEASE_DOC_ID = "latest_release"
+    }
+}

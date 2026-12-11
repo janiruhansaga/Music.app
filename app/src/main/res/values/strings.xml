@@ -246,4 +246,10 @@
     <string name="settings_section_security">Security &amp; Protection</string>
     <string name="settings_screen_protection_title">Block Screenshots App-Wide</string>
     <string name="settings_screen_protection_subtitle">Apply FLAG_SECURE everywhere (Private Chat, PIN Lock &amp; View-Once photos are always protected)</string>
+
+    <!-- Developer Live Update Broadcast -->
+    <string name="settings_dev_broadcast_title">Push Update Popup (Developer)</string>
+    <string name="settings_dev_broadcast_subtitle">Instantly sends an update popup to all signed-in JH Music users via Cloud</string>
+    <string name="settings_dev_broadcast_button">Send Update Popup to All Users</string>
+    <string name="settings_dev_broadcast_sending">Sending update popup…</string>
 </resources>

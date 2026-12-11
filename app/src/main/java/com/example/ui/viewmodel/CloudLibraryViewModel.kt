@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.cloud.CloudAppRelease
 import com.example.data.cloud.CloudFavoriteTrack
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.CloudPlaylist
@@ -149,8 +150,48 @@ class CloudLibraryViewModel(
                 initialValue = 1,
             )
 
+    val latestCloudRelease: StateFlow<CloudAppRelease?> =
+        repository.observeLatestAppRelease(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing latest cloud app release", error)
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = null,
+            )
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _isPublishingRelease = MutableStateFlow(false)
+    val isPublishingRelease: StateFlow<Boolean> = _isPublishingRelease.asStateFlow()
+
+    suspend fun fetchLatestCloudReleaseOnce(): CloudAppRelease? =
+        repository.fetchLatestAppReleaseOnce()
+
+    fun publishAppRelease(
+        versionCode: Int,
+        versionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (_isPublishingRelease.value) return
+        viewModelScope.launch {
+            _isPublishingRelease.value = true
+            val result = repository.publishAppReleaseUpdate(
+                versionCode = versionCode,
+                versionName = versionName,
+                releaseNotes = releaseNotes,
+                downloadUrl = downloadUrl,
+            )
+            _isPublishingRelease.value = false
+            onResult(result)
+        }
+    }
 
     fun syncProfile(user: FirebaseUser) {
         if (user.uid != currentUserId) return

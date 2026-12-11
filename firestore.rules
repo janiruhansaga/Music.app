@@ -238,6 +238,17 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAppReleaseConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 999999 &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 1000 &&
+             data.downloadUrl is string && data.downloadUrl.size() >= 10 && data.downloadUrl.size() <= 500 &&
+             data.downloadUrl.matches('^https://.*') &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Collection: /users/{userId} (strictly owner-isolated PII; no listing) ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -713,6 +724,26 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- Collection: /app_config/{configId} (Developer-Published Live App Release Broadcast) ---
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'latest_release';
+      allow list: if false;
+
+      allow create: if isDeveloperUser() &&
+                       configId == 'latest_release' &&
+                       isValidAppReleaseConfig(incoming()) &&
+                       incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'createdAt', 'updatedAt']);
+
+      allow update: if isDeveloperUser() &&
+                       configId == 'latest_release' &&
+                       isValidAppReleaseConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'updatedAt']);
+
+      allow delete: if false;
     }
   }
 }

@@ -1363,8 +1363,93 @@ test("AppPresence: unauthenticated denied; owner writes heartbeat; signed-in rea
   await assertFails(bobDb.collection("app_presence").doc(ALICE_UID).get());
 });
 
+// --- 14. Live App Release Broadcast (/app_config/latest_release) ---
 
+test("AppReleaseConfig: unauthenticated denied; only developer writes; signed-in users get; HTTPS & immutable createdAt enforced", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const devUid = "dev_uid_001";
+  const devDb = testEnv
+    .authenticatedContext(devUid, { email: "janiruhansaga2025@gmail.com" })
+    .firestore();
+  const created = new Date(Date.now() - 4000);
 
+  const validRelease = {
+    latestVersionCode: 24,
+    latestVersionName: "1.6.4",
+    releaseNotes: "Unstretched artwork, glowing orb seekbar, and live update broadcast.",
+    downloadUrl: "https://github.com/janiruhansaga/Music.app/releases/latest",
+    updatedByUid: devUid,
+    createdAt: created,
+    updatedAt: created,
+  };
 
+  // Unauthenticated read & write denied
+  await assertFails(unauthDb.collection("app_config").doc("latest_release").get());
+  await assertFails(unauthDb.collection("app_config").doc("latest_release").set(validRelease));
 
+  // Regular signed-in user CANNOT write release config
+  await assertFails(
+    aliceDb.collection("app_config").doc("latest_release").set({
+      ...validRelease,
+      updatedByUid: ALICE_UID,
+    })
+  );
 
+  // Developer CANNOT publish insecure http:// download URL
+  await assertFails(
+    devDb.collection("app_config").doc("latest_release").set({
+      ...validRelease,
+      downloadUrl: "http://evil.example.com/app.apk",
+    })
+  );
+
+  // Developer CANNOT write arbitrary config document IDs
+  await assertFails(
+    devDb.collection("app_config").doc("other_doc").set(validRelease)
+  );
+
+  // Developer creates /app_config/latest_release cleanly
+  await assertSucceeds(
+    devDb.collection("app_config").doc("latest_release").set(validRelease)
+  );
+
+  // Any signed-in user can direct-get /app_config/latest_release, but CANNOT list /app_config
+  await assertSucceeds(aliceDb.collection("app_config").doc("latest_release").get());
+  await assertFails(aliceDb.collection("app_config").get());
+
+  // Regular user cannot update or delete release config
+  await assertFails(
+    aliceDb.collection("app_config").doc("latest_release").update({
+      latestVersionCode: 99,
+      updatedByUid: ALICE_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(aliceDb.collection("app_config").doc("latest_release").delete());
+
+  // Developer cannot tamper with immutable createdAt
+  await assertFails(
+    devDb.collection("app_config").doc("latest_release").update({
+      latestVersionCode: 25,
+      latestVersionName: "1.6.5",
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Developer updates release config cleanly (preserving createdAt)
+  await assertSucceeds(
+    devDb.collection("app_config").doc("latest_release").update({
+      latestVersionCode: 25,
+      latestVersionName: "1.6.5",
+      releaseNotes: "New update pushed live!",
+      downloadUrl: "https://github.com/janiruhansaga/Music.app/releases/latest",
+      updatedByUid: devUid,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Even developer cannot delete latest_release doc
+  await assertFails(devDb.collection("app_config").doc("latest_release").delete());
+});

@@ -2,14 +2,19 @@ package com.example.data.update
 
 import androidx.compose.runtime.Immutable
 import com.example.BuildConfig
+import com.example.data.cloud.CloudAppRelease
 import com.example.security.SecureEndpointVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
 
 @Immutable
 data class AppUpdateInfo(
@@ -30,11 +35,12 @@ sealed interface UpdateCheckResult {
 }
 
 /**
- * Policy-safe, invisible In-App Update Checker for JH Music.
+ * Policy-safe In-App Update Checker for JH Music.
  * Automatically checks:
- * 1. Primary website manifest (`https://janiruhansaga.com/version.json`)
- * 2. Repository manifest (`raw.githubusercontent.com/janiruhansaga/Musuc/main|master/update/version.json`)
- * 3. GitHub Releases API (`api.github.com/repos/janiruhansaga/Musuc/releases/latest`)
+ * 1. Live Firebase Firestore release broadcast (`/app_config/latest_release`)
+ * 2. Primary repository manifest (`update/version.json`)
+ * 3. GitHub Releases API (`api.github.com/repos/janiruhansaga/Music.app/releases/latest`)
+ * 4. Website fallback manifest (`https://janiruhansaga.com/version.json`)
  *
  * Opens the verified download URL safely in the device browser via `Intent.ACTION_VIEW`
  * (no `REQUEST_INSTALL_PACKAGES` required).
@@ -43,41 +49,97 @@ sealed interface UpdateCheckResult {
 class AppUpdateChecker @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
-    suspend fun checkForUpdate(feedInput: String = SecureEndpointVault.updateFeedUrl): UpdateCheckResult =
+    fun evaluateCloudRelease(cloudRelease: CloudAppRelease?): AppUpdateInfo? {
+        if (cloudRelease == null) return null
+        val versionName = cloudRelease.latestVersionName.trim()
+        val downloadUrl = cloudRelease.downloadUrl.trim().ifBlank { DEFAULT_APK_DOWNLOAD_URL }
+        if (versionName.isBlank() && cloudRelease.latestVersionCode <= 0) return null
+        if (!SecureEndpointVault.isSafeHttpsUrl(downloadUrl)) return null
+
+        val isNewer = cloudRelease.latestVersionCode > BuildConfig.VERSION_CODE ||
+            (versionName.isNotBlank() && compareSemVer(versionName, BuildConfig.VERSION_NAME) > 0)
+
+        return AppUpdateInfo(
+            latestVersionCode = cloudRelease.latestVersionCode,
+            latestVersionName = versionName.ifBlank { BuildConfig.VERSION_NAME },
+            releaseNotes = cloudRelease.releaseNotes.ifBlank { "New JH Music update available." },
+            downloadUrl = downloadUrl,
+            isUpdateAvailable = isNewer,
+        )
+    }
+
+    suspend fun checkForUpdate(
+        feedInput: String = SecureEndpointVault.updateFeedUrl,
+        cloudRelease: CloudAppRelease? = null,
+    ): UpdateCheckResult =
         withContext(Dispatchers.IO) {
+            var anySourceSucceeded = false
+
+            // 1. Check live Firestore Cloud Broadcast first (works even when GitHub repo is private)
+            val cloudInfo = evaluateCloudRelease(cloudRelease)
+            if (cloudInfo != null) {
+                anySourceSucceeded = true
+                if (cloudInfo.isUpdateAvailable && cloudInfo.downloadUrl.isNotBlank()) {
+                    return@withContext UpdateCheckResult.Available(cloudInfo)
+                }
+            }
+
             val candidates = buildList {
-                // 1. Check the primary manifest (update/version.json) first so published updates appear immediately
                 val primary = feedInput.trim().ifBlank { SecureEndpointVault.updateFeedUrl }
                 if (primary.isNotBlank()) add(primary)
-                // 2. Also check live GitHub Releases API (picks up any uploaded .apk filename automatically)
                 if ("janiruhansaga/Music.app" !in this) add("janiruhansaga/Music.app")
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
                     if (src !in this) add(src)
                 }
             }
 
-            var anySourceSucceeded = false
-            var bestAvailable: AppUpdateInfo? = null
+            var sawNetworkOffline = false
+            var sawSslError = false
+            var sawHttp404 = false
+            var lastErrorDetail: String? = null
 
             for (source in candidates) {
-                val info = runCatching { fetchFromSource(source) }.getOrNull() ?: continue
+                val attempt = runCatching { fetchFromSource(source) }
+                val info = attempt.getOrNull()
+                if (info == null) {
+                    val err = attempt.exceptionOrNull()
+                    when (err) {
+                        is UnknownHostException, is ConnectException, is SocketTimeoutException -> {
+                            sawNetworkOffline = true
+                        }
+                        is SSLException -> {
+                            sawSslError = true
+                            lastErrorDetail = err.message
+                        }
+                        else -> {
+                            val msg = err?.message.orEmpty()
+                            if (msg.contains("HTTP 404")) sawHttp404 = true
+                            if (msg.isNotBlank()) lastErrorDetail = msg
+                        }
+                    }
+                    continue
+                }
+
                 anySourceSucceeded = true
                 if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-                    if (bestAvailable == null ||
-                        info.latestVersionCode > bestAvailable.latestVersionCode ||
-                        compareSemVer(info.latestVersionName, bestAvailable.latestVersionName) > 0
-                    ) {
-                        bestAvailable = info
-                    }
-                    // Immediately return once a verified, downloadable update is found
-                    return@withContext UpdateCheckResult.Available(bestAvailable)
+                    return@withContext UpdateCheckResult.Available(info)
                 }
             }
 
             if (anySourceSucceeded) {
                 UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
             } else {
-                UpdateCheckResult.Error("Unable to check for updates right now. Please try again later.")
+                val friendlyError = when {
+                    sawHttp404 ->
+                        "Update feed not reachable (HTTP 404). Make sure the GitHub repo is public or broadcast an update in Cloud Settings."
+                    sawSslError ->
+                        "Secure connection failed while checking updates (${lastErrorDetail ?: "TLS error"})."
+                    sawNetworkOffline ->
+                        "No internet connection. Please check your network and try again."
+                    else ->
+                        "Unable to check for updates right now. Please try again later."
+                }
+                UpdateCheckResult.Error(friendlyError)
             }
         }
 

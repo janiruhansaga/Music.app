@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.commute.CommuteAlarmManager
 import com.example.commute.CommuteAlarmState
+import com.example.data.cloud.CloudAppRelease
 import com.example.data.cloud.ListeningPresence
 import com.example.data.cloud.PublicPlaylist
 import com.example.data.local.ListeningSessionEntity
@@ -232,6 +233,8 @@ class MainViewModel @Inject constructor(
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    private var lastPromptedReleaseKey: String? = null
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -342,9 +345,15 @@ class MainViewModel @Inject constructor(
                     delay(5_000L)
                     result = appUpdateChecker.checkForUpdate(effectiveFeed)
                 }
-                _updateState.value = result
+                if (_updateState.value !is UpdateCheckResult.Available || result is UpdateCheckResult.Available) {
+                    _updateState.value = result
+                }
                 if (result is UpdateCheckResult.Available) {
-                    _showUpdateDialog.value = true
+                    val key = "${result.info.latestVersionCode}:${result.info.latestVersionName}"
+                    if (key != lastPromptedReleaseKey) {
+                        lastPromptedReleaseKey = key
+                        _showUpdateDialog.value = true
+                    }
                 }
             }
         }
@@ -879,13 +888,25 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    // In-App Update Checker (automatic & hidden — like standard apps)
-    fun checkForUpdatesNow() {
+    // In-App Update Checker (Firestore Live Broadcast + GitHub/Website Feeds)
+    fun onCloudReleaseReceived(cloudRelease: CloudAppRelease?) {
+        val info = appUpdateChecker.evaluateCloudRelease(cloudRelease) ?: return
+        if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
+            _updateState.value = UpdateCheckResult.Available(info)
+            val releaseKey = "${info.latestVersionCode}:${info.latestVersionName}:${cloudRelease?.updatedAt?.seconds ?: 0L}"
+            if (releaseKey != lastPromptedReleaseKey) {
+                lastPromptedReleaseKey = releaseKey
+                _showUpdateDialog.value = true
+            }
+        }
+    }
+
+    fun checkForUpdatesNow(cloudRelease: CloudAppRelease? = null) {
         viewModelScope.launch {
             val targetUrl = userPreferences.value.updateFeedUrl
                 .ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
             _updateState.value = UpdateCheckResult.Checking
-            val result = appUpdateChecker.checkForUpdate(targetUrl)
+            val result = appUpdateChecker.checkForUpdate(targetUrl, cloudRelease)
             _updateState.value = result
             when (result) {
                 is UpdateCheckResult.Available -> _showUpdateDialog.value = true
@@ -1165,7 +1186,7 @@ class MainViewModel @Inject constructor(
         _snackbarMessage.value = msg
     }
 
-    private fun showMessage(msg: String) {
+    fun showMessage(msg: String) {
         _snackbarMessage.value = msg
     }
 }
