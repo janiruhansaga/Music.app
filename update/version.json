@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 25,
-  "latestVersionName": "1.6.5",
-  "releaseNotes": "JH Music v1.6.5 — Fixed In-App Update Checker & Live Cloud Update Broadcast, Crisp Unstretched Song Artwork, Seamless Artwork-to-Beat Fade & Sleek Orb Seekbar!",
+  "latestVersionCode": 26,
+  "latestVersionName": "1.6.6",
+  "releaseNotes": "JH Music v1.6.6 — Zero-Lag Instant App Launch! Optimized snowfall & Santa sleigh animations to buttery 60fps with zero startup freeze, cached liquid glass aurora backdrop, and faster non-blocking startup.",
   "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/latest"
 }

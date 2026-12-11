@@ -253,6 +253,7 @@ fun JHMusicRootScreen(
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val securityReport by viewModel.securityReport.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val listeningSessions by viewModel.listeningSessions.collectAsStateWithLifecycle()
     val songFinderResults by viewModel.songFinderResults.collectAsStateWithLifecycle()
@@ -992,7 +993,7 @@ fun JHMusicRootScreen(
                                             liveSnowfallScale = scale
                                             viewModel.setSnowfallScale(scale)
                                         },
-                                        securityReport = viewModel.securityReport,
+                                        securityReport = securityReport,
                                         onToggleAppWideScreenProtection = viewModel::setAppWideScreenProtection,
                                         onSelectAudioQuality = viewModel::setAudioQuality,
                                         onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,

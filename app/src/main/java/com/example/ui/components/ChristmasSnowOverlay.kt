@@ -17,11 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.example.data.preferences.SnowfallMode
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -41,16 +40,17 @@ private data class SnowflakeParticle(
     val isCrystalStar: Boolean,
 )
 
+private val SnowHaloOuterColor = Color(0xFFCDE2FF)
+private val SnowHaloMidColor = Color(0xFFEAF3FF)
+private val SnowCoreColor = Color(0xFFF6FAFF)
+
 /**
- * Full-screen non-blocking festive snowfall overlay with user-configurable behavior:
- * - [enabled]: Completely turns snowfall on or off (zero frame loop overhead when off).
- * - [mode]:
- *   - [SnowfallMode.ON_OPEN]: Falls on app launch for [holdDurationMs], then fades out cleanly.
- *   - [SnowfallMode.ALWAYS]: Falls continuously while the app is open.
- *   - [SnowfallMode.PERIODIC]: Falls for [periodicBurstMs], fades out, pauses for [intervalSeconds],
- *     and repeats smoothly (frame loop pauses during wait intervals for battery efficiency).
- * - [scale]: Live multiplier (`0.5f..2.2f`) scaling flake radius, moonlit halos, and crystal stars.
- * - [previewTrigger]: Incremented when the user adjusts snowfall settings to show an immediate burst.
+ * High-performance, non-blocking festive snowfall overlay with zero per-frame allocations
+ * and zero recompositions during motion:
+ * - Reads motion clock & fade alpha strictly inside the Draw phase (never triggers composition).
+ * - Replaces per-frame RadialGradient GPU shaders with lightweight multi-circle moonlit halos.
+ * - Isolates drawing onto its own hardware graphicsLayer so underlying screens never re-record.
+ * - Defers initial launch burst briefly so the app's first frame paints instantaneously.
  */
 @Composable
 fun ChristmasSnowOverlay(
@@ -67,19 +67,19 @@ fun ChristmasSnowOverlay(
 ) {
     if (!enabled) return
 
-    val overlayAlpha = remember { Animatable(1f) }
-    var isSnowing by remember { mutableStateOf(true) }
+    val overlayAlpha = remember { Animatable(0f) }
+    var isSnowing by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableFloatStateOf(0f) }
     var lastFrameNanos by remember { mutableLongStateOf(0L) }
     var scaleWakeCount by remember { mutableIntStateOf(0) }
     var lastObservedScale by remember { mutableFloatStateOf(scale) }
+    var hasCompletedFirstLaunchDelay by remember { mutableStateOf(false) }
 
-    // If user drags the flake-size slider while snow is currently idle/hidden, wake a fresh burst
-    // without interrupting already-falling snow so the scale change previews smoothly at 60fps.
+    // Wake a preview burst only if user drags the flake-size slider while snow is idle
     LaunchedEffect(scale) {
         if (scale != lastObservedScale) {
             lastObservedScale = scale
-            if (!isSnowing) {
+            if (!isSnowing && hasCompletedFirstLaunchDelay) {
                 scaleWakeCount++
             }
         }
@@ -87,12 +87,12 @@ fun ChristmasSnowOverlay(
 
     val particles = remember {
         val rng = Random(20261225)
-        List(60) { index ->
+        List(42) { index ->
             val layer = index % 3 // 0 = distant tiny, 1 = mid, 2 = foreground bokeh/crystal
             val radius = when (layer) {
                 0 -> 1.4f + rng.nextFloat() * 1.1f
-                1 -> 2.4f + rng.nextFloat() * 1.6f
-                else -> 3.8f + rng.nextFloat() * 2.2f
+                1 -> 2.4f + rng.nextFloat() * 1.5f
+                else -> 3.6f + rng.nextFloat() * 2.0f
             }
             val speed = when (layer) {
                 0 -> 0.08f + rng.nextFloat() * 0.05f
@@ -104,14 +104,13 @@ fun ChristmasSnowOverlay(
                 1 -> 0.65f + rng.nextFloat() * 0.25f
                 else -> 0.80f + rng.nextFloat() * 0.20f
             }
-            // Pre-seed flakes across -0.25..0.85 so snowfall is immediately visible on frame 1
             val initialY = -0.25f + rng.nextFloat() * 1.10f
             SnowflakeParticle(
                 startXFraction = rng.nextFloat(),
                 startYFraction = initialY,
                 fallSpeedPerSec = speed,
                 radiusDp = radius,
-                swayAmplitudeDp = 8f + rng.nextFloat() * 20f,
+                swayAmplitudeDp = 8f + rng.nextFloat() * 18f,
                 swayFrequency = 0.7f + rng.nextFloat() * 1.1f,
                 phaseOffset = rng.nextFloat() * (2f * PI.toFloat()),
                 baseAlpha = alpha,
@@ -122,6 +121,11 @@ fun ChristmasSnowOverlay(
 
     // Lifecycle & schedule controller for ON_OPEN, ALWAYS, and PERIODIC modes
     LaunchedEffect(mode, intervalSeconds, previewTrigger, scaleWakeCount) {
+        if (!hasCompletedFirstLaunchDelay) {
+            // Let Home screen finish initial layout and first paint before starting snowfall
+            delay(260L)
+            hasCompletedFirstLaunchDelay = true
+        }
         when (mode) {
             SnowfallMode.ALWAYS -> {
                 isSnowing = true
@@ -201,14 +205,17 @@ fun ChristmasSnowOverlay(
         }
     }
 
-    val currentMasterAlpha = overlayAlpha.value
-    if (currentMasterAlpha <= 0.001f) return
+    // Skip rendering completely when idle (only toggles on/off, never every frame)
+    if (!isSnowing) return
 
     val clampedScale = scale.coerceIn(0.5f, 2.2f)
 
     Canvas(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                alpha = overlayAlpha.value
+            }
             .testTag("christmas_snow_overlay"),
     ) {
         val width = size.width
@@ -216,45 +223,43 @@ fun ChristmasSnowOverlay(
         if (width <= 0f || height <= 0f) return@Canvas
 
         val t = elapsedSeconds
-        for (p in particles) {
-            val rawY = (p.startYFraction + t * p.fallSpeedPerSec)
-            // Wrap seamlessly from -0.08 to 1.08
+        val densityPx = density
+        for (i in particles.indices) {
+            val p = particles[i]
+            val rawY = p.startYFraction + t * p.fallSpeedPerSec
             val wrappedY = ((rawY + 0.08f) % 1.16f + 1.16f) % 1.16f - 0.08f
-            val swayPx = sin(t * p.swayFrequency + p.phaseOffset) * p.swayAmplitudeDp.dp.toPx()
+            val swayPx = sin(t * p.swayFrequency + p.phaseOffset) * (p.swayAmplitudeDp * densityPx)
             val x = ((p.startXFraction * width + swayPx) % width + width) % width
             val y = wrappedY * height
-            val scaledRadiusDp = p.radiusDp * clampedScale
-            val rPx = scaledRadiusDp.dp.toPx()
-            val alpha = (p.baseAlpha * currentMasterAlpha).coerceIn(0f, 1f)
+            val rPx = p.radiusDp * clampedScale * densityPx
+            val alpha = p.baseAlpha
+            val center = Offset(x, y)
 
-            // Soft moonlit snow halo for larger flakes
+            // Lightweight soft moonlit halo without per-frame GPU RadialGradient Shader allocations
             if (p.radiusDp >= 3.0f) {
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFEAF3FF).copy(alpha = alpha * 0.55f),
-                            Color(0xFFCDE2FF).copy(alpha = alpha * 0.16f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(x, y),
-                        radius = rPx * 2.6f,
-                    ),
-                    radius = rPx * 2.6f,
-                    center = Offset(x, y),
+                    color = SnowHaloOuterColor.copy(alpha = alpha * 0.14f),
+                    radius = rPx * 2.25f,
+                    center = center,
+                )
+                drawCircle(
+                    color = SnowHaloMidColor.copy(alpha = alpha * 0.28f),
+                    radius = rPx * 1.48f,
+                    center = center,
                 )
             }
 
             if (p.isCrystalStar) {
-                // 6-ray crystalline star flake
                 val armLen = rPx * 1.45f
                 val strokeWidth = (rPx * 0.34f).coerceAtLeast(1.2f)
                 val rotation = t * 0.55f + p.phaseOffset
+                val rayColor = Color.White.copy(alpha = alpha)
                 for (ray in 0 until 3) {
                     val angle = rotation + ray * (PI.toFloat() / 3f)
                     val dx = cos(angle) * armLen
                     val dy = sin(angle) * armLen
                     drawLine(
-                        color = Color.White.copy(alpha = alpha),
+                        color = rayColor,
                         start = Offset(x - dx, y - dy),
                         end = Offset(x + dx, y + dy),
                         strokeWidth = strokeWidth,
@@ -262,15 +267,15 @@ fun ChristmasSnowOverlay(
                     )
                 }
                 drawCircle(
-                    color = Color.White.copy(alpha = alpha),
+                    color = rayColor,
                     radius = rPx * 0.45f,
-                    center = Offset(x, y),
+                    center = center,
                 )
             } else {
                 drawCircle(
-                    color = Color(0xFFF6FAFF).copy(alpha = alpha),
+                    color = SnowCoreColor.copy(alpha = alpha),
                     radius = rPx,
-                    center = Offset(x, y),
+                    center = center,
                 )
             }
         }

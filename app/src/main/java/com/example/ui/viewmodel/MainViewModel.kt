@@ -130,8 +130,8 @@ class MainViewModel @Inject constructor(
     private val securityIntegrityManager: SecurityIntegrityManager,
 ) : ViewModel() {
 
-    val securityReport: SecurityIntegrityReport
-        get() = securityIntegrityManager.cachedReport
+    private val _securityReport = MutableStateFlow<SecurityIntegrityReport?>(null)
+    val securityReport: StateFlow<SecurityIntegrityReport?> = _securityReport.asStateFlow()
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val audioEffectsState: StateFlow<AudioEffectsState> = audioEffectsController.state
@@ -252,7 +252,13 @@ class MainViewModel @Inject constructor(
         observeCurrentTrackForLyrics()
         observeActiveLyricForWidget()
         observeAudioPreferences()
-        refreshCacheSize()
+        viewModelScope.launch {
+            _securityReport.value = securityIntegrityManager.ensureAuditCompleted()
+        }
+        viewModelScope.launch {
+            delay(1_200L)
+            refreshCacheSize()
+        }
         checkUpdatesOnStartup()
     }
 
@@ -337,6 +343,7 @@ class MainViewModel @Inject constructor(
 
     private fun checkUpdatesOnStartup() {
         viewModelScope.launch {
+            delay(1_600L)
             val prefs = preferencesRepository.preferences.first()
             val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
             if (effectiveFeed.isNotBlank()) {

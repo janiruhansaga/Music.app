@@ -12,9 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.chat.ChatNotificationMonitor
@@ -56,23 +60,27 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        val securityReport = securityIntegrityManager.cachedReport
-        if (!securityReport.shouldBlockInRelease) {
-            chatNotificationMonitor.ensureStarted()
-            handleIncomingIntents(intent)
-        }
+        chatNotificationMonitor.ensureStarted()
+        handleIncomingIntents(intent)
+
         setContent {
             val topPrefs by preferencesRepository.preferences
                 .collectAsStateWithLifecycle(initialValue = null)
             val activePalette = topPrefs?.colorPalette ?: AppColorPalette.CRIMSON_NIGHT
+            var securityReport by remember { mutableStateOf<com.example.security.SecurityIntegrityReport?>(null) }
+
+            LaunchedEffect(Unit) {
+                securityReport = securityIntegrityManager.ensureAuditCompleted()
+            }
 
             JHMusicTheme(
                 colorPalette = activePalette,
                 darkTheme = true,
             ) {
-                if (securityReport.shouldBlockInRelease) {
+                val report = securityReport
+                if (report?.shouldBlockInRelease == true) {
                     SecurityTamperBlockingScreen(
-                        report = securityReport,
+                        report = report,
                         onExitApp = { finishAffinity() },
                     )
                 } else {

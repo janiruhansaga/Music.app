@@ -32,7 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -73,47 +73,40 @@ fun GlassAmbientBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(color = tokens.canvas)
-
-                // Top-left primary palette aurora orb
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.primary.copy(alpha = 0.30f),
-                            tokens.primary.copy(alpha = 0.08f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.16f, size.height * 0.14f),
-                        radius = size.width * 0.85f,
+            .drawWithCache {
+                val topLeftBrush = Brush.radialGradient(
+                    colors = listOf(
+                        tokens.primary.copy(alpha = 0.30f),
+                        tokens.primary.copy(alpha = 0.08f),
+                        Color.Transparent,
                     ),
+                    center = Offset(size.width * 0.16f, size.height * 0.14f),
+                    radius = (size.width * 0.85f).coerceAtLeast(1f),
                 )
-
-                // Mid-right secondary accent & dynamic album orb
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.secondary.copy(alpha = 0.24f),
-                            paletteColors.accent.copy(alpha = 0.14f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.88f, size.height * 0.44f),
-                        radius = size.width * 0.80f,
+                val midRightBrush = Brush.radialGradient(
+                    colors = listOf(
+                        tokens.secondary.copy(alpha = 0.24f),
+                        paletteColors.accent.copy(alpha = 0.14f),
+                        Color.Transparent,
                     ),
+                    center = Offset(size.width * 0.88f, size.height * 0.44f),
+                    radius = (size.width * 0.80f).coerceAtLeast(1f),
                 )
-
-                // Bottom-left luminous tertiary reflection behind floating dock
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.tertiary.copy(alpha = 0.22f),
-                            tokens.primary.copy(alpha = 0.06f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.25f, size.height * 0.88f),
-                        radius = size.width * 0.78f,
+                val bottomLeftBrush = Brush.radialGradient(
+                    colors = listOf(
+                        tokens.tertiary.copy(alpha = 0.22f),
+                        tokens.primary.copy(alpha = 0.06f),
+                        Color.Transparent,
                     ),
+                    center = Offset(size.width * 0.25f, size.height * 0.88f),
+                    radius = (size.width * 0.78f).coerceAtLeast(1f),
                 )
+                onDrawBehind {
+                    drawRect(color = tokens.canvas)
+                    drawCircle(brush = topLeftBrush)
+                    drawCircle(brush = midRightBrush)
+                    drawCircle(brush = bottomLeftBrush)
+                }
             },
     )
 }

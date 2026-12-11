@@ -8,6 +8,8 @@ import android.os.Debug
 import androidx.compose.runtime.Immutable
 import com.example.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -48,6 +50,10 @@ class SecurityIntegrityManager @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     val cachedReport: SecurityIntegrityReport by lazy { runFullAudit() }
+
+    suspend fun ensureAuditCompleted(): SecurityIntegrityReport = withContext(Dispatchers.Default) {
+        cachedReport
+    }
 
     fun runFullAudit(): SecurityIntegrityReport {
         val rootSignals = detectRootSignals()
@@ -124,10 +130,10 @@ class SecurityIntegrityManager @Inject constructor(
         }
 
         val whichSu = runCatching {
-            val proc = Runtime.getRuntime().exec(arrayOf("/system/xbin/which", "su"))
-            val out = proc.inputStream.bufferedReader().use { it.readLine() }
-            proc.destroy()
-            !out.isNullOrBlank()
+            val pathEnv = System.getenv("PATH").orEmpty()
+            pathEnv.split(File.pathSeparatorChar).any { dir ->
+                dir.isNotBlank() && File(dir, "su").exists()
+            }
         }.getOrDefault(false)
         if (whichSu) {
             signals += "su executable reachable on PATH"
