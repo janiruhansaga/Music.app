@@ -337,7 +337,11 @@ class MainViewModel @Inject constructor(
             val prefs = preferencesRepository.preferences.first()
             val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
             if (effectiveFeed.isNotBlank()) {
-                val result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                var result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                if (result is UpdateCheckResult.Error) {
+                    delay(5_000L)
+                    result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                }
                 _updateState.value = result
                 if (result is UpdateCheckResult.Available) {
                     _showUpdateDialog.value = true

@@ -46,10 +46,11 @@ class AppUpdateChecker @Inject constructor(
     suspend fun checkForUpdate(feedInput: String = SecureEndpointVault.updateFeedUrl): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val candidates = buildList {
-                // 1. Prefer live GitHub Releases API first so users only see updates once the APK is uploaded (zero 404s)
-                add("janiruhansaga/Music.app")
+                // 1. Check the primary manifest (update/version.json) first so published updates appear immediately
                 val primary = feedInput.trim().ifBlank { SecureEndpointVault.updateFeedUrl }
-                if (primary.isNotBlank() && primary !in this) add(primary)
+                if (primary.isNotBlank()) add(primary)
+                // 2. Also check live GitHub Releases API (picks up any uploaded .apk filename automatically)
+                if ("janiruhansaga/Music.app" !in this) add("janiruhansaga/Music.app")
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
                     if (src !in this) add(src)
                 }
@@ -62,7 +63,10 @@ class AppUpdateChecker @Inject constructor(
                 val info = runCatching { fetchFromSource(source) }.getOrNull() ?: continue
                 anySourceSucceeded = true
                 if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-                    if (bestAvailable == null || info.latestVersionCode > bestAvailable.latestVersionCode) {
+                    if (bestAvailable == null ||
+                        info.latestVersionCode > bestAvailable.latestVersionCode ||
+                        compareSemVer(info.latestVersionName, bestAvailable.latestVersionName) > 0
+                    ) {
                         bestAvailable = info
                     }
                     // Immediately return once a verified, downloadable update is found
@@ -120,36 +124,54 @@ class AppUpdateChecker @Inject constructor(
             val isNewer = latestCode > BuildConfig.VERSION_CODE ||
                 compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
 
-            // Enforce HTTPS-only download links and verify reachability before showing update popup
-            val verifiedUrl = if (
-                isNewer &&
+            // Enforce HTTPS-only download links; if a direct .apk link isn't reachable yet (e.g., different
+            // filename on GitHub Releases), gracefully fall back to the live GitHub Release asset or releases/latest
+            // instead of silently suppressing the update popup.
+            val resolvedUrl = if (!isNewer) {
+                ""
+            } else if (
                 SecureEndpointVault.isSafeHttpsUrl(rawDownloadUrl) &&
-                isUrlReachable(rawDownloadUrl)
+                (!rawDownloadUrl.endsWith(".apk", ignoreCase = true) || isUrlReachable(rawDownloadUrl))
             ) {
                 rawDownloadUrl
             } else {
-                ""
+                val releaseApk = runCatching {
+                    fetchFromGitHubReleases("janiruhansaga", "Music.app").downloadUrl
+                }.getOrNull()
+                when {
+                    !releaseApk.isNullOrBlank() && SecureEndpointVault.isSafeHttpsUrl(releaseApk) -> releaseApk
+                    else -> DEFAULT_APK_DOWNLOAD_URL
+                }
             }
 
             return AppUpdateInfo(
                 latestVersionCode = latestCode,
                 latestVersionName = latestName,
                 releaseNotes = notes,
-                downloadUrl = verifiedUrl,
-                isUpdateAvailable = isNewer && verifiedUrl.isNotBlank(),
+                downloadUrl = resolvedUrl,
+                isUpdateAvailable = isNewer && resolvedUrl.isNotBlank(),
             )
         }
     }
 
     private fun isUrlReachable(url: String): Boolean {
         return runCatching {
-            val probeRequest = Request.Builder()
+            val headRequest = Request.Builder()
+                .url(url)
+                .head()
+                .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            val headCode = okHttpClient.newCall(headRequest).execute().use { it.code }
+            if (headCode in 200..399) return@runCatching true
+            if (headCode != 405) return@runCatching false
+
+            val rangeRequest = Request.Builder()
                 .url(url)
                 .get()
                 .header("Range", "bytes=0-0")
                 .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
                 .build()
-            okHttpClient.newCall(probeRequest).execute().use { resp ->
+            okHttpClient.newCall(rangeRequest).execute().use { resp ->
                 resp.code in 200..399
             }
         }.getOrDefault(false)
