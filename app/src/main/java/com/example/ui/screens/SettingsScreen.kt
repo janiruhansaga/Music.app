@@ -91,6 +91,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
+import com.example.data.backup.DriveBackupFrequency
 import com.example.data.cloud.CloudAppRelease
 import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AudioQuality
@@ -102,11 +103,13 @@ import com.example.security.SecurityIntegrityReport
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.LiveActiveUsersBadge
 import com.example.ui.components.LocalBottomDockClearance
+import com.example.ui.components.MusicDriveBackupSettingsCard
 import com.example.ui.components.formatCacheSize
 import com.example.ui.components.openUrlInBrowser
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.palettePreviewTokens
+import com.example.ui.viewmodel.MusicDriveBackupUiState
 
 @Composable
 fun SettingsScreen(
@@ -153,6 +156,15 @@ fun SettingsScreen(
     latestCloudRelease: CloudAppRelease? = null,
     isPublishingCloudRelease: Boolean = false,
     onPublishCloudRelease: (Int, String, String, String) -> Unit = { _, _, _, _ -> },
+    musicDriveBackupState: MusicDriveBackupUiState = MusicDriveBackupUiState(),
+    onConnectMusicDrive: () -> Unit = {},
+    onBackupMusicDriveNow: () -> Unit = {},
+    onRestoreMusicDriveNow: () -> Unit = {},
+    onDeleteMusicDriveBackup: () -> Unit = {},
+    onSelectDriveBackupFrequency: (DriveBackupFrequency) -> Unit = {},
+    onToggleDriveBackupWifiOnly: (Boolean) -> Unit = {},
+    onToggleDriveIncludeSearchHistory: (Boolean) -> Unit = {},
+    onToggleDriveIncludePlaylistsAndFavorites: (Boolean) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -467,6 +479,24 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // 0.5 Google Drive History & Library Auto-Backup (WhatsApp-style)
+            item(key = "music_drive_backup_section") {
+                MusicDriveBackupSettingsCard(
+                    isSignedIn = isSignedIn,
+                    userEmail = userEmail,
+                    driveState = musicDriveBackupState,
+                    onSignInWithGoogle = onSignInWithGoogle,
+                    onConnectDrive = onConnectMusicDrive,
+                    onBackupNow = onBackupMusicDriveNow,
+                    onRestoreNow = onRestoreMusicDriveNow,
+                    onDeleteDriveBackup = onDeleteMusicDriveBackup,
+                    onSelectFrequency = onSelectDriveBackupFrequency,
+                    onToggleWifiOnly = onToggleDriveBackupWifiOnly,
+                    onToggleIncludeSearchHistory = onToggleDriveIncludeSearchHistory,
+                    onToggleIncludePlaylistsAndFavorites = onToggleDriveIncludePlaylistsAndFavorites,
+                )
             }
 
             // 1. Appearance — Apple Liquid Glass UI & Snowfall Effect

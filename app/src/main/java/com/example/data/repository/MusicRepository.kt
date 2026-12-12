@@ -7,10 +7,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import com.example.data.backup.BackupHistoryEntryDto
+import com.example.data.backup.BackupListeningSessionDto
+import com.example.data.backup.BackupPlaylistDto
+import com.example.data.backup.BackupSearchDto
+import com.example.data.backup.BackupTrackDto
+import com.example.data.backup.MusicDriveBackupPayload
+import com.example.data.backup.RestoredMusicBackupSummary
 import com.example.data.local.HistoryDao
 import com.example.data.local.ListeningSessionEntity
 import com.example.data.local.ListeningStatsDao
 import com.example.data.local.LocalAudioScanner
+import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.PlaylistDao
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistSongCrossRef
@@ -363,6 +371,248 @@ class MusicRepository @Inject constructor(
     suspend fun clearHistory() {
         historyDao.clearHistory()
     }
+
+    // Google Drive History & Library Backup Export / Restore
+    suspend fun isLocalHistoryAndLibraryEmpty(): Boolean = withContext(Dispatchers.IO) {
+        val historyCount = historyDao.getHistoryCount()
+        val searchCount = searchHistoryDao.getSearchCount()
+        val playlistCount = playlistDao.getPlaylistsWithSongsSnapshot().size
+        historyCount == 0 && searchCount == 0 && playlistCount == 0
+    }
+
+    suspend fun exportMusicBackupPayload(
+        includeSearchHistory: Boolean = true,
+        includePlaylistsAndFavorites: Boolean = true,
+    ): MusicDriveBackupPayload = withContext(Dispatchers.IO) {
+        val historySnapshot = historyDao.getRecentHistorySnapshot(limit = 500)
+            .filter { !it.song.isLocal }
+            .map { entry ->
+                BackupHistoryEntryDto(
+                    track = entry.song.toBackupDto(),
+                    playedAt = entry.history.playedAt,
+                )
+            }
+
+        val searchesSnapshot = if (includeSearchHistory) {
+            searchHistoryDao.getAllSearchesSnapshot().map { s ->
+                BackupSearchDto(
+                    query = s.query,
+                    searchedAt = s.searchedAt,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val sessionsSnapshot = listeningStatsDao.getAllSessionsSnapshot(limit = 2000).map { s ->
+            BackupListeningSessionDto(
+                songId = s.songId,
+                title = s.title,
+                artist = s.artist,
+                thumbnailUrl = s.thumbnailUrl,
+                listenedMs = s.listenedMs,
+                playedAt = s.playedAt,
+            )
+        }
+
+        val favoritesSnapshot = if (includePlaylistsAndFavorites) {
+            songDao.getFavoritesSnapshot()
+                .filter { !it.isLocal }
+                .map { it.toBackupDto() }
+        } else {
+            emptyList()
+        }
+
+        val playlistsSnapshot = if (includePlaylistsAndFavorites) {
+            playlistDao.getPlaylistsWithSongsSnapshot().map { p ->
+                BackupPlaylistDto(
+                    name = p.playlist.name,
+                    description = p.playlist.description,
+                    coverUrl = p.playlist.coverUrl,
+                    isPublic = p.playlist.isPublic,
+                    createdAt = p.playlist.createdAt,
+                    tracks = p.songs.filter { !it.isLocal }.map { it.toBackupDto() },
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        MusicDriveBackupPayload(
+            schemaVersion = 1,
+            exportedAtMs = System.currentTimeMillis(),
+            historyEntries = historySnapshot,
+            favoriteTracks = favoritesSnapshot,
+            searchHistory = searchesSnapshot,
+            listeningSessions = sessionsSnapshot,
+            playlists = playlistsSnapshot,
+        )
+    }
+
+    suspend fun restoreMusicBackupPayload(
+        payload: MusicDriveBackupPayload,
+        fileSizeBytes: Long = 0L,
+    ): RestoredMusicBackupSummary = withContext(Dispatchers.IO) {
+        var historyRestored = 0
+        var searchesRestored = 0
+        var favoritesRestored = 0
+        var playlistsRestored = 0
+        var sessionsRestored = 0
+
+        // 1. Restore YouTube-style play history preserving original playedAt timestamps
+        val existingHistoryBySong = historyDao.getRecentHistorySnapshot(limit = 1000)
+            .associateBy { it.history.songId }
+        payload.historyEntries.forEach { entry ->
+            if (entry.track.id.isBlank()) return@forEach
+            val existingSong = songDao.getSongById(entry.track.id)
+            if (existingSong == null) {
+                songDao.insertIgnore(entry.track.toSongEntity(isFavoriteOverride = entry.track.isFavorite))
+            }
+            val existingHist = existingHistoryBySong[entry.track.id]
+            if (existingHist == null) {
+                historyDao.insertHistory(
+                    PlayHistoryEntity(
+                        songId = entry.track.id,
+                        playedAt = entry.playedAt,
+                    ),
+                )
+                historyRestored++
+            } else if (entry.playedAt > existingHist.history.playedAt) {
+                historyDao.deleteEntriesForSong(entry.track.id)
+                historyDao.insertHistory(
+                    PlayHistoryEntity(
+                        songId = entry.track.id,
+                        playedAt = entry.playedAt,
+                    ),
+                )
+                historyRestored++
+            }
+        }
+
+        // 2. Restore Favorites (non-destructive merge)
+        payload.favoriteTracks.forEach { fav ->
+            if (fav.id.isBlank()) return@forEach
+            val existing = songDao.getSongById(fav.id)
+            if (existing == null) {
+                songDao.upsert(fav.toSongEntity(isFavoriteOverride = true))
+                favoritesRestored++
+            } else if (!existing.isFavorite) {
+                songDao.updateFavorite(fav.id, true)
+                favoritesRestored++
+            }
+        }
+
+        // 3. Restore Search History
+        val existingSearches = searchHistoryDao.getAllSearchesSnapshot().associateBy { it.query }
+        payload.searchHistory.forEach { item ->
+            val clean = item.query.trim()
+            if (clean.isBlank()) return@forEach
+            val existing = existingSearches[clean]
+            if (existing == null || item.searchedAt > existing.searchedAt) {
+                searchHistoryDao.upsertQuery(
+                    SearchHistoryEntity(
+                        query = clean,
+                        searchedAt = item.searchedAt,
+                    ),
+                )
+                searchesRestored++
+            }
+        }
+
+        // 4. Restore JH Wrapped Listening Sessions (deduplicated by songId + playedAt)
+        val existingSessionKeys = listeningStatsDao.getAllSessionsSnapshot(limit = 3000)
+            .mapTo(HashSet()) { "${it.songId}|${it.playedAt}" }
+        payload.listeningSessions.forEach { session ->
+            val key = "${session.songId}|${session.playedAt}"
+            if (session.songId.isNotBlank() && existingSessionKeys.add(key)) {
+                listeningStatsDao.insertSession(
+                    ListeningSessionEntity(
+                        songId = session.songId,
+                        title = session.title,
+                        artist = session.artist,
+                        thumbnailUrl = session.thumbnailUrl,
+                        listenedMs = session.listenedMs,
+                        playedAt = session.playedAt,
+                    ),
+                )
+                sessionsRestored++
+            }
+        }
+
+        // 5. Restore Custom Playlists (merge by case-insensitive name to prevent duplicates)
+        val existingPlaylistsByName = playlistDao.getPlaylistsWithSongsSnapshot()
+            .associateBy { it.playlist.name.trim().lowercase() }
+        payload.playlists.forEach { backupPl ->
+            val cleanName = backupPl.name.trim()
+            if (cleanName.isBlank()) return@forEach
+            val existing = existingPlaylistsByName[cleanName.lowercase()]
+            val playlistId = if (existing != null) {
+                existing.playlist.playlistId
+            } else {
+                playlistsRestored++
+                playlistDao.insertPlaylist(
+                    PlaylistEntity(
+                        name = cleanName,
+                        description = backupPl.description,
+                        coverUrl = backupPl.coverUrl,
+                        isPublic = backupPl.isPublic,
+                        createdAt = if (backupPl.createdAt > 0L) backupPl.createdAt else System.currentTimeMillis(),
+                    ),
+                )
+            }
+            var position = playlistDao.getSongCount(playlistId)
+            backupPl.tracks.forEach { trackDto ->
+                if (trackDto.id.isBlank()) return@forEach
+                if (songDao.getSongById(trackDto.id) == null) {
+                    songDao.insertIgnore(trackDto.toSongEntity(isFavoriteOverride = trackDto.isFavorite))
+                }
+                playlistDao.addSongToPlaylist(
+                    PlaylistSongCrossRef(
+                        playlistId = playlistId,
+                        songId = trackDto.id,
+                        position = position++,
+                    ),
+                )
+            }
+            if (backupPl.coverUrl != null && existing?.playlist?.coverUrl.isNullOrBlank()) {
+                playlistDao.updateCover(playlistId, backupPl.coverUrl)
+            }
+        }
+
+        RestoredMusicBackupSummary(
+            historyRestored = historyRestored,
+            searchesRestored = searchesRestored,
+            favoritesRestored = favoritesRestored,
+            playlistsRestored = playlistsRestored,
+            sessionsRestored = sessionsRestored,
+            fileSizeBytes = fileSizeBytes,
+        )
+    }
+
+    private fun SongEntity.toBackupDto(): BackupTrackDto = BackupTrackDto(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs,
+        thumbnailUrl = thumbnailUrl,
+        isFavorite = isFavorite,
+        addedAt = addedAt,
+    )
+
+    private fun BackupTrackDto.toSongEntity(isFavoriteOverride: Boolean): SongEntity = SongEntity(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs,
+        thumbnailUrl = thumbnailUrl,
+        isLocal = false,
+        localUri = null,
+        isFavorite = isFavoriteOverride,
+        isDownloaded = false,
+        addedAt = if (addedAt > 0L) addedAt else System.currentTimeMillis(),
+    )
 
     // Lyrics
     suspend fun getLyrics(track: Track): LyricsState = lyricsRepository.getLyricsForTrack(track)

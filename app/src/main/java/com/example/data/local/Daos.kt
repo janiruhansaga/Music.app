@@ -34,6 +34,9 @@ interface SongDao {
     @Query("UPDATE songs SET isFavorite = :isFavorite WHERE id = :songId")
     suspend fun updateFavorite(songId: String, isFavorite: Boolean)
 
+    @Query("SELECT * FROM songs WHERE isFavorite = 1 ORDER BY addedAt DESC")
+    suspend fun getFavoritesSnapshot(): List<SongEntity>
+
     @Query("UPDATE songs SET isDownloaded = :isDownloaded WHERE id = :songId")
     suspend fun updateDownloaded(songId: String, isDownloaded: Boolean)
 }
@@ -76,6 +79,10 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: String)
 
+    @Transaction
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun getPlaylistsWithSongsSnapshot(): List<PlaylistWithSongs>
+
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun getSongCount(playlistId: Long): Int
 }
@@ -92,6 +99,13 @@ interface HistoryDao {
     @Query("DELETE FROM play_history WHERE songId = :songId")
     suspend fun deleteEntriesForSong(songId: String)
 
+    @Transaction
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT :limit")
+    suspend fun getRecentHistorySnapshot(limit: Int = 500): List<HistoryWithSong>
+
+    @Query("SELECT COUNT(*) FROM play_history")
+    suspend fun getHistoryCount(): Int
+
     @Query("DELETE FROM play_history")
     suspend fun clearHistory()
 }
@@ -107,6 +121,12 @@ interface SearchHistoryDao {
     @Query("DELETE FROM search_history WHERE `query` = :query")
     suspend fun deleteQuery(query: String)
 
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 100")
+    suspend fun getAllSearchesSnapshot(): List<SearchHistoryEntity>
+
+    @Query("SELECT COUNT(*) FROM search_history")
+    suspend fun getSearchCount(): Int
+
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
 }
@@ -118,6 +138,9 @@ interface ListeningStatsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: ListeningSessionEntity)
+
+    @Query("SELECT * FROM listening_sessions ORDER BY playedAt DESC LIMIT :limit")
+    suspend fun getAllSessionsSnapshot(limit: Int = 2000): List<ListeningSessionEntity>
 
     @Query("DELETE FROM listening_sessions")
     suspend fun clearStats()

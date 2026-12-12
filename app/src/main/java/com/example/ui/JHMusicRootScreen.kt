@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -124,6 +125,7 @@ import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.LyricsQuoteCardSheet
 import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.PublicPlaylistDetailOverlay
+import com.example.ui.components.ReinstallDriveRestoreDialog
 import com.example.ui.components.SantaSleighIntroOverlay
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.SongFinderSheet
@@ -258,6 +260,7 @@ fun JHMusicRootScreen(
     val listeningSessions by viewModel.listeningSessions.collectAsStateWithLifecycle()
     val songFinderResults by viewModel.songFinderResults.collectAsStateWithLifecycle()
     val isSearchingSongFinder by viewModel.isSearchingSongFinder.collectAsStateWithLifecycle()
+    val musicDriveBackupState by viewModel.musicDriveBackupState.collectAsStateWithLifecycle()
 
     val cloudFavoritesState = if (cloudViewModel != null) {
         cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
@@ -316,6 +319,7 @@ fun JHMusicRootScreen(
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     cvm?.setAppPresenceActive(true)
+                    viewModel.maybeRunScheduledAutoBackup()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
@@ -401,7 +405,26 @@ fun JHMusicRootScreen(
         }
     }
 
+    val musicDriveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        viewModel.onMusicDriveConsentResult(result.data)
+    }
+
+    LaunchedEffect(musicDriveBackupState.pendingConsentIntent) {
+        val pending = musicDriveBackupState.pendingConsentIntent ?: return@LaunchedEffect
+        viewModel.onMusicDriveConsentLaunched()
+        runCatching {
+            musicDriveConsentLauncher.launch(
+                IntentSenderRequest.Builder(pending.intentSender).build(),
+            )
+        }.onFailure {
+            viewModel.onMusicDriveConsentResult(null)
+        }
+    }
+
     LaunchedEffect(currentUser?.uid) {
+        viewModel.bindGoogleUserForDriveBackup(currentUser?.uid)
         if (currentUser != null && cloudViewModel != null) {
             cloudViewModel.syncProfile(currentUser)
         }
@@ -1033,6 +1056,15 @@ fun JHMusicRootScreen(
                                                 }
                                             }
                                         },
+                                        musicDriveBackupState = musicDriveBackupState,
+                                        onConnectMusicDrive = viewModel::connectMusicDriveBackup,
+                                        onBackupMusicDriveNow = viewModel::backupMusicToDriveNow,
+                                        onRestoreMusicDriveNow = viewModel::restoreMusicFromDriveNow,
+                                        onDeleteMusicDriveBackup = viewModel::deleteMusicDriveBackup,
+                                        onSelectDriveBackupFrequency = viewModel::setDriveBackupFrequency,
+                                        onToggleDriveBackupWifiOnly = viewModel::setDriveBackupWifiOnly,
+                                        onToggleDriveIncludeSearchHistory = viewModel::setDriveIncludeSearchHistory,
+                                        onToggleDriveIncludePlaylistsAndFavorites = viewModel::setDriveIncludePlaylistsAndFavorites,
                                     )
                                 }
                             }
@@ -1462,6 +1494,14 @@ fun JHMusicRootScreen(
                     viewModel.dismissUpdateDialog()
                     showUpdatePopupManual = false
                 },
+            )
+        }
+
+        // WhatsApp-style Fresh Install / Reinstall Google Drive History Restore Dialog
+        if (musicDriveBackupState.showReinstallRestorePrompt && currentUser != null) {
+            ReinstallDriveRestoreDialog(
+                onRestoreClick = viewModel::confirmReinstallRestoreFromPrompt,
+                onSkipClick = viewModel::dismissReinstallRestorePrompt,
             )
         }
 

@@ -1,11 +1,19 @@
 package com.example.ui.viewmodel
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.chat.archive.DriveAuthOutcome
 import com.example.commute.CommuteAlarmManager
 import com.example.commute.CommuteAlarmState
+import com.example.data.backup.DriveBackupFrequency
+import com.example.data.backup.GoogleDriveMusicBackupManager
+import com.example.data.backup.MusicDriveBackupConfig
+import com.example.data.backup.RemoteMusicBackupInfo
+import com.example.data.backup.formatDriveBackupBytes
 import com.example.data.cloud.CloudAppRelease
 import com.example.data.cloud.ListeningPresence
 import com.example.data.cloud.PublicPlaylist
@@ -116,6 +124,26 @@ data class LibraryUiState(
     val isScanningLocal: Boolean = false,
 )
 
+@Immutable
+data class MusicDriveBackupUiState(
+    val boundUserId: String? = null,
+    val config: MusicDriveBackupConfig = MusicDriveBackupConfig(),
+    val remoteBackup: RemoteMusicBackupInfo? = null,
+    val isBusy: Boolean = false,
+    val isAutoRestoring: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val pendingConsentIntent: PendingIntent? = null,
+    val showReinstallRestorePrompt: Boolean = false,
+)
+
+private enum class PendingMusicDriveAction {
+    CONNECT_AND_SYNC,
+    BACKUP_NOW,
+    RESTORE_NOW,
+    DELETE_BACKUP,
+}
+
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val repository: MusicRepository,
@@ -128,6 +156,7 @@ class MainViewModel @Inject constructor(
     private val appUpdateChecker: AppUpdateChecker,
     private val widgetUpdater: JHMusicWidgetUpdater,
     private val securityIntegrityManager: SecurityIntegrityManager,
+    private val musicDriveBackupManager: GoogleDriveMusicBackupManager,
 ) : ViewModel() {
 
     private val _securityReport = MutableStateFlow<SecurityIntegrityReport?>(null)
@@ -238,6 +267,15 @@ class MainViewModel @Inject constructor(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _musicDriveBackupState = MutableStateFlow(MusicDriveBackupUiState())
+    val musicDriveBackupState: StateFlow<MusicDriveBackupUiState> =
+        _musicDriveBackupState.asStateFlow()
+
+    private var driveConfigObserverJob: Job? = null
+    private var driveInitialCheckJob: Job? = null
+    private var driveAutoBackupDebounceJob: Job? = null
+    private var pendingMusicDriveAction: PendingMusicDriveAction? = null
+
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
     private var artistJob: Job? = null
@@ -295,6 +333,7 @@ class MainViewModel @Inject constructor(
                         }
                     } else {
                         loadSimilarSuggestionsFor(seed)
+                        scheduleAutoDriveBackupCheckIfDue()
                     }
                 }
         }
@@ -1195,5 +1234,506 @@ class MainViewModel @Inject constructor(
 
     fun showMessage(msg: String) {
         _snackbarMessage.value = msg
+    }
+
+    // =========================================================================
+    // Google Drive History & Library Auto-Backup + Reinstall Restore (WhatsApp-style)
+    // =========================================================================
+
+    fun bindGoogleUserForDriveBackup(uid: String?) {
+        if (_musicDriveBackupState.value.boundUserId == uid && uid != null && driveConfigObserverJob?.isActive == true) {
+            return
+        }
+        driveConfigObserverJob?.cancel()
+        driveInitialCheckJob?.cancel()
+        driveAutoBackupDebounceJob?.cancel()
+        pendingMusicDriveAction = null
+
+        if (uid.isNullOrBlank()) {
+            _musicDriveBackupState.value = MusicDriveBackupUiState()
+            return
+        }
+
+        _musicDriveBackupState.value = MusicDriveBackupUiState(boundUserId = uid)
+
+        driveConfigObserverJob = viewModelScope.launch {
+            musicDriveBackupManager.observeConfig(uid).collect { cfg ->
+                _musicDriveBackupState.update { it.copy(config = cfg) }
+            }
+        }
+
+        driveInitialCheckJob = viewModelScope.launch {
+            // Stagger slightly so app startup stays completely lag-free
+            delay(1_800L)
+            runInitialReinstallRestoreAndAutoBackup(uid)
+        }
+    }
+
+    private suspend fun runInitialReinstallRestoreAndAutoBackup(uid: String) {
+        val config = musicDriveBackupManager.getConfig(uid)
+
+        // 1. Fresh install / reinstall auto-restore check
+        if (!config.hasCompletedInitialRestoreCheck) {
+            val isLocalEmpty = repository.isLocalHistoryAndLibraryEmpty()
+            if (isLocalEmpty) {
+                when (val auth = musicDriveBackupManager.requestDriveAuthorization()) {
+                    is DriveAuthOutcome.Authorized -> {
+                        val inspect = musicDriveBackupManager.inspectRemoteBackup(auth.accessToken, uid)
+                        val remote = inspect.getOrNull()
+                        if (remote != null) {
+                            _musicDriveBackupState.update {
+                                it.copy(
+                                    isBusy = true,
+                                    isAutoRestoring = true,
+                                    remoteBackup = remote,
+                                    statusMessage = "Restoring your history & library from Google Drive…",
+                                    errorMessage = null,
+                                )
+                            }
+                            performRestoreWithToken(auth.accessToken, uid, isAutoReinstallRestore = true)
+                        }
+                        musicDriveBackupManager.markInitialRestoreChecked(uid)
+                    }
+                    is DriveAuthOutcome.NeedsUserConsent -> {
+                        // Show a friendly one-tap WhatsApp-style restore prompt on fresh install
+                        _musicDriveBackupState.update {
+                            it.copy(showReinstallRestorePrompt = true)
+                        }
+                    }
+                    is DriveAuthOutcome.Failed -> {
+                        // Don't block or show errors on silent startup check
+                    }
+                }
+            } else {
+                musicDriveBackupManager.markInitialRestoreChecked(uid)
+            }
+        }
+
+        // 2. Scheduled WhatsApp-style auto-backup check
+        maybeRunScheduledAutoBackup()
+    }
+
+    fun scheduleAutoDriveBackupCheckIfDue() {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        val cfg = _musicDriveBackupState.value.config
+        if (!musicDriveBackupManager.isEligibleForAutoBackupNow(cfg)) return
+        driveAutoBackupDebounceJob?.cancel()
+        driveAutoBackupDebounceJob = viewModelScope.launch {
+            delay(6_000L)
+            maybeRunScheduledAutoBackup(explicitUid = uid)
+        }
+    }
+
+    fun maybeRunScheduledAutoBackup(explicitUid: String? = null) {
+        val uid = explicitUid ?: _musicDriveBackupState.value.boundUserId ?: return
+        if (_musicDriveBackupState.value.isBusy) return
+        viewModelScope.launch {
+            val cfg = musicDriveBackupManager.getConfig(uid)
+            if (!musicDriveBackupManager.isEligibleForAutoBackupNow(cfg)) return@launch
+
+            val payload = repository.exportMusicBackupPayload(
+                includeSearchHistory = cfg.includeSearchHistory,
+                includePlaylistsAndFavorites = cfg.includePlaylistsAndFavorites,
+            )
+            if (!payload.hasAnyData()) return@launch
+
+            // Auto-backup only runs silently when already authorized (never interrupts user with consent popups)
+            when (val auth = musicDriveBackupManager.requestDriveAuthorization()) {
+                is DriveAuthOutcome.Authorized -> {
+                    _musicDriveBackupState.update {
+                        it.copy(
+                            isBusy = true,
+                            statusMessage = "Auto-backing up history to Google Drive…",
+                            errorMessage = null,
+                        )
+                    }
+                    val uploadResult = musicDriveBackupManager.uploadMusicBackup(
+                        accessToken = auth.accessToken,
+                        ownerUid = uid,
+                        payload = payload,
+                    )
+                    uploadResult.fold(
+                        onSuccess = { info ->
+                            _musicDriveBackupState.update {
+                                it.copy(
+                                    isBusy = false,
+                                    remoteBackup = info,
+                                    statusMessage = "Auto-backed up to Google Drive (${formatDriveBackupBytes(info.sizeBytes)})",
+                                    errorMessage = null,
+                                )
+                            }
+                        },
+                        onFailure = {
+                            _musicDriveBackupState.update {
+                                it.copy(isBusy = false, statusMessage = null)
+                            }
+                        },
+                    )
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun connectMusicDriveBackup() {
+        val uid = _musicDriveBackupState.value.boundUserId
+        if (uid.isNullOrBlank()) {
+            showUserMessage("Sign in with Google first to connect Google Drive backup")
+            return
+        }
+        startMusicDriveAuthorizedAction(PendingMusicDriveAction.CONNECT_AND_SYNC, uid)
+    }
+
+    fun backupMusicToDriveNow() {
+        val uid = _musicDriveBackupState.value.boundUserId
+        if (uid.isNullOrBlank()) {
+            showUserMessage("Sign in with Google first to back up to Google Drive")
+            return
+        }
+        startMusicDriveAuthorizedAction(PendingMusicDriveAction.BACKUP_NOW, uid)
+    }
+
+    fun restoreMusicFromDriveNow() {
+        val uid = _musicDriveBackupState.value.boundUserId
+        if (uid.isNullOrBlank()) {
+            showUserMessage("Sign in with Google first to restore from Google Drive")
+            return
+        }
+        startMusicDriveAuthorizedAction(PendingMusicDriveAction.RESTORE_NOW, uid)
+    }
+
+    fun deleteMusicDriveBackup() {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        startMusicDriveAuthorizedAction(PendingMusicDriveAction.DELETE_BACKUP, uid)
+    }
+
+    fun confirmReinstallRestoreFromPrompt() {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        _musicDriveBackupState.update { it.copy(showReinstallRestorePrompt = false) }
+        viewModelScope.launch {
+            musicDriveBackupManager.markInitialRestoreChecked(uid)
+        }
+        startMusicDriveAuthorizedAction(PendingMusicDriveAction.RESTORE_NOW, uid)
+    }
+
+    fun dismissReinstallRestorePrompt() {
+        val uid = _musicDriveBackupState.value.boundUserId
+        _musicDriveBackupState.update { it.copy(showReinstallRestorePrompt = false) }
+        if (!uid.isNullOrBlank()) {
+            viewModelScope.launch {
+                musicDriveBackupManager.markInitialRestoreChecked(uid)
+            }
+        }
+    }
+
+    fun setDriveBackupFrequency(frequency: DriveBackupFrequency) {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        viewModelScope.launch {
+            musicDriveBackupManager.setFrequency(uid, frequency)
+            if (frequency.isAutomatic) {
+                maybeRunScheduledAutoBackup(uid)
+            }
+        }
+    }
+
+    fun setDriveBackupWifiOnly(wifiOnly: Boolean) {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        viewModelScope.launch {
+            musicDriveBackupManager.setWifiOnly(uid, wifiOnly)
+        }
+    }
+
+    fun setDriveIncludeSearchHistory(enabled: Boolean) {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        viewModelScope.launch {
+            musicDriveBackupManager.setIncludeSearchHistory(uid, enabled)
+        }
+    }
+
+    fun setDriveIncludePlaylistsAndFavorites(enabled: Boolean) {
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+        viewModelScope.launch {
+            musicDriveBackupManager.setIncludePlaylistsAndFavorites(uid, enabled)
+        }
+    }
+
+    fun onMusicDriveConsentLaunched() {
+        _musicDriveBackupState.update { it.copy(pendingConsentIntent = null) }
+    }
+
+    fun onMusicDriveConsentResult(data: Intent?) {
+        val action = pendingMusicDriveAction ?: return
+        pendingMusicDriveAction = null
+        val uid = _musicDriveBackupState.value.boundUserId ?: return
+
+        val tokenResult = musicDriveBackupManager.extractAccessTokenFromConsentResult(data)
+        tokenResult.fold(
+            onSuccess = { token ->
+                viewModelScope.launch {
+                    executeMusicDriveActionWithToken(action, token, uid)
+                }
+            },
+            onFailure = { err ->
+                _musicDriveBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        isAutoRestoring = false,
+                        statusMessage = null,
+                        errorMessage = err.localizedMessage ?: "Google Drive permission was cancelled.",
+                    )
+                }
+            },
+        )
+    }
+
+    private fun startMusicDriveAuthorizedAction(
+        action: PendingMusicDriveAction,
+        uid: String,
+    ) {
+        if (_musicDriveBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _musicDriveBackupState.update {
+                it.copy(
+                    isBusy = true,
+                    statusMessage = "Connecting to Google Drive…",
+                    errorMessage = null,
+                )
+            }
+            when (val outcome = musicDriveBackupManager.requestDriveAuthorization()) {
+                is DriveAuthOutcome.Authorized -> {
+                    executeMusicDriveActionWithToken(action, outcome.accessToken, uid)
+                }
+                is DriveAuthOutcome.NeedsUserConsent -> {
+                    pendingMusicDriveAction = action
+                    _musicDriveBackupState.update {
+                        it.copy(
+                            isBusy = true,
+                            statusMessage = "Approve Google Drive access…",
+                            pendingConsentIntent = outcome.pendingIntent,
+                        )
+                    }
+                }
+                is DriveAuthOutcome.Failed -> {
+                    _musicDriveBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = null,
+                            errorMessage = outcome.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeMusicDriveActionWithToken(
+        action: PendingMusicDriveAction,
+        accessToken: String,
+        uid: String,
+    ) {
+        when (action) {
+            PendingMusicDriveAction.CONNECT_AND_SYNC -> {
+                _musicDriveBackupState.update {
+                    it.copy(isBusy = true, statusMessage = "Checking Google Drive backup…", errorMessage = null)
+                }
+                val inspect = musicDriveBackupManager.inspectRemoteBackup(accessToken, uid)
+                inspect.fold(
+                    onSuccess = { remote ->
+                        musicDriveBackupManager.markInitialRestoreChecked(uid)
+                        val isLocalEmpty = repository.isLocalHistoryAndLibraryEmpty()
+                        if (remote != null && isLocalEmpty) {
+                            performRestoreWithToken(accessToken, uid, isAutoReinstallRestore = true)
+                        } else if (remote == null) {
+                            // First time connecting with local data -> create initial backup right away
+                            val cfg = musicDriveBackupManager.getConfig(uid)
+                            val payload = repository.exportMusicBackupPayload(
+                                includeSearchHistory = cfg.includeSearchHistory,
+                                includePlaylistsAndFavorites = cfg.includePlaylistsAndFavorites,
+                            )
+                            if (payload.hasAnyData()) {
+                                performBackupWithToken(accessToken, uid)
+                            } else {
+                                _musicDriveBackupState.update {
+                                    it.copy(
+                                        isBusy = false,
+                                        remoteBackup = null,
+                                        statusMessage = "Google Drive connected! Your listening history will auto-back up.",
+                                        errorMessage = null,
+                                    )
+                                }
+                                showUserMessage("Google Drive connected for auto-backup")
+                            }
+                        } else {
+                            _musicDriveBackupState.update {
+                                it.copy(
+                                    isBusy = false,
+                                    remoteBackup = remote,
+                                    statusMessage = "Google Drive connected • Backup found (${formatDriveBackupBytes(remote.sizeBytes)})",
+                                    errorMessage = null,
+                                )
+                            }
+                            showUserMessage("Google Drive connected!")
+                        }
+                    },
+                    onFailure = { err ->
+                        _musicDriveBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                statusMessage = null,
+                                errorMessage = err.localizedMessage ?: "Failed to connect Google Drive.",
+                            )
+                        }
+                    },
+                )
+            }
+
+            PendingMusicDriveAction.BACKUP_NOW -> {
+                performBackupWithToken(accessToken, uid)
+            }
+
+            PendingMusicDriveAction.RESTORE_NOW -> {
+                performRestoreWithToken(accessToken, uid, isAutoReinstallRestore = false)
+            }
+
+            PendingMusicDriveAction.DELETE_BACKUP -> {
+                _musicDriveBackupState.update {
+                    it.copy(isBusy = true, statusMessage = "Deleting Google Drive backup…", errorMessage = null)
+                }
+                val res = musicDriveBackupManager.deleteRemoteBackup(accessToken, uid)
+                res.fold(
+                    onSuccess = { deleted ->
+                        _musicDriveBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                remoteBackup = null,
+                                statusMessage = if (deleted) "Google Drive backup deleted." else "No Google Drive backup found to delete.",
+                                errorMessage = null,
+                            )
+                        }
+                        showUserMessage(if (deleted) "Deleted Google Drive history backup" else "No Drive backup found")
+                    },
+                    onFailure = { err ->
+                        _musicDriveBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                statusMessage = null,
+                                errorMessage = err.localizedMessage ?: "Could not delete Google Drive backup.",
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private suspend fun performBackupWithToken(
+        accessToken: String,
+        uid: String,
+    ) {
+        _musicDriveBackupState.update {
+            it.copy(isBusy = true, statusMessage = "Backing up history & library to Google Drive…", errorMessage = null)
+        }
+        val cfg = musicDriveBackupManager.getConfig(uid)
+        val payload = repository.exportMusicBackupPayload(
+            includeSearchHistory = cfg.includeSearchHistory,
+            includePlaylistsAndFavorites = cfg.includePlaylistsAndFavorites,
+        )
+        if (!payload.hasAnyData()) {
+            _musicDriveBackupState.update {
+                it.copy(
+                    isBusy = false,
+                    statusMessage = "Play a song or save favorites first to back up to Google Drive.",
+                    errorMessage = null,
+                )
+            }
+            showUserMessage("No history or library data to back up yet")
+            return
+        }
+
+        val res = musicDriveBackupManager.uploadMusicBackup(
+            accessToken = accessToken,
+            ownerUid = uid,
+            payload = payload,
+        )
+        res.fold(
+            onSuccess = { info ->
+                val summary = "Backed up ${payload.historyEntries.size} history songs, " +
+                    "${payload.searchHistory.size} searches, ${payload.playlists.size} playlists " +
+                    "(${formatDriveBackupBytes(info.sizeBytes)})"
+                _musicDriveBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        remoteBackup = info,
+                        statusMessage = summary,
+                        errorMessage = null,
+                    )
+                }
+                showUserMessage("Saved history & library backup to Google Drive!")
+            },
+            onFailure = { err ->
+                _musicDriveBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = null,
+                        errorMessage = err.localizedMessage ?: "Google Drive backup failed.",
+                    )
+                }
+            },
+        )
+    }
+
+    private suspend fun performRestoreWithToken(
+        accessToken: String,
+        uid: String,
+        isAutoReinstallRestore: Boolean,
+    ) {
+        _musicDriveBackupState.update {
+            it.copy(
+                isBusy = true,
+                isAutoRestoring = isAutoReinstallRestore,
+                statusMessage = "Downloading history & library from Google Drive…",
+                errorMessage = null,
+            )
+        }
+        val downloadResult = musicDriveBackupManager.downloadMusicBackup(
+            accessToken = accessToken,
+            ownerUid = uid,
+        )
+        downloadResult.fold(
+            onSuccess = { (payload, sizeBytes) ->
+                val summary = repository.restoreMusicBackupPayload(payload, sizeBytes)
+                val statusText = buildString {
+                    append("Restored ")
+                    append("${summary.historyRestored} history songs")
+                    if (summary.searchesRestored > 0) append(", ${summary.searchesRestored} searches")
+                    if (summary.favoritesRestored > 0) append(", ${summary.favoritesRestored} favorites")
+                    if (summary.playlistsRestored > 0) append(", ${summary.playlistsRestored} playlists")
+                    append(" from Google Drive")
+                }
+                _musicDriveBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        isAutoRestoring = false,
+                        statusMessage = statusText,
+                        errorMessage = null,
+                    )
+                }
+                showUserMessage(statusText)
+            },
+            onFailure = { err ->
+                val msg = err.localizedMessage ?: "No backup found in Google Drive."
+                _musicDriveBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        isAutoRestoring = false,
+                        statusMessage = if (isAutoReinstallRestore) null else it.statusMessage,
+                        errorMessage = if (isAutoReinstallRestore) null else msg,
+                    )
+                }
+                if (!isAutoReinstallRestore) {
+                    showUserMessage(msg)
+                }
+            },
+        )
     }
 }
