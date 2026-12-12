@@ -316,4 +316,14 @@
     <string name="dual_earbud_send_right">Play in Right Earbud (R)</string>
     <string name="dual_earbud_close">Close</string>
     <string name="dual_earbud_search_action">Search songs</string>
+
+    <!-- YouTube Music-style Song / Video Mode -->
+    <string name="player_mode_song">Song</string>
+    <string name="player_mode_video">Video</string>
+    <string name="player_video_loading">Loading Music Video…</string>
+    <string name="player_video_finding_mv">Finding Official Music Video…</string>
+    <string name="player_video_official_mv">Official MV</string>
+    <string name="player_video_retry">Retry</string>
+    <string name="player_video_fullscreen">Fullscreen video</string>
+    <string name="player_video_exit_fullscreen">Exit fullscreen</string>
 </resources>

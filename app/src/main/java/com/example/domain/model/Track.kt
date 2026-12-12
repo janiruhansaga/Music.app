@@ -80,3 +80,18 @@ data class StreamAudioResult(
     val sourceLabel: String = "",
     val usePostMethod: Boolean = true,
 )
+
+@Immutable
+data class StreamVideoResult(
+    val videoId: String,
+    val videoUrl: String,
+    val mimeType: String,
+    val qualityLabel: String = "",
+    val height: Int = 720,
+    val width: Int = 1280,
+    val expiresAtMs: Long,
+    val userAgent: String? = null,
+    val extraHeaders: Map<String, String> = emptyMap(),
+    val sourceLabel: String = "",
+    val usePostMethod: Boolean = true,
+)

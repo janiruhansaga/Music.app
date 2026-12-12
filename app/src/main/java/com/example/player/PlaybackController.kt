@@ -23,6 +23,7 @@ import com.example.data.local.SongEntity
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.remote.NewPipeStreamExtractor
 import com.example.data.remote.YouTubeMusicClient
+import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -90,6 +91,7 @@ class PlaybackController @Inject constructor(
     private var autoRetryCountForTrack: Int = 0
     private var autoplayJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private val recentSessionTracks = ArrayDeque<Track>()
 
     // Crossfade & Gapless state
     @Volatile private var crossfadeSeconds: Int = 0
@@ -391,13 +393,26 @@ class PlaybackController @Inject constructor(
     }
 
     fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {
-        val normalizedQueue = if (contextQueue.any { it.id == track.id }) {
+        val rawQueue = if (contextQueue.any { it.id == track.id }) {
             contextQueue
         } else {
             listOf(track) + contextQueue
         }
-        val startIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        playQueue(normalizedQueue, startIndex)
+        val clickedIdx = rawQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        // Preserve tracks up to the tapped song, and filter out duplicate re-uploads of the same song
+        // from everything queued after it so Up Next never repeats the same song from different channels.
+        val beforeAndCurrent = rawQueue.subList(0, clickedIdx + 1)
+        val afterRaw = if (clickedIdx + 1 < rawQueue.size) {
+            rawQueue.subList(clickedIdx + 1, rawQueue.size)
+        } else {
+            emptyList()
+        }
+        val deduplicatedAfter = SongDeduplicator.filterUniqueCandidates(
+            candidates = afterRaw,
+            existing = beforeAndCurrent,
+        )
+        val normalizedQueue = beforeAndCurrent + deduplicatedAfter
+        playQueue(normalizedQueue, clickedIdx)
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
@@ -624,20 +639,74 @@ class PlaybackController @Inject constructor(
         autoplayJob?.cancel()
         autoplayJob = scope.launch {
             _state.update { it.copy(isLoadingAutoplay = true) }
-            runCatching { youTubeMusicClient.getRelatedTracks(seedTrack.id) }
-                .onSuccess { related ->
-                    val existingIds = _state.value.queue.map { it.id }.toSet()
-                    val freshTracks = related.filter { it.id !in existingIds }.take(10)
-                    if (freshTracks.isNotEmpty()) {
-                        val beforeCount = controller.mediaItemCount
-                        controller.addMediaItems(freshTracks.map { it.toMediaItem() })
-                        syncStateFromController(controller)
-                        if (forceAutoSkip && beforeCount < controller.mediaItemCount) {
-                            controller.seekToDefaultPosition(beforeCount)
-                            controller.play()
-                        }
+            runCatching {
+                val referenceTracks = buildList {
+                    addAll(_state.value.queue)
+                    addAll(recentSessionTracks)
+                }.distinctBy { it.id }
+
+                val collected = mutableListOf<Track>()
+
+                // 1) Primary wave: YouTube Music Radio related songs for seedTrack
+                val primaryRelated = runCatching {
+                    youTubeMusicClient.getRelatedTracks(seedTrack.id)
+                }.getOrDefault(emptyList())
+                collected += SongDeduplicator.filterUniqueCandidates(
+                    candidates = primaryRelated,
+                    existing = referenceTracks,
+                )
+
+                // 2) Second-hop wave: If YouTube Radio mostly returned duplicate re-uploads of the same song,
+                // hop to a genuinely different related track to keep Up Next fresh and varied.
+                if (collected.size < 5 && collected.isNotEmpty()) {
+                    val secondHop = runCatching {
+                        youTubeMusicClient.getRelatedTracks(collected.first().id)
+                    }.getOrDefault(emptyList())
+                    collected += SongDeduplicator.filterUniqueCandidates(
+                        candidates = secondHop,
+                        existing = referenceTracks + collected,
+                    )
+                }
+
+                // 3) Artist / Genre fallback: Guarantee genuinely different songs when radio is duplicate-heavy
+                if (collected.size < 4) {
+                    val cleanArtist = seedTrack.artist
+                        .replace(" - Topic", "", ignoreCase = true)
+                        .trim()
+                    val fallbackQuery = if (cleanArtist.length >= 3 && !cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
+                        "$cleanArtist hit songs"
+                    } else {
+                        "trending music songs"
+                    }
+                    val fallbackCandidates = runCatching {
+                        youTubeMusicClient.search(fallbackQuery, SearchFilter.SONGS)
+                    }.getOrDefault(emptyList())
+                    collected += SongDeduplicator.filterUniqueCandidates(
+                        candidates = fallbackCandidates,
+                        existing = referenceTracks + collected,
+                    )
+                }
+
+                // Final pass against live queue in case queue changed during network calls
+                val finalReference = buildList {
+                    addAll(_state.value.queue)
+                    addAll(recentSessionTracks)
+                }.distinctBy { it.id }
+                val freshTracks = SongDeduplicator.filterUniqueCandidates(
+                    candidates = collected,
+                    existing = finalReference,
+                ).take(10)
+
+                if (freshTracks.isNotEmpty()) {
+                    val beforeCount = controller.mediaItemCount
+                    controller.addMediaItems(freshTracks.map { it.toMediaItem() })
+                    syncStateFromController(controller)
+                    if (forceAutoSkip && beforeCount < controller.mediaItemCount) {
+                        controller.seekToDefaultPosition(beforeCount)
+                        controller.play()
                     }
                 }
+            }
             _state.update { it.copy(isLoadingAutoplay = false) }
         }
     }
@@ -663,6 +732,11 @@ class PlaybackController @Inject constructor(
     private fun recordPlayHistory(track: Track) {
         if (lastRecordedHistoryId == track.id) return
         lastRecordedHistoryId = track.id
+        recentSessionTracks.removeAll { it.id == track.id }
+        recentSessionTracks.addLast(track)
+        while (recentSessionTracks.size > MAX_SESSION_DEDUP_HISTORY) {
+            recentSessionTracks.removeFirst()
+        }
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val existing = songDao.getSongById(track.id)
@@ -723,5 +797,6 @@ class PlaybackController @Inject constructor(
         private const val EXTRA_IS_LOCAL = "jhmusic_is_local"
         private const val EXTRA_LOCAL_URI = "jhmusic_local_uri"
         private const val EXTRA_THUMBNAIL = "jhmusic_thumbnail"
+        private const val MAX_SESSION_DEDUP_HISTORY = 60
     }
 }

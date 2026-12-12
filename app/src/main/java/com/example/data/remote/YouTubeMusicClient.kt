@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.domain.model.HomeSection
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.player.SongDeduplicator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -248,7 +249,8 @@ class YouTubeMusicClient @Inject constructor(
             put("isAudioOnly", true)
         }
         val json = postYouTubeMusic("next", body)
-        parseUpNextTracks(json).filter { it.id != videoId }
+        val parsed = parseUpNextTracks(json).filter { it.id != videoId }
+        SongDeduplicator.filterUniqueCandidates(parsed, emptyList())
     }
 
     suspend fun getSearchSuggestions(input: String): List<String> = withContext(Dispatchers.IO) {

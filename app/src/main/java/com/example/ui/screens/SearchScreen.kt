@@ -508,7 +508,7 @@ fun SearchScreen(
                                 isPlaying = track.id == currentPlayingId,
                                 isFavorite = favoriteIds.contains(track.id),
                                 isDownloaded = downloadedIds.contains(track.id),
-                                onClick = { onTrackClick(track, searchState.results) },
+                                onClick = { onTrackClick(track, listOf(track)) },
                                 onMoreClick = { onTrackMoreClick(track) },
                             )
                         }

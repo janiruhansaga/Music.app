@@ -136,19 +136,20 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
-                    modifier = Modifier.size(84.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF040A16),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.25f)),
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .size(92.dp)
+                        .testTag("auth_brand_logo"),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Headphones,
-                            contentDescription = stringResource(R.string.app_name),
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(42.dp),
-                        )
-                    }
+                    Image(
+                        painter = painterResource(R.drawable.img_jh_logo_1797057362162),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

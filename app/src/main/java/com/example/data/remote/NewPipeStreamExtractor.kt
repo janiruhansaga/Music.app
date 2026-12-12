@@ -3,6 +3,7 @@ package com.example.data.remote
 import android.net.Uri
 import android.util.Log
 import com.example.domain.model.StreamAudioResult
+import com.example.domain.model.StreamVideoResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -32,6 +34,7 @@ class NewPipeStreamExtractor @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
     private val streamCache = ConcurrentHashMap<String, StreamAudioResult>()
+    private val videoStreamCache = ConcurrentHashMap<String, StreamVideoResult>()
     private val failedSourcesByVideo = ConcurrentHashMap<String, MutableSet<String>>()
     private val lastSourceByVideo = ConcurrentHashMap<String, String>()
     private val secureRandom = SecureRandom()
@@ -145,7 +148,431 @@ class NewPipeStreamExtractor @Inject constructor(
 
     fun invalidateCache(videoId: String) {
         streamCache.remove(videoId)
+        videoStreamCache.remove(videoId)
     }
+
+    fun invalidateVideoCache(videoId: String) {
+        videoStreamCache.remove(videoId)
+    }
+
+    /**
+     * Extracts a direct, ad-free playable music video stream (up to [maxHeight]p, preferring
+     * hardware-accelerated H.264/MP4) for YouTube Music-style Song/Video playback.
+     */
+    suspend fun extractBestVideoStream(
+        videoId: String,
+        maxHeight: Int = 720,
+    ): StreamVideoResult = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        videoStreamCache[videoId]?.let { cached ->
+            if (cached.expiresAtMs > now + EXPIRY_BUFFER_MS) {
+                return@withContext cached
+            }
+        }
+
+        val errors = mutableListOf<String>()
+
+        // 1) NewPipe Extractor (videoOnlyStreams + muxed videoStreams)
+        val newPipeVideo = runCatching {
+            extractVideoViaNewPipe(videoId, maxHeight)
+        }.onFailure { err ->
+            val msg = "$SOURCE_NEWPIPE(video): ${err.message}"
+            errors += msg
+            Log.w(TAG, "Video extraction failed [$msg] for $videoId")
+        }.getOrNull()
+        if (newPipeVideo != null) {
+            videoStreamCache[videoId] = newPipeVideo
+            return@withContext newPipeVideo
+        }
+
+        // 2) Direct InnerTube client cascade
+        var visitorData = getOrFetchVisitorData(forceRefresh = false)
+        var refreshedVisitor = false
+        for (profile in INNERTUBE_PROFILES) {
+            val result = runCatching {
+                extractVideoViaInnerTubeClient(videoId, profile, visitorData, maxHeight)
+            }.onFailure { err ->
+                val msg = "${profile.label}(video): ${err.message}"
+                errors += msg
+                Log.w(TAG, "Video extraction failed [$msg] for $videoId")
+                if (!refreshedVisitor &&
+                    err.message?.contains("LOGIN_REQUIRED", ignoreCase = true) == true
+                ) {
+                    refreshedVisitor = true
+                    visitorData = getOrFetchVisitorData(forceRefresh = true)
+                }
+            }.getOrNull()
+            if (result != null) {
+                videoStreamCache[videoId] = result
+                return@withContext result
+            }
+        }
+
+        // 3) Piped / Invidious fallback
+        val fallbackVideo = runCatching {
+            extractVideoViaPipedOrInvidious(videoId, maxHeight)
+        }.onFailure { err ->
+            errors += "$SOURCE_PIPED_INVIDIOUS(video): ${err.message}"
+        }.getOrNull()
+        if (fallbackVideo != null) {
+            videoStreamCache[videoId] = fallbackVideo
+            return@withContext fallbackVideo
+        }
+
+        val summary = errors.take(2).joinToString(" | ").ifBlank { "No playable music video stream found" }
+        throw IllegalStateException("Video unavailable ($summary)")
+    }
+
+    private fun extractVideoViaNewPipe(
+        videoId: String,
+        maxHeight: Int,
+    ): StreamVideoResult {
+        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        val extractor = ServiceList.YouTube.getStreamExtractor(watchUrl)
+        extractor.fetchPage()
+
+        val allStreams: List<VideoStream> = buildList {
+            addAll(extractor.videoOnlyStreams.orEmpty())
+            addAll(extractor.videoStreams.orEmpty())
+        }.filter { !it.content.isNullOrBlank() }
+
+        if (allStreams.isEmpty()) {
+            throw IllegalStateException("No video streams from NewPipe")
+        }
+
+        val eligible = allStreams.filter { parseResolutionHeight(it.resolution, it.height) in 144..maxHeight }
+            .ifEmpty { allStreams }
+
+        val ranked = eligible.sortedWith(
+            compareByDescending<VideoStream> { stream ->
+                val url = stream.content.orEmpty()
+                if (YoutubeParsingHelper.isVisionOsStreamingUrl(url)) 1 else 0
+            }.thenByDescending { stream ->
+                val mime = stream.format?.mimeType.orEmpty()
+                val codec = stream.codec.orEmpty()
+                when {
+                    mime.contains("mp4", ignoreCase = true) &&
+                        (codec.isBlank() || codec.contains("avc", ignoreCase = true)) -> 3
+                    mime.contains("mp4", ignoreCase = true) -> 2
+                    mime.contains("webm", ignoreCase = true) -> 1
+                    else -> 0
+                }
+            }.thenByDescending { stream ->
+                parseResolutionHeight(stream.resolution, stream.height)
+            },
+        )
+
+        var lastCode = -1
+        for (stream in ranked.take(5)) {
+            val streamUrl = stream.content ?: continue
+            val headersBundle = buildPlaybackHeadersForUrl(
+                url = streamUrl,
+                fallbackUserAgent = OkHttpNewPipeDownloader.USER_AGENT,
+            )
+            val probe = probeStream(
+                url = streamUrl,
+                userAgent = headersBundle.userAgent,
+                extraHeaders = headersBundle.extraHeaders,
+            )
+            lastCode = probe.httpCode
+            if (probe.playable) {
+                val h = parseResolutionHeight(stream.resolution, stream.height).coerceAtLeast(360)
+                val w = if (stream.width > 0) stream.width else (h * 16 / 9)
+                val label = stream.resolution.takeIf { !it.isNullOrBlank() } ?: "${h}p"
+                return StreamVideoResult(
+                    videoId = videoId,
+                    videoUrl = streamUrl,
+                    mimeType = stream.format?.mimeType ?: "video/mp4",
+                    qualityLabel = label,
+                    height = h,
+                    width = w,
+                    expiresAtMs = System.currentTimeMillis() + DEFAULT_TTL_MS,
+                    userAgent = headersBundle.userAgent,
+                    extraHeaders = headersBundle.extraHeaders,
+                    sourceLabel = SOURCE_NEWPIPE,
+                    usePostMethod = probe.usePostMethod,
+                )
+            }
+        }
+        throw IllegalStateException("NewPipe video URLs returned HTTP $lastCode")
+    }
+
+    private fun extractVideoViaInnerTubeClient(
+        videoId: String,
+        profile: InnerTubeProfile,
+        visitorData: String?,
+        maxHeight: Int,
+    ): StreamVideoResult {
+        val cpn = generateCpn()
+        val clientObj = JSONObject().apply {
+            put("clientName", profile.clientName)
+            put("clientVersion", profile.clientVersion)
+            put("hl", "en")
+            put("gl", "US")
+            profile.clientScreen?.let { put("clientScreen", it) }
+            profile.deviceMake?.let { put("deviceMake", it) }
+            profile.deviceModel?.let { put("deviceModel", it) }
+            profile.osName?.let { put("osName", it) }
+            profile.osVersion?.let { put("osVersion", it) }
+            profile.androidSdkVersion?.let { put("androidSdkVersion", it) }
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
+        }
+        val contextObj = JSONObject().apply {
+            put("client", clientObj)
+            profile.embedUrl?.let { embed ->
+                put("thirdParty", JSONObject().apply { put("embedUrl", embed) })
+            }
+        }
+        val payload = JSONObject().apply {
+            put("videoId", videoId)
+            put("cpn", cpn)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+            put("context", contextObj)
+        }
+
+        val requestBuilder = Request.Builder()
+            .url(profile.endpointUrl)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", profile.userAgent)
+            .header("Content-Type", "application/json")
+            .header("X-YouTube-Client-Name", profile.clientNameId)
+            .header("X-YouTube-Client-Version", profile.clientVersion)
+            .header("X-Goog-Api-Format-Version", "2")
+            .header("Accept-Language", "en-US,en;q=0.9")
+
+        if (profile.sendOriginHeaders) {
+            requestBuilder
+                .header("Origin", profile.origin)
+                .header("Referer", "${profile.origin}/")
+        }
+        if (!visitorData.isNullOrBlank()) {
+            requestBuilder.header("X-Goog-Visitor-Id", visitorData)
+        }
+
+        probeClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            val root = JSONObject(response.body?.string().orEmpty())
+            val streamingData = root.optJSONObject("streamingData")
+                ?: throw IllegalStateException("Missing streamingData")
+
+            val candidates = buildList {
+                collectVideoCandidatesFromArray(streamingData.optJSONArray("adaptiveFormats"), this)
+                collectVideoCandidatesFromArray(streamingData.optJSONArray("formats"), this)
+            }
+            if (candidates.isEmpty()) throw IllegalStateException("No direct video formats")
+
+            val ranked = rankVideoCandidates(candidates, maxHeight)
+            val expiresSec = streamingData.optString("expiresInSeconds").toLongOrNull() ?: 18_000L
+            var lastCode = -1
+            for (c in ranked.take(5)) {
+                val urlWithCpn = if (!c.url.contains("cpn=")) "${c.url}&cpn=$cpn" else c.url
+                val headersBundle = buildPlaybackHeadersForUrl(
+                    url = urlWithCpn,
+                    fallbackUserAgent = profile.streamUserAgent,
+                )
+                val probe = probeStream(
+                    url = urlWithCpn,
+                    userAgent = headersBundle.userAgent,
+                    extraHeaders = headersBundle.extraHeaders,
+                )
+                lastCode = probe.httpCode
+                if (probe.playable) {
+                    return StreamVideoResult(
+                        videoId = videoId,
+                        videoUrl = urlWithCpn,
+                        mimeType = c.mimeType,
+                        qualityLabel = c.qualityLabel,
+                        height = c.height,
+                        width = c.width,
+                        expiresAtMs = System.currentTimeMillis() + (expiresSec * 1000L),
+                        userAgent = headersBundle.userAgent,
+                        extraHeaders = headersBundle.extraHeaders,
+                        sourceLabel = profile.label,
+                        usePostMethod = probe.usePostMethod,
+                    )
+                }
+            }
+            throw IllegalStateException("Video candidate URLs returned HTTP $lastCode")
+        }
+    }
+
+    private fun extractVideoViaPipedOrInvidious(
+        videoId: String,
+        maxHeight: Int,
+    ): StreamVideoResult {
+        var lastError = "No fallback video instance responded"
+        for (baseUrl in PIPED_INSTANCES) {
+            val res = runCatching {
+                val req = Request.Builder()
+                    .url("$baseUrl/streams/$videoId")
+                    .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                probeClient.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val arr = root.optJSONArray("videoStreams") ?: throw IllegalStateException("No videoStreams")
+                    val list = mutableListOf<VideoCandidate>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        if (url.isBlank()) continue
+                        val mime = item.optString("mimeType", "video/mp4")
+                        val h = parseResolutionHeight(item.optString("quality"), item.optInt("height", 360))
+                        val w = item.optInt("width", h * 16 / 9).coerceAtLeast(320)
+                        list += VideoCandidate(
+                            url = url,
+                            mimeType = mime.substringBefore(";").ifBlank { "video/mp4" },
+                            codec = item.optString("codec"),
+                            qualityLabel = item.optString("quality").ifBlank { "${h}p" },
+                            height = h,
+                            width = w,
+                            isVideoOnly = item.optBoolean("videoOnly", true),
+                        )
+                    }
+                    pickPlayableFallbackVideo(videoId, rankVideoCandidates(list, maxHeight))
+                }
+            }.onFailure { lastError = "Piped($baseUrl): ${it.message}" }.getOrNull()
+            if (res != null) return res
+        }
+
+        for (baseUrl in INVIDIOUS_INSTANCES) {
+            val res = runCatching {
+                val req = Request.Builder()
+                    .url("$baseUrl/api/v1/videos/$videoId?local=true")
+                    .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                probeClient.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val formats = root.optJSONArray("adaptiveFormats")
+                        ?: throw IllegalStateException("No adaptiveFormats")
+                    val list = mutableListOf<VideoCandidate>()
+                    for (i in 0 until formats.length()) {
+                        val item = formats.optJSONObject(i) ?: continue
+                        val type = item.optString("type")
+                        if (!type.startsWith("video/", ignoreCase = true)) continue
+                        var url = item.optString("url")
+                        if (url.isBlank()) continue
+                        if (url.startsWith("/")) url = "$baseUrl$url"
+                        val quality = item.optString("qualityLabel", item.optString("resolution"))
+                        val h = parseResolutionHeight(quality, 360)
+                        list += VideoCandidate(
+                            url = url,
+                            mimeType = type.substringBefore(";").ifBlank { "video/mp4" },
+                            codec = type,
+                            qualityLabel = quality.ifBlank { "${h}p" },
+                            height = h,
+                            width = h * 16 / 9,
+                            isVideoOnly = true,
+                        )
+                    }
+                    pickPlayableFallbackVideo(videoId, rankVideoCandidates(list, maxHeight))
+                }
+            }.onFailure { lastError = "Invidious($baseUrl): ${it.message}" }.getOrNull()
+            if (res != null) return res
+        }
+        throw IllegalStateException(lastError)
+    }
+
+    private fun pickPlayableFallbackVideo(
+        videoId: String,
+        candidates: List<VideoCandidate>,
+    ): StreamVideoResult? {
+        for (c in candidates.take(4)) {
+            val probe = probeStream(
+                url = c.url,
+                userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                extraHeaders = emptyMap(),
+            )
+            if (probe.playable) {
+                return StreamVideoResult(
+                    videoId = videoId,
+                    videoUrl = c.url,
+                    mimeType = c.mimeType,
+                    qualityLabel = c.qualityLabel,
+                    height = c.height,
+                    width = c.width,
+                    expiresAtMs = System.currentTimeMillis() + DEFAULT_TTL_MS,
+                    userAgent = OkHttpNewPipeDownloader.USER_AGENT,
+                    extraHeaders = emptyMap(),
+                    sourceLabel = SOURCE_PIPED_INVIDIOUS,
+                    usePostMethod = probe.usePostMethod,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun collectVideoCandidatesFromArray(
+        array: JSONArray?,
+        out: MutableList<VideoCandidate>,
+    ) {
+        if (array == null) return
+        for (i in 0 until array.length()) {
+            val fmt = array.optJSONObject(i) ?: continue
+            val rawMime = fmt.optString("mimeType")
+            if (!rawMime.startsWith("video/", ignoreCase = true)) continue
+            val url = fmt.optString("url")
+            if (url.isBlank()) continue
+            val height = fmt.optInt("height", 0).takeIf { it > 0 }
+                ?: parseResolutionHeight(fmt.optString("qualityLabel"), 360)
+            val width = fmt.optInt("width", height * 16 / 9).coerceAtLeast(320)
+            val label = fmt.optString("qualityLabel").ifBlank { "${height}p" }
+            out += VideoCandidate(
+                url = url,
+                mimeType = rawMime.substringBefore(";").ifBlank { "video/mp4" },
+                codec = rawMime,
+                qualityLabel = label,
+                height = height,
+                width = width,
+                isVideoOnly = !fmt.has("audioQuality"),
+            )
+        }
+    }
+
+    private fun rankVideoCandidates(
+        candidates: List<VideoCandidate>,
+        maxHeight: Int,
+    ): List<VideoCandidate> {
+        if (candidates.isEmpty()) return emptyList()
+        val eligible = candidates.filter { it.height in 144..maxHeight }
+            .ifEmpty { candidates.sortedBy { it.height } }
+
+        return eligible.sortedWith(
+            compareByDescending<VideoCandidate> { c ->
+                val isMp4 = c.mimeType.contains("mp4", ignoreCase = true)
+                val isAvc = c.codec.contains("avc", ignoreCase = true)
+                when {
+                    isMp4 && isAvc -> 3
+                    isMp4 -> 2
+                    c.mimeType.contains("webm", ignoreCase = true) -> 1
+                    else -> 0
+                }
+            }.thenByDescending { it.isVideoOnly }
+                .thenByDescending { it.height },
+        )
+    }
+
+    private fun parseResolutionHeight(resolution: String?, fallbackHeight: Int): Int {
+        if (fallbackHeight > 0) return fallbackHeight
+        val digits = resolution.orEmpty().takeWhile { it.isDigit() }.toIntOrNull()
+        return digits ?: 360
+    }
+
+    private data class VideoCandidate(
+        val url: String,
+        val mimeType: String,
+        val codec: String,
+        val qualityLabel: String,
+        val height: Int,
+        val width: Int,
+        val isVideoOnly: Boolean,
+    )
 
     fun markLastSourceFailed(videoId: String) {
         streamCache.remove(videoId)

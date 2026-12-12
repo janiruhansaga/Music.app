@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,11 +112,15 @@ import com.example.domain.model.LyricLine
 import com.example.domain.model.LyricsState
 import com.example.domain.model.Track
 import com.example.player.AudioBeatState
+import com.example.player.MusicVideoUiState
 import com.example.player.PlaybackUiState
 import com.example.player.SpatialAudioState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.BeatArtworkWithFadedVisualizer
+import com.example.ui.components.FullScreenMusicVideoOverlay
 import com.example.ui.components.LocalGlassUiEnabled
+import com.example.ui.components.MusicVideoStageCard
+import com.example.ui.components.SongVideoModeTogglePill
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
@@ -164,12 +169,25 @@ fun NowPlayingSheet(
     onShareTrack: (Track) -> Unit,
     onArtistClick: (Track) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
+    musicVideoState: MusicVideoUiState = MusicVideoUiState(),
+    onSetVideoModeEnabled: (Boolean) -> Unit = {},
+    onAttachVideoTextureView: (TextureView?) -> Unit = {},
+    onDetachVideoTextureView: (TextureView) -> Unit = {},
+    onRetryMusicVideo: () -> Unit = {},
+    onSwitchToOfficialMv: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onCollapse)
-
     val track = playbackState.currentTrack ?: return
     var activeTab by remember { mutableStateOf(NowPlayingTab.PLAYER) }
+    var isFullScreenVideo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(musicVideoState.isVideoModeEnabled, track.isLocal, activeTab) {
+        if (!musicVideoState.isVideoModeEnabled || track.isLocal || activeTab != NowPlayingTab.PLAYER) {
+            isFullScreenVideo = false
+        }
+    }
+
+    BackHandler(enabled = !isFullScreenVideo, onBack = onCollapse)
 
     val lrcPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -204,13 +222,13 @@ fun NowPlayingSheet(
                     ),
                 )
             }
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("now_playing_screen"),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter),
         ) {
@@ -316,6 +334,14 @@ fun NowPlayingSheet(
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = { onShareTrack(track) },
                         onArtistClick = { onArtistClick(track) },
+                        musicVideoState = musicVideoState,
+                        isFullScreenVideo = isFullScreenVideo,
+                        onSetVideoModeEnabled = onSetVideoModeEnabled,
+                        onAttachVideoTextureView = onAttachVideoTextureView,
+                        onDetachVideoTextureView = onDetachVideoTextureView,
+                        onRetryMusicVideo = onRetryMusicVideo,
+                        onSwitchToOfficialMv = onSwitchToOfficialMv,
+                        onEnterFullScreenVideo = { isFullScreenVideo = true },
                     )
 
                     NowPlayingTab.LYRICS -> SyncedLyricsBody(
@@ -345,6 +371,22 @@ fun NowPlayingSheet(
                 }
             }
         }
+
+        if (isFullScreenVideo && musicVideoState.isVideoModeEnabled && !track.isLocal) {
+            FullScreenMusicVideoOverlay(
+                track = track,
+                playbackState = playbackState,
+                videoState = musicVideoState,
+                onAttachTextureView = onAttachVideoTextureView,
+                onDetachTextureView = onDetachVideoTextureView,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekTo = onSeekTo,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
+                onSwitchToOfficialMv = onSwitchToOfficialMv,
+                onExitFullScreen = { isFullScreenVideo = false },
+            )
+        }
     }
 }
 
@@ -373,6 +415,14 @@ private fun PlayerMainBody(
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
     onArtistClick: () -> Unit,
+    musicVideoState: MusicVideoUiState,
+    isFullScreenVideo: Boolean,
+    onSetVideoModeEnabled: (Boolean) -> Unit,
+    onAttachVideoTextureView: (TextureView?) -> Unit,
+    onDetachVideoTextureView: (TextureView) -> Unit,
+    onRetryMusicVideo: () -> Unit,
+    onSwitchToOfficialMv: () -> Unit,
+    onEnterFullScreenVideo: () -> Unit,
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableFloatStateOf(0f) }
@@ -384,6 +434,8 @@ private fun PlayerMainBody(
         playbackState.positionMs.coerceIn(0L, durationMs)
     }
 
+    val showInlineVideo = musicVideoState.isVideoModeEnabled && !track.isLocal && !isFullScreenVideo
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxHeight < 560.dp
         val isCompactHeight = maxHeight < 620.dp
@@ -391,7 +443,8 @@ private fun PlayerMainBody(
 
         if (isLandscape) {
             // Responsive 2-column landscape layout for phones in horizontal mode
-            val artSize = (maxHeight * 0.58f).coerceIn(118.dp, 212.dp)
+            val artSize = (maxHeight * 0.56f).coerceIn(112.dp, 204.dp)
+            val landscapeVideoWidth = (maxWidth * 0.44f).coerceIn(200.dp, 320.dp)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -399,16 +452,44 @@ private fun PlayerMainBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                BeatArtworkWithFadedVisualizer(
-                    artworkUrl = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    artSize = artSize,
-                    cornerRadius = 22.dp,
-                    isPlaying = playbackState.isPlaying,
-                    beatState = beatState,
-                    paletteColors = paletteColors,
-                    modifier = Modifier.width(artSize + 44.dp),
-                )
+                Column(
+                    modifier = Modifier.width(
+                        if (showInlineVideo) landscapeVideoWidth else artSize + 44.dp,
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!track.isLocal) {
+                        SongVideoModeTogglePill(
+                            isVideoMode = musicVideoState.isVideoModeEnabled,
+                            onSelectVideoMode = onSetVideoModeEnabled,
+                        )
+                    }
+                    if (showInlineVideo) {
+                        MusicVideoStageCard(
+                            track = track,
+                            videoState = musicVideoState,
+                            paletteColors = paletteColors,
+                            onAttachTextureView = onAttachVideoTextureView,
+                            onDetachTextureView = onDetachVideoTextureView,
+                            onRetryVideo = onRetryMusicVideo,
+                            onSwitchToOfficialMv = onSwitchToOfficialMv,
+                            onEnterFullScreen = onEnterFullScreenVideo,
+                            cornerRadius = 18.dp,
+                        )
+                    } else {
+                        BeatArtworkWithFadedVisualizer(
+                            artworkUrl = track.thumbnailUrl,
+                            contentDescription = track.title,
+                            artSize = artSize,
+                            cornerRadius = 22.dp,
+                            isPlaying = playbackState.isPlaying,
+                            beatState = beatState,
+                            paletteColors = paletteColors,
+                            modifier = Modifier.width(artSize + 44.dp),
+                        )
+                    }
+                }
 
                 Column(
                     modifier = Modifier
@@ -467,16 +548,39 @@ private fun PlayerMainBody(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceEvenly,
             ) {
-                BeatArtworkWithFadedVisualizer(
-                    artworkUrl = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    artSize = artSize,
-                    cornerRadius = 24.dp,
-                    isPlaying = playbackState.isPlaying,
-                    beatState = beatState,
-                    paletteColors = paletteColors,
-                    modifier = Modifier.padding(bottom = if (isCompactHeight) 4.dp else 8.dp),
-                )
+                if (!track.isLocal) {
+                    SongVideoModeTogglePill(
+                        isVideoMode = musicVideoState.isVideoModeEnabled,
+                        onSelectVideoMode = onSetVideoModeEnabled,
+                        modifier = Modifier.padding(bottom = if (isCompactHeight) 6.dp else 10.dp),
+                    )
+                }
+
+                if (showInlineVideo) {
+                    MusicVideoStageCard(
+                        track = track,
+                        videoState = musicVideoState,
+                        paletteColors = paletteColors,
+                        onAttachTextureView = onAttachVideoTextureView,
+                        onDetachTextureView = onDetachVideoTextureView,
+                        onRetryVideo = onRetryMusicVideo,
+                        onSwitchToOfficialMv = onSwitchToOfficialMv,
+                        onEnterFullScreen = onEnterFullScreenVideo,
+                        cornerRadius = 22.dp,
+                        modifier = Modifier.padding(bottom = if (isCompactHeight) 8.dp else 12.dp),
+                    )
+                } else {
+                    BeatArtworkWithFadedVisualizer(
+                        artworkUrl = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        artSize = artSize,
+                        cornerRadius = 24.dp,
+                        isPlaying = playbackState.isPlaying,
+                        beatState = beatState,
+                        paletteColors = paletteColors,
+                        modifier = Modifier.padding(bottom = if (isCompactHeight) 4.dp else 8.dp),
+                    )
+                }
 
                 PlayerControlsStack(
                     track = track,

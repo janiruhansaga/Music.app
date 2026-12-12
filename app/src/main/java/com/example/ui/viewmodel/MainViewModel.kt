@@ -44,8 +44,11 @@ import com.example.player.AudioEffectsState
 import com.example.player.DualEarbudPlayerManager
 import com.example.player.DualEarbudUiState
 import com.example.player.EarbudChannelSide
+import com.example.player.MusicVideoPlayerManager
+import com.example.player.MusicVideoUiState
 import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
+import com.example.player.SongDeduplicator
 import com.example.player.SpatialAudioState
 import com.example.player.SpatialReverbAudioProcessor
 import com.example.security.SecurityIntegrityManager
@@ -161,6 +164,7 @@ class MainViewModel @Inject constructor(
     private val securityIntegrityManager: SecurityIntegrityManager,
     private val musicDriveBackupManager: GoogleDriveMusicBackupManager,
     val dualEarbudManager: DualEarbudPlayerManager,
+    val musicVideoPlayerManager: MusicVideoPlayerManager,
 ) : ViewModel() {
 
     private val _securityReport = MutableStateFlow<SecurityIntegrityReport?>(null)
@@ -172,6 +176,7 @@ class MainViewModel @Inject constructor(
     val beatState: StateFlow<AudioBeatState> = audioBeatAnalyzer.beatState
     val commuteAlarmState: StateFlow<CommuteAlarmState> = commuteAlarmManager.state
     val dualEarbudState: StateFlow<DualEarbudUiState> = dualEarbudManager.state
+    val musicVideoState: StateFlow<MusicVideoUiState> = musicVideoPlayerManager.state
 
     private val _dualPickerSearchResults = MutableStateFlow<List<Track>>(emptyList())
     val dualPickerSearchResults: StateFlow<List<Track>> = _dualPickerSearchResults.asStateFlow()
@@ -697,7 +702,12 @@ class MainViewModel @Inject constructor(
             viewModelScope.launch {
                 runCatching { repository.fetchRelatedTracks(track.id) }
                     .onSuccess { related ->
-                        related.take(12).forEach { playbackController.addToQueue(it) }
+                        val liveExisting = (listOf(track) + playbackState.value.queue).distinctBy { it.id }
+                        val uniqueRelated = SongDeduplicator.filterUniqueCandidates(
+                            candidates = related,
+                            existing = liveExisting,
+                        )
+                        uniqueRelated.take(12).forEach { playbackController.addToQueue(it) }
                     }
             }
         }
@@ -706,6 +716,90 @@ class MainViewModel @Inject constructor(
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         dualEarbudManager.pauseAll()
         playbackController.playQueue(tracks, startIndex)
+    }
+
+    // YouTube Music-style Song | Video Mode Actions
+    fun setMusicVideoModeEnabled(enabled: Boolean) {
+        val currentTrack = playbackState.value.currentTrack
+        if (enabled && currentTrack?.isLocal == true) {
+            showMessage("Music video mode is available for online YouTube songs")
+            return
+        }
+        musicVideoPlayerManager.setVideoModeEnabled(enabled)
+    }
+
+    fun seekPlaybackWithVideoSync(positionMs: Long) {
+        playbackController.seekTo(positionMs)
+        musicVideoPlayerManager.onAudioSeeked(positionMs)
+    }
+
+    fun retryMusicVideo() {
+        val state = playbackState.value
+        musicVideoPlayerManager.retryCurrentVideo(
+            audioPositionMs = state.positionMs,
+            audioIsPlaying = state.isPlaying,
+        )
+    }
+
+    fun switchToOfficialMusicVideo() {
+        val currentTrack = playbackState.value.currentTrack ?: return
+        if (currentTrack.isLocal) {
+            showMessage("Official music video search is available for online songs")
+            return
+        }
+        if (musicVideoState.value.isSearchingOfficialMv) return
+
+        viewModelScope.launch {
+            musicVideoPlayerManager.setSearchingOfficialMv(true)
+            try {
+                val primaryQuery = "${currentTrack.title} ${currentTrack.artist} official music video".trim()
+                val primaryResults = runCatching {
+                    repository.searchOnline(primaryQuery, SearchFilter.VIDEOS)
+                }.getOrDefault(emptyList())
+
+                val candidates = if (primaryResults.isNotEmpty()) {
+                    primaryResults
+                } else {
+                    val fallbackQuery = "${currentTrack.title} ${currentTrack.artist} video".trim()
+                    runCatching {
+                        repository.searchOnline(fallbackQuery, SearchFilter.VIDEOS)
+                    }.getOrDefault(emptyList())
+                }
+
+                val preferredMv = candidates.firstOrNull { candidate ->
+                    !candidate.isLocal &&
+                        candidate.id != currentTrack.id &&
+                        (
+                            candidate.title.contains("official", ignoreCase = true) ||
+                                candidate.title.contains("video", ignoreCase = true) ||
+                                candidate.title.contains("mv", ignoreCase = true)
+                            )
+                } ?: candidates.firstOrNull { !it.isLocal && it.id != currentTrack.id }
+                    ?: candidates.firstOrNull { !it.isLocal }
+
+                if (preferredMv == null) {
+                    showMessage("No official music video found for this song")
+                } else if (preferredMv.id == currentTrack.id) {
+                    musicVideoPlayerManager.setVideoModeEnabled(true)
+                    retryMusicVideo()
+                    showMessage("Already playing the best available video for this song")
+                } else {
+                    musicVideoPlayerManager.setVideoModeEnabled(true)
+                    val remainingQueue = playbackState.value.queue.filterNot {
+                        it.id == preferredMv.id || it.id == currentTrack.id
+                    }
+                    playTrack(preferredMv, listOf(preferredMv) + remainingQueue)
+                    showMessage("Switched to Official Music Video")
+                }
+            } finally {
+                musicVideoPlayerManager.setSearchingOfficialMv(false)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        musicVideoPlayerManager.release()
+        super.onCleared()
     }
 
     // Split Earbud / Neckband Dual Song Actions
