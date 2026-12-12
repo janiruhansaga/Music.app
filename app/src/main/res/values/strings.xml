@@ -253,35 +253,35 @@
     <string name="settings_dev_broadcast_button">Send Update Popup to All Users</string>
     <string name="settings_dev_broadcast_sending">Sending update popup…</string>
 
-    <!-- Google Drive History & Library Auto-Backup (WhatsApp-style) -->
-    <string name="drive_backup_title">Google Drive History Backup</string>
-    <string name="drive_backup_subtitle">Auto-save play history, searches, playlists &amp; favorites to your private Google Drive</string>
+    <!-- Google Cloud History & Library Auto-Backup (WhatsApp-style) -->
+    <string name="drive_backup_title">Google Cloud History Backup</string>
+    <string name="drive_backup_subtitle">Auto-save play history, searches, playlists &amp; favorites privately to your Google Account</string>
     <string name="drive_backup_status_connected">Connected</string>
     <string name="drive_backup_status_not_connected">Not Connected</string>
-    <string name="drive_backup_signin_required">Sign in with Google to automatically back up your listening history, search history, favorites &amp; playlists to Google Drive and restore everything if you reinstall JH Music.</string>
+    <string name="drive_backup_signin_required">Sign in with Google to automatically back up your listening history, search history, favorites &amp; playlists to Google Cloud and restore everything if you reinstall JH Music.</string>
     <string name="drive_backup_last_backup_header">Last Backup</string>
-    <string name="drive_backup_last_time_format">Google Drive: %1$s</string>
-    <string name="drive_backup_never">Google Drive: Never backed up yet</string>
+    <string name="drive_backup_last_time_format">Google Cloud: %1$s</string>
+    <string name="drive_backup_never">Google Cloud: Never backed up yet</string>
     <string name="drive_backup_google_account_format">Account: %1$s</string>
     <string name="drive_backup_size_and_counts_format">Size: %1$s • %2$d history • %3$d searches • %4$d favorites • %5$d playlists</string>
-    <string name="drive_backup_connect_button">Connect Google Drive</string>
+    <string name="drive_backup_connect_button">Connect Google Cloud Backup</string>
     <string name="drive_backup_connecting">Connecting…</string>
     <string name="drive_backup_now_button">Back Up Now</string>
     <string name="drive_backup_restore_button">Restore</string>
-    <string name="drive_backup_frequency_title">Back up to Google Drive</string>
+    <string name="drive_backup_frequency_title">Auto-backup schedule</string>
     <string name="drive_backup_frequency_subtitle">Automatically keep your YouTube-style history &amp; library safe</string>
     <string name="drive_backup_wifi_only_title">Back up over Wi-Fi only</string>
     <string name="drive_backup_wifi_only_subtitle">Auto-backup waits for Wi-Fi to save your mobile data</string>
     <string name="drive_backup_include_search_title">Include Search History</string>
-    <string name="drive_backup_include_search_subtitle">Save your recent song &amp; artist searches in Drive</string>
+    <string name="drive_backup_include_search_subtitle">Save your recent song &amp; artist searches in your Cloud backup</string>
     <string name="drive_backup_include_library_title">Include Playlists &amp; Favorites</string>
     <string name="drive_backup_include_library_subtitle">Restore all custom playlists, liked songs &amp; Wrapped stats on reinstall</string>
-    <string name="drive_backup_delete_button">Delete Google Drive Backup</string>
-    <string name="drive_backup_delete_confirm_title">Delete Google Drive Backup?</string>
-    <string name="drive_backup_delete_confirm_body">This removes your saved JH Music history &amp; library backup file from your Google Drive. Data currently on this phone will stay untouched.</string>
+    <string name="drive_backup_delete_button">Delete Cloud Backup</string>
+    <string name="drive_backup_delete_confirm_title">Delete Cloud Backup?</string>
+    <string name="drive_backup_delete_confirm_body">This removes your saved JH Music history &amp; library backup from Google Cloud. Data currently on this phone will stay untouched.</string>
     <string name="drive_backup_delete_confirm_action">Delete Backup</string>
-    <string name="drive_restore_dialog_title">Restore from Google Drive?</string>
-    <string name="drive_restore_dialog_body">Connect your Google Drive to check for a previous JH Music backup and automatically restore your listening history, search history, favorites, and playlists.</string>
+    <string name="drive_restore_dialog_title">Restore from Google Cloud?</string>
+    <string name="drive_restore_dialog_body">Restore your previous JH Music listening history, search history, favorites, and playlists from your Google Account backup.</string>
     <string name="drive_restore_dialog_confirm">Check &amp; Restore</string>
     <string name="drive_restore_dialog_skip">Skip for Now</string>
 

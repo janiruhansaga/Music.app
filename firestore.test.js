@@ -1453,3 +1453,152 @@ test("AppReleaseConfig: unauthenticated denied; only developer writes; signed-in
   // Even developer cannot delete latest_release doc
   await assertFails(devDb.collection("app_config").doc("latest_release").delete());
 });
+
+// --- 15. User Cloud Auto-Backup & Reinstall Restore (/users/{userId}/backups/{backupId}) ---
+
+test("UserCloudBackup: owner-only create/get/list/update/delete; blocks unauth, cross-user, bad IDs, immutable tampering & oversized payloads", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 4000);
+
+  const validMusicBackup = {
+    userId: ALICE_UID,
+    backupType: "music_history",
+    schemaVersion: 1,
+    payloadBase64: "H4sIAAAAAAAAA6tWKkktLlGyUlAqS8wpTtVRKi1OLfJMUbJSMDQwMFLSUUrOT8lPLQKK6SjVAgA=",
+    sizeBytes: 420,
+    itemCount: 45,
+    historyCount: 25,
+    searchCount: 10,
+    favoriteCount: 8,
+    playlistCount: 2,
+    encrypted: false,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated read & write denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").set(validMusicBackup)
+  );
+
+  // Arbitrary backupId rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("random_doc").set({
+      ...validMusicBackup,
+      backupType: "music_history",
+    })
+  );
+
+  // Mismatched backupType vs docId rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive").set(validMusicBackup)
+  );
+
+  // Oversized payloadBase64 (> 700,000 chars) rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").set({
+      ...validMusicBackup,
+      payloadBase64: "A".repeat(700001),
+    })
+  );
+
+  // Bob cannot write into Alice's backups subcollection
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").set({
+      ...validMusicBackup,
+      userId: BOB_UID,
+    })
+  );
+
+  // Alice creates her music_history backup cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").set(validMusicBackup)
+  );
+
+  // Alice creates her chat_archive backup cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive").set({
+      ...validMusicBackup,
+      backupType: "chat_archive",
+      encrypted: true,
+      historyCount: 0,
+      searchCount: 0,
+      favoriteCount: 0,
+      playlistCount: 0,
+      itemCount: 120,
+    })
+  );
+
+  // Alice can get and list her own backups
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").get()
+  );
+
+  // Bob CANNOT get, list, update, or delete Alice's backups
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("backups").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").update({
+      itemCount: 999,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").delete()
+  );
+
+  // Alice cannot inject ghost fields or mutate immutable createdAt / backupType
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").update({
+      itemCount: 50,
+      extraField: "hack",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").update({
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").update({
+      backupType: "chat_archive",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice updates her music_history backup cleanly (preserving createdAt & userId & backupType)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").update({
+      schemaVersion: 1,
+      payloadBase64: "H4sIAAAAAAAAA6tWKkktLlGyUlAqS8wpTtVRKi1OLfJMUbJSMDQwMFLSUUrOT8lPLQKK6SjVAgB=",
+      sizeBytes: 512,
+      itemCount: 52,
+      historyCount: 30,
+      searchCount: 12,
+      favoriteCount: 8,
+      playlistCount: 2,
+      encrypted: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice can delete her own backup
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("music_history").delete()
+  );
+});
+

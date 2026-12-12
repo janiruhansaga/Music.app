@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 28,
-  "latestVersionName": "1.6.8",
-  "releaseNotes": "JH Music v1.6.8 — YouTube-style Song | Video playback with Fullscreen & 1-tap Official MV switch, brand-new JH Music soundwave logo & icon with clean icon-only Home header, and Smart Autoplay/Search duplicate-song fix so the same song never repeats from different channels.",
+  "latestVersionCode": 29,
+  "latestVersionName": "1.6.9",
+  "releaseNotes": "JH Music v1.6.9 — Fixed Cloud Backup connection (no more Google Drive Access Blocked error!), instant Google Cloud Auto-Backup & automatic reinstall restore for listening history, search history, favorites, playlists & chats, plus YouTube-style Song | Video mode and Smart Autoplay.",
   "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/latest"
 }

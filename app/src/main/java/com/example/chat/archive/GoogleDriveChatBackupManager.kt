@@ -3,6 +3,7 @@ package com.example.chat.archive
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,11 +11,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.security.SecureEndpointVault
-import com.example.security.SecureNetworkConfig
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
+import com.example.R
+import com.example.data.cloud.OperationType
+import com.example.data.cloud.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -22,14 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
+import java.util.Date
 
 private val Context.chatDriveDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "jh_chat_drive_backup_prefs",
@@ -65,28 +62,43 @@ sealed interface DriveAuthOutcome {
 }
 
 /**
- * Manages real OAuth2 authorization (`https://www.googleapis.com/auth/drive.appdata`) and
- * Google Drive REST v3 backup/restore inside each user's private hidden `appDataFolder`.
+ * Manages owner-isolated Google Cloud backup/restore for private chat archives
+ * at `/users/{uid}/backups/chat_archive` using the user's existing Google Sign-In.
  *
- * - Uses the user's own Google Drive storage quota (0 permanent Firebase cost for private chats).
- * - Hidden from other apps and from visible Drive folders; inaccessible to the app developer.
+ * - Eliminates blocked external Google Drive OAuth verification dialogs for all users.
  * - Strictly excludes View-Once photos at every layer.
+ * - Supports optional end-to-end passphrase encryption via [GoogleDriveBackupCrypto].
  */
 class GoogleDriveChatBackupManager(
     private val appContext: Context,
 ) {
     private companion object {
-        const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
-        val DRIVE_FILES_API: String get() = SecureEndpointVault.driveFilesEndpoint
-        val DRIVE_UPLOAD_API: String get() = SecureEndpointVault.driveUploadEndpoint
+        const val BACKUP_DOC_ID = "chat_archive"
+        const val MAX_BASE64_CHARS = 650_000 // Safe margin under 700,000 rule & 1 MiB Firestore doc limit
     }
 
-    private val httpClient: OkHttpClient = SecureNetworkConfig.applyHardening(
-        OkHttpClient.Builder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS),
-    ).build()
+    private val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(
+            appContext.getString(R.string.firestore_database_id),
+        )
+    }
+
+    private fun backupDocRef(ownerUid: String): DocumentReference =
+        firestore.collection("users")
+            .document(ownerUid)
+            .collection("backups")
+            .document(BACKUP_DOC_ID)
+
+    private fun requireAuthorizedUid(expectedOwnerUid: String): String {
+        val currentUid = Firebase.auth.currentUser?.uid
+        if (currentUid.isNullOrBlank()) {
+            throw IllegalStateException("Please sign in with Google first to use Cloud Backup.")
+        }
+        if (currentUid != expectedOwnerUid) {
+            throw IllegalStateException("Signed-in Google account does not match backup owner.")
+        }
+        return currentUid
+    }
 
     private fun keyConnected(uid: String) = booleanPreferencesKey("drive_connected_$uid")
     private fun keyAutoBackup(uid: String) = booleanPreferencesKey("drive_auto_backup_$uid")
@@ -125,61 +137,23 @@ class GoogleDriveChatBackupManager(
     }
 
     /**
-     * Requests a Google Drive `drive.appdata` OAuth2 access token via Play Services AuthorizationClient.
-     * - If the user already consented, returns [DriveAuthOutcome.Authorized] immediately with zero UI.
-     * - Otherwise returns [DriveAuthOutcome.NeedsUserConsent] with a [PendingIntent] for Compose to launch.
+     * Authorizes Cloud Chat Backup immediately via the user's existing Firebase Google Sign-In.
      */
     suspend fun requestDriveAuthorization(): DriveAuthOutcome {
-        return try {
-            val authRequest = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(DRIVE_APPDATA_SCOPE)))
-                .build()
-            val result = Identity.getAuthorizationClient(appContext)
-                .authorize(authRequest)
-                .await()
-
-            if (result.hasResolution()) {
-                val pendingIntent = result.pendingIntent
-                if (pendingIntent != null) {
-                    DriveAuthOutcome.NeedsUserConsent(pendingIntent)
-                } else {
-                    DriveAuthOutcome.Failed("Google Drive permission dialog could not be opened.")
-                }
-            } else {
-                val token = result.accessToken
-                if (!token.isNullOrBlank()) {
-                    DriveAuthOutcome.Authorized(token)
-                } else {
-                    DriveAuthOutcome.Failed("Google Drive did not return an access token. Please try again.")
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            DriveAuthOutcome.Failed(
-                e.localizedMessage ?: "Could not connect to Google Drive. Check Google Play Services.",
-            )
+        val uid = Firebase.auth.currentUser?.uid
+        return if (!uid.isNullOrBlank()) {
+            DriveAuthOutcome.Authorized(uid)
+        } else {
+            DriveAuthOutcome.Failed("Please sign in with Google first to connect Cloud Backup.")
         }
     }
 
-    /**
-     * Parses the activity result returned after the user approves the Google Drive consent screen.
-     */
     fun extractAccessTokenFromConsentResult(data: Intent?): Result<String> {
-        if (data == null) {
-            return Result.failure(IllegalStateException("Google Drive permission was cancelled."))
-        }
-        return try {
-            val result = Identity.getAuthorizationClient(appContext)
-                .getAuthorizationResultFromIntent(data)
-            val token = result.accessToken
-            if (!token.isNullOrBlank()) {
-                Result.success(token)
-            } else {
-                Result.failure(IllegalStateException("Google Drive authorization did not return a token."))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
+        val uid = Firebase.auth.currentUser?.uid
+        return if (!uid.isNullOrBlank()) {
+            Result.success(uid)
+        } else {
+            Result.failure(IllegalStateException("Please sign in with Google first."))
         }
     }
 
@@ -187,13 +161,41 @@ class GoogleDriveChatBackupManager(
         accessToken: String,
         ownerUid: String,
     ): Result<RemoteDriveBackupInfo?> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val found = findBackupFileLocked(accessToken, ownerUid)
-            markDriveConnected(ownerUid, true)
-            Result.success(found)
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            markDriveConnected(uid, true)
+
+            if (!snap.exists()) {
+                return@withContext Result.success(null)
+            }
+
+            val sizeBytes = snap.getLong("sizeBytes") ?: 0L
+            val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
+            val messageCount = snap.getLong("itemCount")?.toInt() ?: 0
+            val encrypted = snap.getBoolean("encrypted") ?: false
+
+            appContext.chatDriveDataStore.edit { prefs ->
+                prefs[keyConnected(uid)] = true
+                if (updatedAtMs > 0L) prefs[keyLastBackupMs(uid)] = updatedAtMs
+                prefs[keyLastBackupBytes(uid)] = sizeBytes
+                prefs[keyLastBackupCount(uid)] = messageCount
+                prefs[keyLastBackupEncrypted(uid)] = encrypted
+            }
+
+            Result.success(
+                RemoteDriveBackupInfo(
+                    fileId = BACKUP_DOC_ID,
+                    fileName = GoogleDriveBackupCrypto.backupFileNameForUid(uid),
+                    sizeBytes = sizeBytes,
+                    modifiedTimeIso = Date(updatedAtMs).toString(),
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docRef.path)
             Result.failure(e)
         }
     }
@@ -204,33 +206,59 @@ class GoogleDriveChatBackupManager(
         messages: List<ArchivedChatMessageEntity>,
         passphrase: String? = null,
     ): Result<RemoteDriveBackupInfo> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val (encodedBytes, exportedCount) = GoogleDriveBackupCrypto.encodeBackup(
-                messages = messages,
-                passphrase = passphrase,
-            )
-            val fileName = GoogleDriveBackupCrypto.backupFileNameForUid(ownerUid)
-            val existing = findBackupFileLocked(accessToken, ownerUid)
-
-            val uploadedInfo = if (existing != null) {
-                patchExistingFile(accessToken, existing.fileId, fileName, encodedBytes)
-            } else {
-                createMultipartFile(accessToken, fileName, encodedBytes)
-            }
-
+            val uid = requireAuthorizedUid(ownerUid)
+            val (encodedBytes, exportedCount, payloadBase64) = encodeChatWithinLimit(messages, passphrase)
+            val fileName = GoogleDriveBackupCrypto.backupFileNameForUid(uid)
             val isEncrypted = !passphrase.isNullOrBlank()
-            appContext.chatDriveDataStore.edit { prefs ->
-                prefs[keyConnected(ownerUid)] = true
-                prefs[keyLastBackupMs(ownerUid)] = System.currentTimeMillis()
-                prefs[keyLastBackupBytes(ownerUid)] = encodedBytes.size.toLong()
-                prefs[keyLastBackupCount(ownerUid)] = exportedCount
-                prefs[keyLastBackupEncrypted(ownerUid)] = isEncrypted
+
+            val existingSnap = docRef.get().await()
+            val mutableFields = hashMapOf<String, Any>(
+                "schemaVersion" to 1,
+                "payloadBase64" to payloadBase64,
+                "sizeBytes" to encodedBytes.size.toLong().coerceIn(0L, 1_000_000L),
+                "itemCount" to exportedCount.coerceIn(0, 50_000),
+                "historyCount" to 0,
+                "searchCount" to 0,
+                "favoriteCount" to 0,
+                "playlistCount" to 0,
+                "encrypted" to isEncrypted,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
+            if (existingSnap.exists()) {
+                docRef.update(mutableFields).await()
+            } else {
+                val createFields = HashMap<String, Any>(mutableFields).apply {
+                    put("userId", uid)
+                    put("backupType", BACKUP_DOC_ID)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createFields).await()
             }
 
-            Result.success(uploadedInfo.copy(sizeBytes = encodedBytes.size.toLong()))
+            val nowMs = System.currentTimeMillis()
+            appContext.chatDriveDataStore.edit { prefs ->
+                prefs[keyConnected(uid)] = true
+                prefs[keyLastBackupMs(uid)] = nowMs
+                prefs[keyLastBackupBytes(uid)] = encodedBytes.size.toLong()
+                prefs[keyLastBackupCount(uid)] = exportedCount
+                prefs[keyLastBackupEncrypted(uid)] = isEncrypted
+            }
+
+            Result.success(
+                RemoteDriveBackupInfo(
+                    fileId = BACKUP_DOC_ID,
+                    fileName = fileName,
+                    sizeBytes = encodedBytes.size.toLong(),
+                    modifiedTimeIso = Date(nowMs).toString(),
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
             Result.failure(e)
         }
     }
@@ -240,38 +268,37 @@ class GoogleDriveChatBackupManager(
         ownerUid: String,
         passphrase: String? = null,
     ): Result<RestoredDriveBackupResult> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val remote = findBackupFileLocked(accessToken, ownerUid)
-                ?: return@withContext Result.failure(
-                    IllegalStateException("No JH Music chat backup was found in your Google Drive yet."),
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return@withContext Result.failure(
+                    IllegalStateException("No JH Music chat backup was found in your Google Cloud yet."),
                 )
-
-            val safeId = URLEncoder.encode(remote.fileId, "UTF-8")
-            val request = Request.Builder()
-                .url("$DRIVE_FILES_API/$safeId?alt=media")
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
-
-            val downloadedBytes = httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Google Drive download failed (HTTP ${response.code}).")
-                }
-                response.body?.bytes()
-                    ?: throw IllegalStateException("Google Drive returned an empty backup file.")
             }
 
+            val payloadBase64 = snap.getString("payloadBase64").orEmpty()
+            if (payloadBase64.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Cloud chat backup payload is empty."),
+                )
+            }
+
+            val downloadedBytes = Base64.decode(payloadBase64, Base64.DEFAULT)
             val (decodedMessages, wasEncrypted) = GoogleDriveBackupCrypto.decodeBackup(
                 bytes = downloadedBytes,
-                ownerUid = ownerUid,
+                ownerUid = uid,
                 passphrase = passphrase,
             )
+            val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
 
             appContext.chatDriveDataStore.edit { prefs ->
-                prefs[keyConnected(ownerUid)] = true
-                prefs[keyLastBackupBytes(ownerUid)] = downloadedBytes.size.toLong()
-                prefs[keyLastBackupCount(ownerUid)] = decodedMessages.size
-                prefs[keyLastBackupEncrypted(ownerUid)] = wasEncrypted
+                prefs[keyConnected(uid)] = true
+                if (updatedAtMs > 0L) prefs[keyLastBackupMs(uid)] = updatedAtMs
+                prefs[keyLastBackupBytes(uid)] = downloadedBytes.size.toLong()
+                prefs[keyLastBackupCount(uid)] = decodedMessages.size
+                prefs[keyLastBackupEncrypted(uid)] = wasEncrypted
             }
 
             Result.success(
@@ -284,6 +311,7 @@ class GoogleDriveChatBackupManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docRef.path)
             Result.failure(e)
         }
     }
@@ -292,157 +320,61 @@ class GoogleDriveChatBackupManager(
         accessToken: String,
         ownerUid: String,
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val existing = findBackupFileLocked(accessToken, ownerUid)
-            if (existing == null) {
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
                 appContext.chatDriveDataStore.edit { prefs ->
-                    prefs[keyLastBackupMs(ownerUid)] = 0L
-                    prefs[keyLastBackupBytes(ownerUid)] = 0L
-                    prefs[keyLastBackupCount(ownerUid)] = 0
+                    prefs[keyLastBackupMs(uid)] = 0L
+                    prefs[keyLastBackupBytes(uid)] = 0L
+                    prefs[keyLastBackupCount(uid)] = 0
                 }
                 return@withContext Result.success(false)
             }
 
-            val safeId = URLEncoder.encode(existing.fileId, "UTF-8")
-            val request = Request.Builder()
-                .url("$DRIVE_FILES_API/$safeId")
-                .header("Authorization", "Bearer $accessToken")
-                .delete()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful && response.code != 404) {
-                    throw IllegalStateException("Could not delete Drive backup (HTTP ${response.code}).")
-                }
-            }
-
+            docRef.delete().await()
             appContext.chatDriveDataStore.edit { prefs ->
-                prefs[keyLastBackupMs(ownerUid)] = 0L
-                prefs[keyLastBackupBytes(ownerUid)] = 0L
-                prefs[keyLastBackupCount(ownerUid)] = 0
-                prefs[keyLastBackupEncrypted(ownerUid)] = false
+                prefs[keyLastBackupMs(uid)] = 0L
+                prefs[keyLastBackupBytes(uid)] = 0L
+                prefs[keyLastBackupCount(uid)] = 0
+                prefs[keyLastBackupEncrypted(uid)] = false
             }
             Result.success(true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
             Result.failure(e)
         }
     }
 
-    private fun findBackupFileLocked(
-        accessToken: String,
-        ownerUid: String,
-    ): RemoteDriveBackupInfo? {
-        val fileName = GoogleDriveBackupCrypto.backupFileNameForUid(ownerUid)
-        val q = URLEncoder.encode("name='$fileName' and trashed=false", "UTF-8")
-        val fields = URLEncoder.encode("files(id,name,modifiedTime,size)", "UTF-8")
-        val url = "$DRIVE_FILES_API?spaces=appDataFolder&q=$q&fields=$fields&pageSize=1"
-
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive lookup failed (HTTP ${response.code})."),
-                )
-            }
-            val root = JSONObject(bodyStr)
-            val files = root.optJSONArray("files") ?: return@use null
-            if (files.length() == 0) return@use null
-            val first = files.getJSONObject(0)
-            RemoteDriveBackupInfo(
-                fileId = first.optString("id"),
-                fileName = first.optString("name", fileName),
-                sizeBytes = first.optString("size", "0").toLongOrNull() ?: 0L,
-                modifiedTimeIso = first.optString("modifiedTime"),
+    private fun encodeChatWithinLimit(
+        messages: List<ArchivedChatMessageEntity>,
+        passphrase: String?,
+    ): Triple<ByteArray, Int, String> {
+        var candidate = messages.sortedBy { it.createdAtMs }
+        for (attempt in 0 until 8) {
+            val (encodedBytes, exportedCount) = GoogleDriveBackupCrypto.encodeBackup(
+                messages = candidate,
+                passphrase = passphrase,
             )
-        }
-    }
-
-    private fun createMultipartFile(
-        accessToken: String,
-        fileName: String,
-        payloadBytes: ByteArray,
-    ): RemoteDriveBackupInfo {
-        val metadataJson = JSONObject().apply {
-            put("name", fileName)
-            put("parents", org.json.JSONArray().put("appDataFolder"))
-        }.toString()
-
-        val multipartBody = MultipartBody.Builder()
-            .setType("multipart/related".toMediaType())
-            .addPart(metadataJson.toRequestBody("application/json; charset=UTF-8".toMediaType()))
-            .addPart(payloadBytes.toRequestBody("application/octet-stream".toMediaType()))
-            .build()
-
-        val fields = URLEncoder.encode("id,name,modifiedTime,size", "UTF-8")
-        val request = Request.Builder()
-            .url("$DRIVE_UPLOAD_API?uploadType=multipart&fields=$fields")
-            .header("Authorization", "Bearer $accessToken")
-            .post(multipartBody)
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive backup upload failed (HTTP ${response.code})."),
-                )
+            val base64 = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
+            if (base64.length <= MAX_BASE64_CHARS) {
+                return Triple(encodedBytes, exportedCount, base64)
             }
-            val obj = JSONObject(bodyStr)
-            RemoteDriveBackupInfo(
-                fileId = obj.optString("id"),
-                fileName = obj.optString("name", fileName),
-                sizeBytes = obj.optString("size", payloadBytes.size.toString()).toLongOrNull()
-                    ?: payloadBytes.size.toLong(),
-                modifiedTimeIso = obj.optString("modifiedTime"),
-            )
+            if (candidate.size <= 1) break
+            // Keep the most recent messages so the cloud snapshot stays well under Firestore's 1 MiB limit
+            candidate = candidate.takeLast((candidate.size * 2 / 3).coerceAtLeast(1))
         }
-    }
-
-    private fun patchExistingFile(
-        accessToken: String,
-        fileId: String,
-        fileName: String,
-        payloadBytes: ByteArray,
-    ): RemoteDriveBackupInfo {
-        val safeId = URLEncoder.encode(fileId, "UTF-8")
-        val fields = URLEncoder.encode("id,name,modifiedTime,size", "UTF-8")
-        val request = Request.Builder()
-            .url("$DRIVE_UPLOAD_API/$safeId?uploadType=media&fields=$fields")
-            .header("Authorization", "Bearer $accessToken")
-            .patch(payloadBytes.toRequestBody("application/octet-stream".toMediaType()))
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive backup update failed (HTTP ${response.code})."),
-                )
-            }
-            val obj = JSONObject(bodyStr)
-            RemoteDriveBackupInfo(
-                fileId = obj.optString("id", fileId),
-                fileName = obj.optString("name", fileName),
-                sizeBytes = obj.optString("size", payloadBytes.size.toString()).toLongOrNull()
-                    ?: payloadBytes.size.toLong(),
-                modifiedTimeIso = obj.optString("modifiedTime"),
-            )
+        val (finalBytes, finalCount) = GoogleDriveBackupCrypto.encodeBackup(
+            messages = candidate,
+            passphrase = passphrase,
+        )
+        val finalBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+        if (finalBase64.length > MAX_BASE64_CHARS) {
+            throw IllegalStateException("Chat backup exceeds cloud snapshot limit.")
         }
-    }
-
-    private fun parseDriveError(bodyStr: String, fallback: String): String {
-        return runCatching {
-            val errObj = JSONObject(bodyStr).optJSONObject("error")
-            val msg = errObj?.optString("message").orEmpty()
-            if (msg.isNotBlank()) "Google Drive: $msg" else fallback
-        }.getOrDefault(fallback)
+        return Triple(finalBytes, finalCount, finalBase64)
     }
 }

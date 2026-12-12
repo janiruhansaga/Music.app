@@ -1,10 +1,10 @@
 package com.example.data.backup
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,12 +13,15 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.R
 import com.example.chat.archive.DriveAuthOutcome
-import com.example.security.SecureEndpointVault
-import com.example.security.SecureNetworkConfig
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
+import com.example.data.cloud.OperationType
+import com.example.data.cloud.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,19 +33,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
@@ -170,22 +164,23 @@ data class MusicDriveBackupPayload(
 }
 
 /**
- * Manages WhatsApp-style automatic & on-demand Google Drive backup/restore for
+ * Manages WhatsApp-style automatic & on-demand Google Cloud backup/restore for
  * YouTube-style listening history, search history, JH Wrapped listening sessions,
- * favorites, and custom playlists inside the user's hidden Drive `appDataFolder`.
+ * favorites, and custom playlists.
  *
- * Uses Play Services `AuthorizationClient` (`https://www.googleapis.com/auth/drive.appdata`)
- * and hardened OkHttp Google Drive v3 API calls with zero broad storage permissions.
+ * Uses the user's existing Google Sign-In (Firebase Auth) and strictly owner-isolated
+ * Firestore document `/users/{uid}/backups/music_history` so every user gets instant
+ * auto-backup and silent reinstall restore with zero blocked Google Drive OAuth screens.
  */
 @Singleton
 class GoogleDriveMusicBackupManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) {
     private companion object {
-        const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
-        const val MAX_BACKUP_PAYLOAD_BYTES = 15 * 1024 * 1024 // 15 MB safety guard
-        val DRIVE_FILES_API: String get() = SecureEndpointVault.driveFilesEndpoint
-        val DRIVE_UPLOAD_API: String get() = SecureEndpointVault.driveUploadEndpoint
+        const val BACKUP_DOC_ID = "music_history"
+        const val BACKUP_FILE_NAME = "jh_music_history_backup.json.gz"
+        const val MAX_BACKUP_PAYLOAD_BYTES = 15 * 1024 * 1024 // 15 MB decompression safety guard
+        const val MAX_BASE64_CHARS = 650_000 // Safe margin under 700,000 rule & 1 MiB Firestore doc limit
     }
 
     private val json = Json {
@@ -193,12 +188,28 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         encodeDefaults = true
     }
 
-    private val httpClient: OkHttpClient = SecureNetworkConfig.applyHardening(
-        OkHttpClient.Builder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS),
-    ).build()
+    private val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(
+            appContext.getString(R.string.firestore_database_id),
+        )
+    }
+
+    private fun backupDocRef(ownerUid: String): DocumentReference =
+        firestore.collection("users")
+            .document(ownerUid)
+            .collection("backups")
+            .document(BACKUP_DOC_ID)
+
+    private fun requireAuthorizedUid(expectedOwnerUid: String): String {
+        val currentUid = Firebase.auth.currentUser?.uid
+        if (currentUid.isNullOrBlank()) {
+            throw IllegalStateException("Please sign in with Google first to use Cloud Backup.")
+        }
+        if (currentUid != expectedOwnerUid) {
+            throw IllegalStateException("Signed-in Google account does not match backup owner.")
+        }
+        return currentUid
+    }
 
     private fun keyConnected(uid: String) = booleanPreferencesKey("music_drive_connected_$uid")
     private fun keyFrequency(uid: String) = stringPreferencesKey("music_drive_freq_$uid")
@@ -288,54 +299,25 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         }
     }
 
+    /**
+     * Authorizes Cloud Backup instantly via the user's existing Firebase Google Sign-In.
+     * No external Google Drive OAuth verification popup is ever shown.
+     */
     suspend fun requestDriveAuthorization(): DriveAuthOutcome {
-        return try {
-            val authRequest = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(DRIVE_APPDATA_SCOPE)))
-                .build()
-            val result = Identity.getAuthorizationClient(appContext)
-                .authorize(authRequest)
-                .await()
-
-            if (result.hasResolution()) {
-                val pendingIntent = result.pendingIntent
-                if (pendingIntent != null) {
-                    DriveAuthOutcome.NeedsUserConsent(pendingIntent)
-                } else {
-                    DriveAuthOutcome.Failed("Google Drive permission dialog could not be opened.")
-                }
-            } else {
-                val token = result.accessToken
-                if (!token.isNullOrBlank()) {
-                    DriveAuthOutcome.Authorized(token)
-                } else {
-                    DriveAuthOutcome.Failed("Google Drive did not return an access token. Please try again.")
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            DriveAuthOutcome.Failed(
-                e.localizedMessage ?: "Could not connect to Google Drive. Check Google Play Services.",
-            )
+        val uid = Firebase.auth.currentUser?.uid
+        return if (!uid.isNullOrBlank()) {
+            DriveAuthOutcome.Authorized(uid)
+        } else {
+            DriveAuthOutcome.Failed("Please sign in with Google first to connect Cloud Backup.")
         }
     }
 
     fun extractAccessTokenFromConsentResult(data: Intent?): Result<String> {
-        if (data == null) {
-            return Result.failure(IllegalStateException("Google Drive permission was cancelled."))
-        }
-        return try {
-            val result = Identity.getAuthorizationClient(appContext)
-                .getAuthorizationResultFromIntent(data)
-            val token = result.accessToken
-            if (!token.isNullOrBlank()) {
-                Result.success(token)
-            } else {
-                Result.failure(IllegalStateException("Google Drive authorization did not return a token."))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
+        val uid = Firebase.auth.currentUser?.uid
+        return if (!uid.isNullOrBlank()) {
+            Result.success(uid)
+        } else {
+            Result.failure(IllegalStateException("Please sign in with Google first."))
         }
     }
 
@@ -343,13 +325,45 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         accessToken: String,
         ownerUid: String,
     ): Result<RemoteMusicBackupInfo?> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val found = findBackupFileLocked(accessToken, ownerUid)
-            markDriveConnected(ownerUid, true)
-            Result.success(found)
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            markDriveConnected(uid, true)
+
+            if (!snap.exists()) {
+                return@withContext Result.success(null)
+            }
+
+            val sizeBytes = snap.getLong("sizeBytes") ?: 0L
+            val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
+            val historyCount = snap.getLong("historyCount")?.toInt() ?: 0
+            val searchCount = snap.getLong("searchCount")?.toInt() ?: 0
+            val favoriteCount = snap.getLong("favoriteCount")?.toInt() ?: 0
+            val playlistCount = snap.getLong("playlistCount")?.toInt() ?: 0
+
+            appContext.musicDriveDataStore.edit { prefs ->
+                prefs[keyConnected(uid)] = true
+                if (updatedAtMs > 0L) prefs[keyLastBackupMs(uid)] = updatedAtMs
+                prefs[keyLastBackupBytes(uid)] = sizeBytes
+                prefs[keyLastHistoryCount(uid)] = historyCount
+                prefs[keyLastSearchCount(uid)] = searchCount
+                prefs[keyLastFavCount(uid)] = favoriteCount
+                prefs[keyLastPlaylistCount(uid)] = playlistCount
+            }
+
+            Result.success(
+                RemoteMusicBackupInfo(
+                    fileId = BACKUP_DOC_ID,
+                    fileName = BACKUP_FILE_NAME,
+                    sizeBytes = sizeBytes,
+                    modifiedTimeIso = Date(updatedAtMs).toString(),
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docRef.path)
             Result.failure(e)
         }
     }
@@ -359,32 +373,68 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         ownerUid: String,
         payload: MusicDriveBackupPayload,
     ): Result<RemoteMusicBackupInfo> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val rawJsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-            val gzippedBytes = compressGzip(rawJsonBytes)
-            val fileName = backupFileNameForUid(ownerUid)
-            val existing = findBackupFileLocked(accessToken, ownerUid)
+            val uid = requireAuthorizedUid(ownerUid)
+            val encoded = encodePayloadWithinLimit(payload)
+            val trimmedPayload = encoded.payload
+            val compressedSizeBytes = encoded.compressedSizeBytes
+            val totalItems = (
+                trimmedPayload.historyEntries.size +
+                    trimmedPayload.searchHistory.size +
+                    trimmedPayload.favoriteTracks.size +
+                    trimmedPayload.playlists.size +
+                    trimmedPayload.listeningSessions.size
+                ).coerceIn(0, 50_000)
 
-            val uploadedInfo = if (existing != null) {
-                patchExistingFile(accessToken, existing.fileId, fileName, gzippedBytes)
+            val existingSnap = docRef.get().await()
+            val mutableFields = hashMapOf<String, Any>(
+                "schemaVersion" to trimmedPayload.schemaVersion.coerceIn(1, 10),
+                "payloadBase64" to encoded.payloadBase64,
+                "sizeBytes" to compressedSizeBytes.coerceIn(0L, 1_000_000L),
+                "itemCount" to totalItems,
+                "historyCount" to trimmedPayload.historyEntries.size.coerceIn(0, 50_000),
+                "searchCount" to trimmedPayload.searchHistory.size.coerceIn(0, 50_000),
+                "favoriteCount" to trimmedPayload.favoriteTracks.size.coerceIn(0, 50_000),
+                "playlistCount" to trimmedPayload.playlists.size.coerceIn(0, 50_000),
+                "encrypted" to false,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
+            if (existingSnap.exists()) {
+                docRef.update(mutableFields).await()
             } else {
-                createMultipartFile(accessToken, fileName, gzippedBytes)
+                val createFields = HashMap<String, Any>(mutableFields).apply {
+                    put("userId", uid)
+                    put("backupType", BACKUP_DOC_ID)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createFields).await()
             }
 
+            val nowMs = System.currentTimeMillis()
             appContext.musicDriveDataStore.edit { prefs ->
-                prefs[keyConnected(ownerUid)] = true
-                prefs[keyLastBackupMs(ownerUid)] = System.currentTimeMillis()
-                prefs[keyLastBackupBytes(ownerUid)] = gzippedBytes.size.toLong()
-                prefs[keyLastHistoryCount(ownerUid)] = payload.historyEntries.size
-                prefs[keyLastSearchCount(ownerUid)] = payload.searchHistory.size
-                prefs[keyLastFavCount(ownerUid)] = payload.favoriteTracks.size
-                prefs[keyLastPlaylistCount(ownerUid)] = payload.playlists.size
+                prefs[keyConnected(uid)] = true
+                prefs[keyLastBackupMs(uid)] = nowMs
+                prefs[keyLastBackupBytes(uid)] = compressedSizeBytes
+                prefs[keyLastHistoryCount(uid)] = trimmedPayload.historyEntries.size
+                prefs[keyLastSearchCount(uid)] = trimmedPayload.searchHistory.size
+                prefs[keyLastFavCount(uid)] = trimmedPayload.favoriteTracks.size
+                prefs[keyLastPlaylistCount(uid)] = trimmedPayload.playlists.size
             }
 
-            Result.success(uploadedInfo.copy(sizeBytes = gzippedBytes.size.toLong()))
+            Result.success(
+                RemoteMusicBackupInfo(
+                    fileId = BACKUP_DOC_ID,
+                    fileName = BACKUP_FILE_NAME,
+                    sizeBytes = compressedSizeBytes,
+                    modifiedTimeIso = Date(nowMs).toString(),
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
             Result.failure(e)
         }
     }
@@ -393,39 +443,37 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         accessToken: String,
         ownerUid: String,
     ): Result<Pair<MusicDriveBackupPayload, Long>> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val remote = findBackupFileLocked(accessToken, ownerUid)
-                ?: return@withContext Result.failure(
-                    IllegalStateException("No JH Music history backup was found in your Google Drive yet."),
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return@withContext Result.failure(
+                    IllegalStateException("No JH Music history backup was found in your Google Cloud yet."),
                 )
-
-            val safeId = URLEncoder.encode(remote.fileId, "UTF-8")
-            val request = Request.Builder()
-                .url("$DRIVE_FILES_API/$safeId?alt=media")
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
-
-            val downloadedBytes = httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Google Drive download failed (HTTP ${response.code}).")
-                }
-                response.body?.bytes()
-                    ?: throw IllegalStateException("Google Drive returned an empty backup file.")
             }
 
+            val payloadBase64 = snap.getString("payloadBase64").orEmpty()
+            if (payloadBase64.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Cloud backup payload is empty."),
+                )
+            }
+
+            val downloadedBytes = Base64.decode(payloadBase64, Base64.DEFAULT)
             val jsonStr = decompressGzipOrPlain(downloadedBytes)
             val payload = json.decodeFromString<MusicDriveBackupPayload>(jsonStr)
+            val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: payload.exportedAtMs
 
             appContext.musicDriveDataStore.edit { prefs ->
-                prefs[keyConnected(ownerUid)] = true
-                prefs[keyLastBackupBytes(ownerUid)] = downloadedBytes.size.toLong()
-                prefs[keyLastHistoryCount(ownerUid)] = payload.historyEntries.size
-                prefs[keyLastSearchCount(ownerUid)] = payload.searchHistory.size
-                prefs[keyLastFavCount(ownerUid)] = payload.favoriteTracks.size
-                prefs[keyLastPlaylistCount(ownerUid)] = payload.playlists.size
-                if ((prefs[keyLastBackupMs(ownerUid)] ?: 0L) == 0L && payload.exportedAtMs > 0L) {
-                    prefs[keyLastBackupMs(ownerUid)] = payload.exportedAtMs
+                prefs[keyConnected(uid)] = true
+                prefs[keyLastBackupBytes(uid)] = downloadedBytes.size.toLong()
+                prefs[keyLastHistoryCount(uid)] = payload.historyEntries.size
+                prefs[keyLastSearchCount(uid)] = payload.searchHistory.size
+                prefs[keyLastFavCount(uid)] = payload.favoriteTracks.size
+                prefs[keyLastPlaylistCount(uid)] = payload.playlists.size
+                if (updatedAtMs > 0L) {
+                    prefs[keyLastBackupMs(uid)] = updatedAtMs
                 }
             }
 
@@ -433,6 +481,7 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docRef.path)
             Result.failure(e)
         }
     }
@@ -441,31 +490,22 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         accessToken: String,
         ownerUid: String,
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val docRef = backupDocRef(ownerUid)
         try {
-            val existing = findBackupFileLocked(accessToken, ownerUid)
-            if (existing == null) {
-                clearBackupStats(ownerUid)
+            val uid = requireAuthorizedUid(ownerUid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                clearBackupStats(uid)
                 return@withContext Result.success(false)
             }
 
-            val safeId = URLEncoder.encode(existing.fileId, "UTF-8")
-            val request = Request.Builder()
-                .url("$DRIVE_FILES_API/$safeId")
-                .header("Authorization", "Bearer $accessToken")
-                .delete()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful && response.code != 404) {
-                    throw IllegalStateException("Could not delete Drive backup (HTTP ${response.code}).")
-                }
-            }
-
-            clearBackupStats(ownerUid)
+            docRef.delete().await()
+            clearBackupStats(uid)
             Result.success(true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
             Result.failure(e)
         }
     }
@@ -481,117 +521,42 @@ class GoogleDriveMusicBackupManager @Inject constructor(
         }
     }
 
-    private fun backupFileNameForUid(ownerUid: String): String {
-        val safeUid = ownerUid.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48)
-        return "jh_music_history_backup_${safeUid}.json.gz"
-    }
+    private data class EncodedBackup(
+        val payload: MusicDriveBackupPayload,
+        val payloadBase64: String,
+        val compressedSizeBytes: Long,
+    )
 
-    private fun findBackupFileLocked(
-        accessToken: String,
-        ownerUid: String,
-    ): RemoteMusicBackupInfo? {
-        val fileName = backupFileNameForUid(ownerUid)
-        val q = URLEncoder.encode("name='$fileName' and trashed=false", "UTF-8")
-        val fields = URLEncoder.encode("files(id,name,modifiedTime,size)", "UTF-8")
-        val url = "$DRIVE_FILES_API?spaces=appDataFolder&q=$q&fields=$fields&pageSize=1"
-
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive lookup failed (HTTP ${response.code})."),
+    private fun encodePayloadWithinLimit(initial: MusicDriveBackupPayload): EncodedBackup {
+        var candidate = initial
+        repeat(6) {
+            val rawJsonBytes = json.encodeToString(candidate).toByteArray(Charsets.UTF_8)
+            val gzippedBytes = compressGzip(rawJsonBytes)
+            val base64 = Base64.encodeToString(gzippedBytes, Base64.NO_WRAP)
+            if (base64.length <= MAX_BASE64_CHARS) {
+                return EncodedBackup(
+                    payload = candidate,
+                    payloadBase64 = base64,
+                    compressedSizeBytes = gzippedBytes.size.toLong(),
                 )
             }
-            val root = JSONObject(bodyStr)
-            val files = root.optJSONArray("files") ?: return@use null
-            if (files.length() == 0) return@use null
-            val first = files.getJSONObject(0)
-            RemoteMusicBackupInfo(
-                fileId = first.optString("id"),
-                fileName = first.optString("name", fileName),
-                sizeBytes = first.optString("size", "0").toLongOrNull() ?: 0L,
-                modifiedTimeIso = first.optString("modifiedTime"),
+            candidate = candidate.copy(
+                listeningSessions = candidate.listeningSessions.take((candidate.listeningSessions.size / 2).coerceAtLeast(50)),
+                historyEntries = candidate.historyEntries.take((candidate.historyEntries.size * 3 / 4).coerceAtLeast(100)),
+                searchHistory = candidate.searchHistory.take((candidate.searchHistory.size * 3 / 4).coerceAtLeast(50)),
             )
         }
-    }
-
-    private fun createMultipartFile(
-        accessToken: String,
-        fileName: String,
-        payloadBytes: ByteArray,
-    ): RemoteMusicBackupInfo {
-        val metadataJson = JSONObject().apply {
-            put("name", fileName)
-            put("parents", JSONArray().put("appDataFolder"))
-        }.toString()
-
-        val multipartBody = MultipartBody.Builder()
-            .setType("multipart/related".toMediaType())
-            .addPart(metadataJson.toRequestBody("application/json; charset=UTF-8".toMediaType()))
-            .addPart(payloadBytes.toRequestBody("application/gzip".toMediaType()))
-            .build()
-
-        val fields = URLEncoder.encode("id,name,modifiedTime,size", "UTF-8")
-        val request = Request.Builder()
-            .url("$DRIVE_UPLOAD_API?uploadType=multipart&fields=$fields")
-            .header("Authorization", "Bearer $accessToken")
-            .post(multipartBody)
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive backup upload failed (HTTP ${response.code})."),
-                )
-            }
-            val obj = JSONObject(bodyStr)
-            RemoteMusicBackupInfo(
-                fileId = obj.optString("id"),
-                fileName = obj.optString("name", fileName),
-                sizeBytes = obj.optString("size", payloadBytes.size.toString()).toLongOrNull()
-                    ?: payloadBytes.size.toLong(),
-                modifiedTimeIso = obj.optString("modifiedTime"),
-            )
+        val finalRaw = json.encodeToString(candidate).toByteArray(Charsets.UTF_8)
+        val finalGzip = compressGzip(finalRaw)
+        val finalBase64 = Base64.encodeToString(finalGzip, Base64.NO_WRAP)
+        if (finalBase64.length > MAX_BASE64_CHARS) {
+            throw IllegalStateException("Backup payload is too large for a single cloud snapshot.")
         }
-    }
-
-    private fun patchExistingFile(
-        accessToken: String,
-        fileId: String,
-        fileName: String,
-        payloadBytes: ByteArray,
-    ): RemoteMusicBackupInfo {
-        val safeId = URLEncoder.encode(fileId, "UTF-8")
-        val fields = URLEncoder.encode("id,name,modifiedTime,size", "UTF-8")
-        val request = Request.Builder()
-            .url("$DRIVE_UPLOAD_API/$safeId?uploadType=media&fields=$fields")
-            .header("Authorization", "Bearer $accessToken")
-            .patch(payloadBytes.toRequestBody("application/gzip".toMediaType()))
-            .build()
-
-        return httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    parseDriveError(bodyStr, "Google Drive backup update failed (HTTP ${response.code})."),
-                )
-            }
-            val obj = JSONObject(bodyStr)
-            RemoteMusicBackupInfo(
-                fileId = obj.optString("id", fileId),
-                fileName = obj.optString("name", fileName),
-                sizeBytes = obj.optString("size", payloadBytes.size.toString()).toLongOrNull()
-                    ?: payloadBytes.size.toLong(),
-                modifiedTimeIso = obj.optString("modifiedTime"),
-            )
-        }
+        return EncodedBackup(
+            payload = candidate,
+            payloadBase64 = finalBase64,
+            compressedSizeBytes = finalGzip.size.toLong(),
+        )
     }
 
     private fun compressGzip(rawBytes: ByteArray): ByteArray {
@@ -619,14 +584,6 @@ class GoogleDriveMusicBackupManager @Inject constructor(
             return out.toString(Charsets.UTF_8.name())
         }
         return String(bytes, Charsets.UTF_8)
-    }
-
-    private fun parseDriveError(bodyStr: String, fallback: String): String {
-        return runCatching {
-            val errObj = JSONObject(bodyStr).optJSONObject("error")
-            val msg = errObj?.optString("message").orEmpty()
-            if (msg.isNotBlank()) "Google Drive: $msg" else fallback
-        }.getOrDefault(fallback)
     }
 }
 

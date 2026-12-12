@@ -65,6 +65,22 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidUserCloudBackup(data) {
+      return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
+             data.backupType is string && data.backupType in ['music_history', 'chat_archive'] &&
+             data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10 &&
+             data.payloadBase64 is string && data.payloadBase64.size() >= 1 && data.payloadBase64.size() <= 700000 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 1000000 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 50000 &&
+             data.historyCount is int && data.historyCount >= 0 && data.historyCount <= 50000 &&
+             data.searchCount is int && data.searchCount >= 0 && data.searchCount <= 50000 &&
+             data.favoriteCount is int && data.favoriteCount >= 0 && data.favoriteCount <= 50000 &&
+             data.playlistCount is int && data.playlistCount >= 0 && data.playlistCount <= 50000 &&
+             data.encrypted is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Secure Chat Validators ---
 
     function isDeveloperUser() {
@@ -314,6 +330,31 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverUrl', 'trackCount', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(playlistId);
+      }
+
+      // Subcollection: /users/{userId}/backups/{backupId} (Private Auto-Backup & Reinstall Restore)
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive'];
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         backupId in ['music_history', 'chat_archive'] &&
+                         isValidUserCloudBackup(incoming()) &&
+                         incoming().backupType == backupId &&
+                         incoming().keys().hasAll(['userId', 'backupType', 'schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'backupType', 'schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         backupId in ['music_history', 'chat_archive'] &&
+                         isValidUserCloudBackup(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().backupType == existing().backupType &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive'];
       }
     }
 

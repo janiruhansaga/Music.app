@@ -1519,6 +1519,7 @@ private fun DeveloperUpdateBroadcastPanel(
     isPublishing: Boolean,
     onPublish: (Int, String, String, String) -> Unit,
 ) {
+    val isNewerLocalBuild = BuildConfig.VERSION_CODE > (latestCloudRelease?.latestVersionCode ?: 0)
     var versionCodeText by remember(latestCloudRelease?.latestVersionCode) {
         mutableStateOf(
             maxOf(
@@ -1527,16 +1528,24 @@ private fun DeveloperUpdateBroadcastPanel(
             ).toString(),
         )
     }
-    var versionNameText by remember(latestCloudRelease?.latestVersionName) {
+    var versionNameText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.latestVersionName) {
         mutableStateOf(
-            latestCloudRelease?.latestVersionName?.takeIf { it.isNotBlank() }
-                ?: BuildConfig.VERSION_NAME,
+            if (isNewerLocalBuild) {
+                BuildConfig.VERSION_NAME
+            } else {
+                latestCloudRelease?.latestVersionName?.takeIf { it.isNotBlank() }
+                    ?: BuildConfig.VERSION_NAME
+            },
         )
     }
-    var releaseNotesText by remember(latestCloudRelease?.releaseNotes) {
+    var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
-            latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                ?: "Unstretched album artwork, glowing orb seekbar, live online users & smoother playback.",
+            if (isNewerLocalBuild) {
+                "JH Music v${BuildConfig.VERSION_NAME} — Seamless Google Cloud Auto-Backup & Reinstall Restore (no more Access Blocked error!), YouTube-style Song | Video playback, and Smart Autoplay."
+            } else {
+                latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Seamless Google Cloud Auto-Backup & Reinstall Restore, YouTube-style Song | Video playback, and Smart Autoplay."
+            },
         )
     }
     var downloadUrlText by remember(latestCloudRelease?.downloadUrl) {

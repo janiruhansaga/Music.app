@@ -141,6 +141,83 @@
         "updatedAt"
       ]
     },
+    "UserCloudBackup": {
+      "title": "UserCloudBackup",
+      "description": "Owner-only compressed cloud backup for JH Music listening history, search history, favorites, playlists, or private chat archive, enabling automatic reinstall restore without external Drive OAuth verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "backupType": {
+          "type": "string",
+          "enum": ["music_history", "chat_archive"],
+          "description": "Fixed backup document type matching the document ID."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Backup payload schema version (1 to 10)."
+        },
+        "payloadBase64": {
+          "type": "string",
+          "description": "Gzipped (or encrypted for chat) Base64 backup payload (1 to 700000 chars)."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Compressed binary payload size in bytes (0 to 1000000)."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Total backed up items or messages (0 to 50000)."
+        },
+        "historyCount": {
+          "type": "integer",
+          "description": "Backed up play history entries count (0 to 50000)."
+        },
+        "searchCount": {
+          "type": "integer",
+          "description": "Backed up search history entries count (0 to 50000)."
+        },
+        "favoriteCount": {
+          "type": "integer",
+          "description": "Backed up favorite tracks count (0 to 50000)."
+        },
+        "playlistCount": {
+          "type": "integer",
+          "description": "Backed up custom playlists count (0 to 50000)."
+        },
+        "encrypted": {
+          "type": "boolean",
+          "description": "True when payload is encrypted with a user passphrase."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "backupType",
+        "schemaVersion",
+        "payloadBase64",
+        "sizeBytes",
+        "itemCount",
+        "historyCount",
+        "searchCount",
+        "favoriteCount",
+        "playlistCount",
+        "encrypted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "ChatUser": {
       "title": "ChatUser",
       "description": "Discoverable JH Music chat directory entry so users can find and add friends, customize nicknames/tags, and configure privacy.",
@@ -870,6 +947,12 @@
         "$ref": "#/entities/CloudPlaylist"
       },
       "description": "User's cloud-synced playlist metadata."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudBackup"
+      },
+      "description": "User's private cloud backup documents (music_history and chat_archive) for automatic backup and reinstall restore."
     },
     "/chat_users/{userId}": {
       "schema": {
