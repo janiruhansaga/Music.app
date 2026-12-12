@@ -47,7 +47,7 @@ class SpatialReverbAudioProcessor @Inject constructor() {
     @Volatile
     private var snapshotState: SpatialAudioState = SpatialAudioState()
 
-    val audioProcessor: AudioProcessor = RealTimeSpatialReverbProcessor()
+    fun createAudioProcessor(): AudioProcessor = RealTimeSpatialReverbProcessor()
 
     fun setSlowedReverbEnabled(enabled: Boolean) {
         updateState { it.copy(slowedReverbEnabled = enabled) }

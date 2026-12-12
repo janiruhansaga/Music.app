@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -75,33 +76,80 @@ import com.example.ui.util.formatDuration
 import com.example.util.ArtworkUrlNormalizer
 import com.example.util.SmartArtworkTrimTransformation
 
+private object SharedDefaultAlbumArtwork {
+    @Volatile
+    private var cachedPainter: androidx.compose.ui.graphics.painter.Painter? = null
+
+    fun getOrCreate(context: android.content.Context): androidx.compose.ui.graphics.painter.Painter? {
+        cachedPainter?.let { return it }
+        return synchronized(this) {
+            cachedPainter?.let { return@synchronized it }
+            val decoded = runCatching {
+                val res = context.applicationContext.resources
+                val bounds = android.graphics.BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                android.graphics.BitmapFactory.decodeResource(
+                    res,
+                    R.drawable.img_default_album_1796538477878,
+                    bounds,
+                )
+                var sampleSize = 1
+                while (bounds.outWidth / sampleSize > 256 || bounds.outHeight / sampleSize > 256) {
+                    sampleSize *= 2
+                }
+                val opts = android.graphics.BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize.coerceAtLeast(1)
+                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                    inScaled = false
+                }
+                android.graphics.BitmapFactory.decodeResource(
+                    res,
+                    R.drawable.img_default_album_1796538477878,
+                    opts,
+                )
+            }.getOrNull()
+            decoded?.let { bmp ->
+                androidx.compose.ui.graphics.painter.BitmapPainter(bmp.asImageBitmap()).also {
+                    cachedPainter = it
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun AlbumArtwork(
     url: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
-    maxDimension: Int = 720,
+    maxDimension: Int = 512,
     showSubtleBorder: Boolean = true,
 ) {
     val context = LocalContext.current
-    val normalizedUrl = androidx.compose.runtime.remember(url, maxDimension) {
-        ArtworkUrlNormalizer.normalize(url, maxDimension = maxDimension)
+    val safeMaxDim = maxDimension.coerceIn(128, 720)
+    val normalizedUrl = androidx.compose.runtime.remember(url, safeMaxDim) {
+        ArtworkUrlNormalizer.normalize(url, maxDimension = safeMaxDim)
     }
-    val imageRequest = androidx.compose.runtime.remember(context, normalizedUrl) {
+    val imageRequest = androidx.compose.runtime.remember(context, normalizedUrl, safeMaxDim) {
         ImageRequest.Builder(context)
             .data(normalizedUrl)
+            .size(safeMaxDim)
             .transformations(SmartArtworkTrimTransformation)
             .crossfade(220)
             .build()
+    }
+    val defaultPainter = androidx.compose.runtime.remember(context) {
+        SharedDefaultAlbumArtwork.getOrCreate(context)
     }
     val shape = RoundedCornerShape(cornerRadius)
     AsyncImage(
         model = imageRequest,
         contentDescription = contentDescription,
-        placeholder = painterResource(R.drawable.img_default_album_1796538477878),
-        error = painterResource(R.drawable.img_default_album_1796538477878),
-        fallback = painterResource(R.drawable.img_default_album_1796538477878),
+        placeholder = defaultPainter,
+        error = defaultPainter,
+        fallback = defaultPainter,
         contentScale = ContentScale.Crop,
         alignment = Alignment.Center,
         modifier = modifier
@@ -156,6 +204,7 @@ fun TrackRowItem(
                 contentDescription = track.title,
                 modifier = Modifier.size(52.dp),
                 cornerRadius = 10.dp,
+                maxDimension = 256,
             )
             if (isPlaying) {
                 Box(

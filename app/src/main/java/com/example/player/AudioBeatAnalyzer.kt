@@ -47,7 +47,7 @@ class AudioBeatAnalyzer @Inject constructor() {
     private val _beatState = MutableStateFlow(AudioBeatState.SILENT)
     val beatState: StateFlow<AudioBeatState> = _beatState.asStateFlow()
 
-    val audioProcessor: AudioProcessor = RealTimeBeatAudioProcessor()
+    fun createAudioProcessor(): AudioProcessor = RealTimeBeatAudioProcessor()
 
     fun resetToSilence() {
         _beatState.value = AudioBeatState.SILENT

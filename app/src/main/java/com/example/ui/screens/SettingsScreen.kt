@@ -1509,6 +1509,70 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            item(key = "crash_diagnostics_section") {
+                var lastCrashReport by remember {
+                    mutableStateOf(com.example.util.CrashLogStore.readLastCrash(context))
+                }
+                if (!lastCrashReport.isNullOrBlank()) {
+                    var copied by remember { mutableStateOf(false) }
+                    SettingsSectionCard(title = "Crash Diagnostics") {
+                        Text(
+                            text = "A previous crash log was recorded on this device. You can copy it to share the exact cause.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = lastCrashReport.orEmpty().lines().take(8).joinToString("\n"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as? android.content.ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "JH Music Crash Log",
+                                            lastCrashReport.orEmpty(),
+                                        ),
+                                    )
+                                    copied = true
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_copy_crash_log_button"),
+                            ) {
+                                Text(if (copied) "Copied!" else "Copy Crash Log")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.util.CrashLogStore.clearLastCrash(context)
+                                    lastCrashReport = null
+                                },
+                                modifier = Modifier.testTag("settings_clear_crash_log_button"),
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1541,10 +1605,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Major Stability & Crash Fix Update: Fixed app closing during continuous playback and song clicks, resolved visualizer/DSP & widget memory bugs, and added automatic audio cache self-healing."
+                "JH Music v${BuildConfig.VERSION_NAME} — Clean Artwork-Only Now Playing & Critical Crash Fixes: Removed music video mode to keep a sleek artwork-only player, fixed song-tap memory & foreground service crashes, and added Settings crash diagnostics."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Major Stability & Crash Fix Update with smoother continuous playback and automatic cache recovery."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Clean Artwork-Only Now Playing & Stability Update."
             },
         )
     }

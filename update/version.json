@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 30,
-  "latestVersionName": "1.7.0",
-  "releaseNotes": "JH Music v1.7.0 — Major Stability & Crash Fix Update: Fixed app closing during continuous listening and on song tap, resolved audio visualizer/DSP crashes, fixed widget memory leak, added Autoplay queue memory protection, and automatic audio cache self-healing.",
+  "latestVersionCode": 32,
+  "latestVersionName": "1.7.2",
+  "releaseNotes": "JH Music v1.7.2 — Clean Artwork-Only Now Playing & Critical Crash Fixes: Removed music video mode to keep a sleek artwork-only player, fixed song-tap memory & foreground service crashes, hardened release stability, and added Settings crash diagnostics.",
   "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/latest"
 }

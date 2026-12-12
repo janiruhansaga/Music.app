@@ -509,10 +509,10 @@ fun HomeScreen(
                     )
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = homeState.moodTracks,
-                    key = { "mood_${homeState.selectedMood.name}_${it.id}" },
-                ) { track ->
+                    key = { idx, track -> "mood_${homeState.selectedMood.name}_${idx}_${track.id}" },
+                ) { _, track ->
                     TrackRowItem(
                         track = track,
                         isPlaying = track.id == currentPlayingId,

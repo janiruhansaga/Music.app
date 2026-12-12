@@ -266,7 +266,6 @@ fun JHMusicRootScreen(
     val dualEarbudState by viewModel.dualEarbudState.collectAsStateWithLifecycle()
     val dualPickerSearchResults by viewModel.dualPickerSearchResults.collectAsStateWithLifecycle()
     val isSearchingDualPicker by viewModel.isSearchingDualPicker.collectAsStateWithLifecycle()
-    val musicVideoState by viewModel.musicVideoState.collectAsStateWithLifecycle()
 
     val cloudFavoritesState = if (cloudViewModel != null) {
         cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
@@ -331,7 +330,6 @@ fun JHMusicRootScreen(
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
-                    viewModel.musicVideoPlayerManager.pauseVideoOnly()
                     if (currentUser != null) {
                         cvm?.setAppPresenceActive(false)
                     }
@@ -382,27 +380,6 @@ fun JHMusicRootScreen(
     var showLyricsQuoteCardSheet by remember { mutableStateOf(false) }
     var showSongFinderSheet by remember { mutableStateOf(false) }
     var showDualEarbudSheet by remember { mutableStateOf(false) }
-
-    // Keep companion Music Video ExoPlayer tightly synchronized with main audio playback
-    LaunchedEffect(
-        playbackState.currentTrack?.id,
-        playbackState.currentTrack?.isLocal,
-        playbackState.isPlaying,
-        playbackState.positionMs,
-        playbackState.playbackSpeed,
-        musicVideoState.isVideoModeEnabled,
-        isPlayerExpanded,
-        isAppInForeground,
-    ) {
-        viewModel.musicVideoPlayerManager.syncWithAudioPlayback(
-            videoId = playbackState.currentTrack?.id,
-            isLocalTrack = playbackState.currentTrack?.isLocal == true,
-            audioPositionMs = playbackState.positionMs,
-            audioIsPlaying = playbackState.isPlaying,
-            audioPlaybackSpeed = playbackState.playbackSpeed,
-            isSurfaceVisible = isPlayerExpanded && isAppInForeground,
-        )
-    }
 
     LaunchedEffect(commuteShareOpenEvent) {
         if (commuteShareOpenEvent > 0L) {
@@ -1167,7 +1144,7 @@ fun JHMusicRootScreen(
                         isDownloaded = activeTrackId != null && libraryState.downloadedIds.contains(activeTrackId),
                         onCollapse = { isPlayerExpanded = false },
                         onTogglePlayPause = viewModel.playbackController::togglePlayPause,
-                        onSeekTo = viewModel::seekPlaybackWithVideoSync,
+                        onSeekTo = viewModel.playbackController::seekTo,
                         onSkipNext = viewModel.playbackController::skipNext,
                         onSkipPrevious = viewModel.playbackController::skipPrevious,
                         onToggleShuffle = viewModel.playbackController::toggleShuffle,
@@ -1204,12 +1181,6 @@ fun JHMusicRootScreen(
                             viewModel.openArtistByName(track.artist, track.thumbnailUrl)
                         },
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
-                        musicVideoState = musicVideoState,
-                        onSetVideoModeEnabled = viewModel::setMusicVideoModeEnabled,
-                        onAttachVideoTextureView = viewModel.musicVideoPlayerManager::attachTextureView,
-                        onDetachVideoTextureView = viewModel.musicVideoPlayerManager::detachTextureView,
-                        onRetryMusicVideo = viewModel::retryMusicVideo,
-                        onSwitchToOfficialMv = viewModel::switchToOfficialMusicVideo,
                     )
                 }
 

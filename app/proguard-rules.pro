@@ -2,9 +2,8 @@
 # JH Music — Production R8 / ProGuard Obfuscation & Shrinking Rules
 # ==============================================================================
 
-# Repackage obfuscated classes into a flat package and strip original source names
--repackageclasses 'o'
--allowaccessmodification
+# Preserve package hierarchy during obfuscation so package-private reflection in
+# Media3, NewPipe, Rhino, Moshi, and Compose never breaks in release builds
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
@@ -40,14 +39,20 @@
 }
 
 # ==============================================================================
-# Moshi & Retrofit & OkHttp
+# Moshi & Retrofit & OkHttp & Domain / Update / Backup Models
 # ==============================================================================
 -keepclassmembers class * {
     @com.squareup.moshi.FromJson <methods>;
     @com.squareup.moshi.ToJson <methods>;
 }
 -keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class com.squareup.moshi.kotlin.reflect.** { *; }
 -keep class com.example.data.lyrics.** { *; }
+-keep class com.example.domain.model.** { *; }
+-keep class com.example.data.update.** { *; }
+-keep class com.example.data.backup.** { *; }
+-keep class com.example.util.CrashLogStore { *; }
+-keep class androidx.palette.** { *; }
 -dontwarn okio.**
 -dontwarn okhttp3.**
 -dontwarn retrofit2.**
@@ -109,6 +114,8 @@
 -keep class org.schabi.newpipe.extractor.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.** { *; }
+-keep class com.grack.nanojson.** { *; }
+-keep class org.jsoup.** { *; }
 -dontwarn org.schabi.newpipe.extractor.**
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.jsoup.**

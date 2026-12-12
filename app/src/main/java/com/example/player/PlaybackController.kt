@@ -42,6 +42,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -281,84 +282,94 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            flushListeningSession()
-            crossfadeAdvancedForTrackId = null
-            if (_state.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                mediaController?.pause()
-                cancelSleepTimer()
-                return
-            }
+            runCatching {
+                flushListeningSession()
+                crossfadeAdvancedForTrackId = null
+                if (_state.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    mediaController?.pause()
+                    cancelSleepTimer()
+                    return
+                }
 
-            val controller = mediaController
-            if (controller != null) {
-                if (crossfadeSeconds > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                    startCrossfadeFadeIn(controller)
-                } else {
-                    crossfadeFadeInJob?.cancel()
-                    isCrossfadeFadingIn = false
-                    controller.volume = 1.0f
-                    if (!gaplessPlaybackEnabled &&
-                        crossfadeSeconds <= 0 &&
-                        reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                        controller.isPlaying
-                    ) {
-                        // Brief non-gapless inter-track breath when user explicitly disabled Gapless
-                        scope.launch {
-                            controller.pause()
-                            delay(350L)
-                            controller.play()
+                val controller = mediaController?.takeIf { it.isConnected }
+                if (controller != null) {
+                    if (crossfadeSeconds > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                        startCrossfadeFadeIn(controller)
+                    } else {
+                        crossfadeFadeInJob?.cancel()
+                        isCrossfadeFadingIn = false
+                        controller.volume = 1.0f
+                        if (!gaplessPlaybackEnabled &&
+                            crossfadeSeconds <= 0 &&
+                            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                            controller.isPlaying
+                        ) {
+                            // Brief non-gapless inter-track breath when user explicitly disabled Gapless
+                            scope.launch {
+                                runCatching {
+                                    controller.pause()
+                                    delay(350L)
+                                    controller.play()
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            mediaItem?.toTrackOrNull()?.let { track ->
-                activeListeningTrack = track
-                recordPlayHistory(track)
-                maybeAppendAutoplayTracks()
+                mediaItem?.toTrackOrNull()?.let { track ->
+                    activeListeningTrack = track
+                    recordPlayHistory(track)
+                    maybeAppendAutoplayTracks()
+                }
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) {
-                autoRetryCountForTrack = 0
-                lastAutoRetriedTrackId = null
-            }
-            if (playbackState == Player.STATE_ENDED) {
-                flushListeningSession()
-                if (_state.value.sleepTimerEndOfTrack) {
-                    cancelSleepTimer()
+            runCatching {
+                if (playbackState == Player.STATE_READY) {
+                    autoRetryCountForTrack = 0
+                    lastAutoRetriedTrackId = null
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    flushListeningSession()
+                    if (_state.value.sleepTimerEndOfTrack) {
+                        cancelSleepTimer()
+                    }
                 }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val failedTrack = _state.value.currentTrack
-            val controller = mediaController
-            if (failedTrack != null && !failedTrack.isLocal) {
-                streamExtractor.markLastSourceFailed(failedTrack.id)
+            runCatching {
+                val failedTrack = _state.value.currentTrack
+                val controller = mediaController?.takeIf { it.isConnected }
+                if (failedTrack != null && !failedTrack.isLocal) {
+                    streamExtractor.markLastSourceFailed(failedTrack.id)
 
-                // Automatically failover up to 2 times to alternate extraction clients on 403/source error
-                val attempts = if (lastAutoRetriedTrackId == failedTrack.id) autoRetryCountForTrack else 0
-                if (controller != null && attempts < 2) {
-                    lastAutoRetriedTrackId = failedTrack.id
-                    autoRetryCountForTrack = attempts + 1
-                    val resumePositionMs = controller.currentPosition.coerceAtLeast(0L)
-                    _state.update { it.copy(isBuffering = true, errorMessage = null) }
-                    scope.launch {
-                        controller.seekTo(resumePositionMs)
-                        controller.prepare()
-                        controller.play()
+                    // Automatically failover up to 2 times to alternate extraction clients on 403/source error
+                    val attempts = if (lastAutoRetriedTrackId == failedTrack.id) autoRetryCountForTrack else 0
+                    if (controller != null && attempts < 2) {
+                        lastAutoRetriedTrackId = failedTrack.id
+                        autoRetryCountForTrack = attempts + 1
+                        val resumePositionMs = controller.currentPosition.coerceAtLeast(0L)
+                        _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                        scope.launch {
+                            runCatching {
+                                controller.seekTo(resumePositionMs)
+                                controller.prepare()
+                                controller.play()
+                            }
+                        }
+                        return
                     }
-                    return
                 }
-            }
-            _state.update {
-                it.copy(
-                    isBuffering = false,
-                    isPlaying = false,
-                    errorMessage = error.cause?.message ?: error.message ?: "Unable to play this track. Tap play to retry.",
-                )
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = error.cause?.message ?: error.message ?: "Unable to play this track. Tap play to retry.",
+                    )
+                }
             }
         }
     }
@@ -400,26 +411,32 @@ class PlaybackController @Inject constructor(
     }
 
     fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {
-        val rawQueue = if (contextQueue.any { it.id == track.id }) {
-            contextQueue
-        } else {
-            listOf(track) + contextQueue
+        scope.launch {
+            val (normalizedQueue, clickedIdx) = withContext(Dispatchers.Default) {
+                runCatching {
+                    val rawQueue = if (contextQueue.any { it.id == track.id }) {
+                        contextQueue
+                    } else {
+                        listOf(track) + contextQueue
+                    }
+                    val idx = rawQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                    // Preserve tracks up to the tapped song, and filter out duplicate re-uploads
+                    // from everything queued after it so Up Next never repeats the same song.
+                    val beforeAndCurrent = rawQueue.subList(0, idx + 1)
+                    val afterRaw = if (idx + 1 < rawQueue.size) {
+                        rawQueue.subList(idx + 1, rawQueue.size)
+                    } else {
+                        emptyList()
+                    }
+                    val deduplicatedAfter = SongDeduplicator.filterUniqueCandidates(
+                        candidates = afterRaw,
+                        existing = beforeAndCurrent,
+                    )
+                    (beforeAndCurrent + deduplicatedAfter) to idx
+                }.getOrElse { listOf(track) to 0 }
+            }
+            playQueue(normalizedQueue, clickedIdx)
         }
-        val clickedIdx = rawQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        // Preserve tracks up to the tapped song, and filter out duplicate re-uploads of the same song
-        // from everything queued after it so Up Next never repeats the same song from different channels.
-        val beforeAndCurrent = rawQueue.subList(0, clickedIdx + 1)
-        val afterRaw = if (clickedIdx + 1 < rawQueue.size) {
-            rawQueue.subList(clickedIdx + 1, rawQueue.size)
-        } else {
-            emptyList()
-        }
-        val deduplicatedAfter = SongDeduplicator.filterUniqueCandidates(
-            candidates = afterRaw,
-            existing = beforeAndCurrent,
-        )
-        val normalizedQueue = beforeAndCurrent + deduplicatedAfter
-        playQueue(normalizedQueue, clickedIdx)
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
@@ -469,137 +486,165 @@ class PlaybackController @Inject constructor(
      */
     fun playNext(track: Track) {
         scope.launch {
-            val controller = ensureConnected() ?: return@launch
-            if (controller.mediaItemCount == 0) {
-                playTrack(track)
-            } else {
-                val insertIndex = (controller.currentMediaItemIndex + 1)
-                    .coerceIn(0, controller.mediaItemCount)
-                controller.addMediaItem(insertIndex, track.toMediaItem())
-                syncStateFromController(controller)
+            runCatching {
+                val controller = ensureConnected() ?: return@launch
+                if (controller.mediaItemCount == 0) {
+                    playTrack(track)
+                } else {
+                    val insertIndex = (controller.currentMediaItemIndex + 1)
+                        .coerceIn(0, controller.mediaItemCount)
+                    controller.addMediaItem(insertIndex, track.toMediaItem())
+                    syncStateFromController(controller)
+                }
             }
         }
     }
 
     fun addToQueue(track: Track) {
         scope.launch {
-            val controller = ensureConnected() ?: return@launch
-            if (controller.mediaItemCount == 0) {
-                playTrack(track)
-            } else {
-                controller.addMediaItem(track.toMediaItem())
-                syncStateFromController(controller)
+            runCatching {
+                val controller = ensureConnected() ?: return@launch
+                if (controller.mediaItemCount == 0) {
+                    playTrack(track)
+                } else {
+                    controller.addMediaItem(track.toMediaItem())
+                    syncStateFromController(controller)
+                }
             }
         }
     }
 
     fun playQueueIndex(index: Int) {
-        val controller = mediaController ?: return
-        if (index in 0 until controller.mediaItemCount) {
-            controller.seekToDefaultPosition(index)
-            controller.play()
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (index in 0 until controller.mediaItemCount) {
+                controller.seekToDefaultPosition(index)
+                controller.play()
+            }
         }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        val controller = mediaController ?: return
-        val count = controller.mediaItemCount
-        if (fromIndex in 0 until count && toIndex in 0 until count && fromIndex != toIndex) {
-            controller.moveMediaItem(fromIndex, toIndex)
-            syncStateFromController(controller)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            val count = controller.mediaItemCount
+            if (fromIndex in 0 until count && toIndex in 0 until count && fromIndex != toIndex) {
+                controller.moveMediaItem(fromIndex, toIndex)
+                syncStateFromController(controller)
+            }
         }
     }
 
     fun removeQueueItem(index: Int) {
-        val controller = mediaController ?: return
-        if (index in 0 until controller.mediaItemCount) {
-            controller.removeMediaItem(index)
-            syncStateFromController(controller)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (index in 0 until controller.mediaItemCount) {
+                controller.removeMediaItem(index)
+                syncStateFromController(controller)
+            }
         }
     }
 
     fun togglePlayPause() {
-        val controller = mediaController ?: return
-        if (controller.isPlaying) {
-            controller.pause()
-        } else {
-            val hadError = _state.value.errorMessage != null
-            if (hadError) {
-                _state.value.currentTrack?.takeIf { !it.isLocal }?.let {
-                    streamExtractor.invalidateCache(it.id)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (controller.isPlaying) {
+                controller.pause()
+            } else {
+                val hadError = _state.value.errorMessage != null
+                if (hadError) {
+                    _state.value.currentTrack?.takeIf { !it.isLocal }?.let {
+                        streamExtractor.invalidateCache(it.id)
+                    }
+                    _state.update { it.copy(errorMessage = null, isBuffering = true) }
                 }
-                _state.update { it.copy(errorMessage = null, isBuffering = true) }
+                if (hadError || controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
+                    controller.prepare()
+                }
+                controller.play()
             }
-            if (hadError || controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
-                controller.prepare()
-            }
-            controller.play()
         }
     }
 
     fun pausePlayback() {
-        val controller = mediaController ?: return
-        if (controller.isPlaying || controller.playWhenReady) {
-            controller.pause()
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (controller.isPlaying || controller.playWhenReady) {
+                controller.pause()
+            }
         }
     }
 
     fun seekTo(positionMs: Long) {
-        val controller = mediaController ?: return
-        val clamped = positionMs.coerceAtLeast(0L)
-        controller.seekTo(clamped)
-        _state.update { it.copy(positionMs = clamped) }
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            val clamped = positionMs.coerceAtLeast(0L)
+            controller.seekTo(clamped)
+            _state.update { it.copy(positionMs = clamped) }
+        }
     }
 
     fun skipNext() {
-        val controller = mediaController ?: return
-        if (controller.hasNextMediaItem()) {
-            controller.seekToNextMediaItem()
-            controller.play()
-        } else if (_state.value.autoplayEnabled) {
-            maybeAppendAutoplayTracks(forceAutoSkip = true)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (controller.hasNextMediaItem()) {
+                controller.seekToNextMediaItem()
+                controller.play()
+            } else if (_state.value.autoplayEnabled) {
+                maybeAppendAutoplayTracks(forceAutoSkip = true)
+            }
         }
     }
 
     fun skipPrevious() {
-        val controller = mediaController ?: return
-        if (controller.currentPosition > 3_500L) {
-            controller.seekTo(0L)
-        } else if (controller.hasPreviousMediaItem()) {
-            controller.seekToPreviousMediaItem()
-            controller.play()
-        } else {
-            controller.seekTo(0L)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            if (controller.currentPosition > 3_500L) {
+                controller.seekTo(0L)
+            } else if (controller.hasPreviousMediaItem()) {
+                controller.seekToPreviousMediaItem()
+                controller.play()
+            } else {
+                controller.seekTo(0L)
+            }
         }
     }
 
     fun toggleShuffle() {
-        val controller = mediaController ?: return
-        controller.shuffleModeEnabled = !controller.shuffleModeEnabled
-        syncStateFromController(controller)
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            controller.shuffleModeEnabled = !controller.shuffleModeEnabled
+            syncStateFromController(controller)
+        }
     }
 
     fun cycleRepeatMode() {
-        val controller = mediaController ?: return
-        controller.repeatMode = when (controller.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        runCatching {
+            val controller = mediaController?.takeIf { it.isConnected } ?: return
+            controller.repeatMode = when (controller.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+            syncStateFromController(controller)
         }
-        syncStateFromController(controller)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        mediaController?.setPlaybackParameters(PlaybackParameters(clamped, 1.0f))
-        _state.update { it.copy(playbackSpeed = clamped) }
+        runCatching {
+            val clamped = speed.coerceIn(0.5f, 2.0f)
+            mediaController?.takeIf { it.isConnected }?.setPlaybackParameters(PlaybackParameters(clamped, 1.0f))
+            _state.update { it.copy(playbackSpeed = clamped) }
+        }
     }
 
     fun setPlaybackParameters(speed: Float, pitch: Float) {
-        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
-        val clampedPitch = pitch.coerceIn(0.5f, 2.0f)
-        mediaController?.setPlaybackParameters(PlaybackParameters(clampedSpeed, clampedPitch))
-        _state.update { it.copy(playbackSpeed = clampedSpeed) }
+        runCatching {
+            val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+            val clampedPitch = pitch.coerceIn(0.5f, 2.0f)
+            mediaController?.takeIf { it.isConnected }?.setPlaybackParameters(PlaybackParameters(clampedSpeed, clampedPitch))
+            _state.update { it.copy(playbackSpeed = clampedSpeed) }
+        }
     }
 
     // MARK: - Sleep Timer
@@ -799,12 +844,13 @@ class PlaybackController @Inject constructor(
             putString(EXTRA_LOCAL_URI, localUri)
             putString(EXTRA_THUMBNAIL, thumbnailUrl)
         }
-        val normalizedArtwork = com.example.util.ArtworkUrlNormalizer.normalize(thumbnailUrl, maxDimension = 720)
+        val normalizedArtwork = com.example.util.ArtworkUrlNormalizer.normalize(thumbnailUrl, maxDimension = 384)
+        val artworkUri = normalizedArtwork?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album.ifBlank { null })
-            .setArtworkUri(normalizedArtwork?.let { Uri.parse(it) })
+            .setArtworkUri(artworkUri)
             .setExtras(extras)
             .build()
 
