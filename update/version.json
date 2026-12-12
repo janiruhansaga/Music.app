@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 27,
-  "latestVersionName": "1.6.7",
-  "releaseNotes": "JH Music v1.6.7 — Split Earbud Studio (play 2 different songs simultaneously on Left & Right earbuds or neckbands!) + WhatsApp-style Google Drive Auto-Backup & Reinstall Restore for play history, search history, favorites & playlists.",
+  "latestVersionCode": 28,
+  "latestVersionName": "1.6.8",
+  "releaseNotes": "JH Music v1.6.8 — YouTube-style Song | Video playback with Fullscreen & 1-tap Official MV switch, brand-new JH Music soundwave logo & icon with clean icon-only Home header, and Smart Autoplay/Search duplicate-song fix so the same song never repeats from different channels.",
   "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/latest"
 }
