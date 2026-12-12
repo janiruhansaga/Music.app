@@ -1541,10 +1541,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Seamless Google Cloud Auto-Backup & Reinstall Restore (no more Access Blocked error!), YouTube-style Song | Video playback, and Smart Autoplay."
+                "JH Music v${BuildConfig.VERSION_NAME} — Major Stability & Crash Fix Update: Fixed app closing during continuous playback and song clicks, resolved visualizer/DSP & widget memory bugs, and added automatic audio cache self-healing."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Seamless Google Cloud Auto-Backup & Reinstall Restore, YouTube-style Song | Video playback, and Smart Autoplay."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Major Stability & Crash Fix Update with smoother continuous playback and automatic cache recovery."
             },
         )
     }

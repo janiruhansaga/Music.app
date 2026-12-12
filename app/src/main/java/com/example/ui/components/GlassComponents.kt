@@ -74,6 +74,9 @@ fun GlassAmbientBackdrop(
         modifier = modifier
             .fillMaxSize()
             .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
                 val topLeftBrush = Brush.radialGradient(
                     colors = listOf(
                         tokens.primary.copy(alpha = 0.30f),

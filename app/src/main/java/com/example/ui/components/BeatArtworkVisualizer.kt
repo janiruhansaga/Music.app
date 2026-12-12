@@ -104,6 +104,7 @@ fun BeatArtworkWithFadedVisualizer(
                 .fillMaxWidth()
                 .height(84.dp),
         ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             val w = size.width
             val h = size.height
             val midX = w / 2f
@@ -168,9 +169,9 @@ fun BeatReactiveArtwork(
     modifier: Modifier = Modifier,
     fadeBottomIntoVisualizer: Boolean = false,
 ) {
-    val activeBass = if (isPlaying) beatState.bassLevel else 0f
-    val activePulse = if (isPlaying) beatState.beatPulse else 0f
-    val activeEnergy = if (isPlaying) beatState.energyLevel else 0f
+    val activeBass = if (isPlaying && beatState.bassLevel.isFinite()) beatState.bassLevel.coerceIn(0f, 1f) else 0f
+    val activePulse = if (isPlaying && beatState.beatPulse.isFinite()) beatState.beatPulse.coerceIn(0f, 1f) else 0f
+    val activeEnergy = if (isPlaying && beatState.energyLevel.isFinite()) beatState.energyLevel.coerceIn(0f, 1f) else 0f
 
     val smoothBass by animateFloatAsState(
         targetValue = activeBass,
@@ -210,9 +211,10 @@ fun BeatReactiveArtwork(
     ) {
         // Multi-color artwork-matched bass aura glow & expanding beat shockwave rings
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             val center = Offset(size.width / 2f, size.height / 2f)
             val artPx = artSize.toPx()
-            val maxRadius = (size.minDimension / 2f) * (0.88f + smoothBass * 0.22f)
+            val maxRadius = ((size.minDimension / 2f) * (0.88f + smoothBass * 0.22f)).coerceAtLeast(1f)
 
             // 1. Dual-tone radial bass aura derived directly from the song's artwork colors
             val auraAlpha = (0.20f + smoothBass * 0.42f + smoothPulse * 0.14f).coerceIn(0f, 0.78f)
@@ -318,6 +320,7 @@ fun BeatReactiveArtwork(
             // Smooth bottom-edge fade veil melting the artwork gracefully into the beat visualizer
             if (fadeBottomIntoVisualizer) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 0f || size.height <= 0f) return@Canvas
                     // Primary atmospheric vertical fade dissolving the lower 38% of the artwork
                     drawRect(
                         brush = Brush.verticalGradient(
@@ -338,7 +341,7 @@ fun BeatReactiveArtwork(
                                 Color.Transparent,
                             ),
                             center = Offset(size.width / 2f, size.height * 1.02f),
-                            radius = size.width * 0.66f,
+                            radius = (size.width * 0.66f).coerceAtLeast(1f),
                         ),
                     )
                 }
@@ -413,6 +416,7 @@ fun LiveBeatVisualizerStrip(
             .height(42.dp)
             .testTag("live_beat_visualizer"),
     ) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         val totalBars = halfCount * 2
         val gapPx = 3.5.dp.toPx()
         val barWidth = ((size.width - gapPx * (totalBars - 1)) / totalBars).coerceIn(2.5.dp.toPx(), 6.8.dp.toPx())

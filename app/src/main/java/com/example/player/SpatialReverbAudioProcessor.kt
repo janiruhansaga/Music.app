@@ -130,10 +130,23 @@ class SpatialReverbAudioProcessor @Inject constructor() {
                 return
             }
 
-            if (encoding == C.ENCODING_PCM_16BIT) {
-                processPcm16(inputBuffer, output, cfg)
-            } else {
-                processPcmFloat(inputBuffer, output, cfg)
+            val startPosition = inputBuffer.position()
+            val processed = runCatching {
+                if (encoding == C.ENCODING_PCM_16BIT) {
+                    processPcm16(inputBuffer, output, cfg)
+                } else {
+                    processPcmFloat(inputBuffer, output, cfg)
+                }
+                // Copy any trailing non-frame-aligned bytes untouched so inputBuffer is always fully consumed
+                if (inputBuffer.hasRemaining()) {
+                    output.put(inputBuffer)
+                }
+            }
+            if (processed.isFailure) {
+                clearFilterStates()
+                inputBuffer.position(startPosition)
+                output.clear()
+                output.put(inputBuffer)
             }
             output.flip()
         }
@@ -296,12 +309,12 @@ class SpatialReverbAudioProcessor @Inject constructor() {
                 var inL: Float
                 var inR: Float
                 if (channelCount == 1) {
-                    val s = input.getFloat()
+                    val s = sanitizeSample(input.getFloat())
                     inL = s
                     inR = s
                 } else {
-                    inL = input.getFloat()
-                    inR = input.getFloat()
+                    inL = sanitizeSample(input.getFloat())
+                    inR = sanitizeSample(input.getFloat())
                     for (extra in 2 until channelCount) {
                         input.getFloat()
                     }
@@ -390,7 +403,11 @@ class SpatialReverbAudioProcessor @Inject constructor() {
             }
         }
 
+        private fun sanitizeSample(x: Float): Float =
+            if (x.isFinite()) x.coerceIn(-2f, 2f) else 0f
+
         private fun softLimit(x: Float): Float {
+            if (!x.isFinite()) return 0f
             return if (x > 0.88f || x < -0.88f) {
                 tanh(x.toDouble()).toFloat()
             } else {
@@ -405,7 +422,8 @@ class SpatialReverbAudioProcessor @Inject constructor() {
         }
 
         private fun writeShortSample(buf: ByteBuffer, sample: Float) {
-            val scaled = (sample.coerceIn(-1f, 1f) * 32767f).roundToInt()
+            val safe = if (sample.isFinite()) sample.coerceIn(-1f, 1f) else 0f
+            val scaled = (safe * 32767f).roundToInt()
             buf.put((scaled and 0xFF).toByte())
             buf.put(((scaled ushr 8) and 0xFF).toByte())
         }

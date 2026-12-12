@@ -22,6 +22,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +49,8 @@ class ChatNotificationMonitor @Inject constructor(
         private const val PREFS_NAME = "jh_chat_notif_seen_state"
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val lockManager = ChatLockManager(appContext)
     private val prefs by lazy {
         SecureStorageFactory.createEncryptedPrefs(appContext, PREFS_NAME)
@@ -136,43 +138,45 @@ class ChatNotificationMonitor @Inject constructor(
                     }.getOrNull()
                 }
 
-                if (!initialSnapshotProcessed) {
-                    // Baseline existing timestamps on first snapshot so old chats never spam alerts
-                    initialSnapshotProcessed = true
-                    val editor = prefs.edit()
-                    rooms.forEach { room ->
-                        val ts = room.updatedAt?.toDate()?.time ?: 0L
-                        val stored = prefs.getLong(roomKey(uid, room.id), 0L)
-                        if (ts > stored) {
-                            editor.putLong(roomKey(uid, room.id), ts)
+                scope.launch {
+                    runCatching {
+                        if (!initialSnapshotProcessed) {
+                            // Baseline existing timestamps on first snapshot so old chats never spam alerts
+                            initialSnapshotProcessed = true
+                            val editor = prefs.edit()
+                            rooms.forEach { room ->
+                                val ts = room.updatedAt?.toDate()?.time ?: 0L
+                                val stored = prefs.getLong(roomKey(uid, room.id), 0L)
+                                if (ts > stored) {
+                                    editor.putLong(roomKey(uid, room.id), ts)
+                                }
+                            }
+                            editor.apply()
+                            return@launch
                         }
-                    }
-                    editor.apply()
-                    return@addSnapshotListener
-                }
 
-                rooms.forEach { room ->
-                    val updatedMs = room.updatedAt?.toDate()?.time ?: return@forEach
-                    val key = roomKey(uid, room.id)
-                    val lastSeenMs = prefs.getLong(key, 0L)
-                    if (updatedMs <= lastSeenMs) return@forEach
+                        rooms.forEach { room ->
+                            val updatedMs = room.updatedAt?.toDate()?.time ?: return@forEach
+                            val key = roomKey(uid, room.id)
+                            val lastSeenMs = prefs.getLong(key, 0L)
+                            if (updatedMs <= lastSeenMs) return@forEach
 
-                    // Persist new watermark immediately
-                    prefs.edit().putLong(key, updatedMs).apply()
+                            // Persist new watermark immediately
+                            prefs.edit().putLong(key, updatedMs).apply()
 
-                    // Skip own messages, system messages, or messages in the currently open room while app is foreground
-                    if (room.lastSenderId.isBlank() || room.lastSenderId == uid) return@forEach
-                    if (room.lastMessageType == "system") return@forEach
-                    if (isAppInForeground && activeOpenRoomId == room.id) return@forEach
+                            // Skip own messages, system messages, or messages in the currently open room while app is foreground
+                            if (room.lastSenderId.isBlank() || room.lastSenderId == uid) return@forEach
+                            if (room.lastMessageType == "system") return@forEach
+                            if (isAppInForeground && activeOpenRoomId == room.id) return@forEach
 
-                    scope.launch {
-                        val hidePreview = lockManager.shouldHideNotificationPreview()
-                        postWhatsAppStyleNotification(
-                            room = room,
-                            currentUserId = uid,
-                            timestampMs = updatedMs,
-                            hidePreview = hidePreview,
-                        )
+                            val hidePreview = lockManager.shouldHideNotificationPreview()
+                            postWhatsAppStyleNotification(
+                                room = room,
+                                currentUserId = uid,
+                                timestampMs = updatedMs,
+                                hidePreview = hidePreview,
+                            )
+                        }
                     }
                 }
             }

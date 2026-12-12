@@ -297,6 +297,7 @@ class MainViewModel @Inject constructor(
     private var artistJob: Job? = null
     private var moodJob: Job? = null
     private var similarTracksJob: Job? = null
+    private var lyricsJob: Job? = null
     private var spotifyImportJob: Job? = null
     private var youtubeImportJob: Job? = null
 
@@ -318,40 +319,44 @@ class MainViewModel @Inject constructor(
 
     private fun observeActiveLyricForWidget() {
         viewModelScope.launch {
-            combine(playbackState, lyricsState) { pb, lyr ->
-                when (lyr) {
-                    is LyricsState.Synced -> {
-                        val idx = LrcParser.findActiveLineIndex(lyr.lines, pb.positionMs)
-                        lyr.lines.getOrNull(idx)?.text
+            runCatching {
+                combine(playbackState, lyricsState) { pb, lyr ->
+                    when (lyr) {
+                        is LyricsState.Synced -> {
+                            val idx = LrcParser.findActiveLineIndex(lyr.lines, pb.positionMs)
+                            lyr.lines.getOrNull(idx)?.text
+                        }
+                        is LyricsState.Plain -> lyr.text.lineSequence().firstOrNull { it.isNotBlank() }
+                        else -> null
                     }
-                    is LyricsState.Plain -> lyr.text.lineSequence().firstOrNull { it.isNotBlank() }
-                    else -> null
+                }.collect { activeLine ->
+                    widgetUpdater.updateActiveLyric(activeLine)
                 }
-            }.collect { activeLine ->
-                widgetUpdater.updateActiveLyric(activeLine)
             }
         }
     }
 
     private fun observeRecentHistoryForSuggestions() {
         viewModelScope.launch {
-            repository.observeHistory()
-                .distinctUntilChangedBy { history -> history.firstOrNull { !it.isLocal }?.id }
-                .collect { history ->
-                    val seed = history.firstOrNull { !it.isLocal }
-                    if (seed == null) {
-                        _homeState.update {
-                            it.copy(
-                                similarSeedTrack = null,
-                                similarTracks = emptyList(),
-                                isSimilarLoading = false,
-                            )
+            runCatching {
+                repository.observeHistory()
+                    .distinctUntilChangedBy { history -> history.firstOrNull { !it.isLocal }?.id }
+                    .collect { history ->
+                        val seed = history.firstOrNull { !it.isLocal }
+                        if (seed == null) {
+                            _homeState.update {
+                                it.copy(
+                                    similarSeedTrack = null,
+                                    similarTracks = emptyList(),
+                                    isSimilarLoading = false,
+                                )
+                            }
+                        } else {
+                            loadSimilarSuggestionsFor(seed)
+                            scheduleAutoDriveBackupCheckIfDue()
                         }
-                    } else {
-                        loadSimilarSuggestionsFor(seed)
-                        scheduleAutoDriveBackupCheckIfDue()
                     }
-                }
+            }
         }
     }
 
@@ -390,31 +395,35 @@ class MainViewModel @Inject constructor(
 
     private fun observeAudioPreferences() {
         viewModelScope.launch {
-            preferencesRepository.preferences.collect { prefs ->
-                repository.applyAudioQuality(prefs.audioQuality)
+            runCatching {
+                preferencesRepository.preferences.collect { prefs ->
+                    repository.applyAudioQuality(prefs.audioQuality)
+                }
             }
         }
     }
 
     private fun checkUpdatesOnStartup() {
         viewModelScope.launch {
-            delay(1_600L)
-            val prefs = preferencesRepository.preferences.first()
-            val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
-            if (effectiveFeed.isNotBlank()) {
-                var result = appUpdateChecker.checkForUpdate(effectiveFeed)
-                if (result is UpdateCheckResult.Error) {
-                    delay(5_000L)
-                    result = appUpdateChecker.checkForUpdate(effectiveFeed)
-                }
-                if (_updateState.value !is UpdateCheckResult.Available || result is UpdateCheckResult.Available) {
-                    _updateState.value = result
-                }
-                if (result is UpdateCheckResult.Available) {
-                    val key = "${result.info.latestVersionCode}:${result.info.latestVersionName}"
-                    if (key != lastPromptedReleaseKey) {
-                        lastPromptedReleaseKey = key
-                        _showUpdateDialog.value = true
+            runCatching {
+                delay(1_600L)
+                val prefs = preferencesRepository.preferences.first()
+                val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
+                if (effectiveFeed.isNotBlank()) {
+                    var result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                    if (result is UpdateCheckResult.Error) {
+                        delay(5_000L)
+                        result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                    }
+                    if (_updateState.value !is UpdateCheckResult.Available || result is UpdateCheckResult.Available) {
+                        _updateState.value = result
+                    }
+                    if (result is UpdateCheckResult.Available) {
+                        val key = "${result.info.latestVersionCode}:${result.info.latestVersionName}"
+                        if (key != lastPromptedReleaseKey) {
+                            lastPromptedReleaseKey = key
+                            _showUpdateDialog.value = true
+                        }
                     }
                 }
             }
@@ -1246,9 +1255,11 @@ class MainViewModel @Inject constructor(
 
     // Lyrics
     fun fetchLyrics(track: Track) {
-        viewModelScope.launch {
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
             _lyricsState.value = LyricsState.Loading
-            _lyricsState.value = repository.getLyrics(track)
+            _lyricsState.value = runCatching { repository.getLyrics(track) }
+                .getOrElse { LyricsState.NotFound("Couldn't load lyrics right now.") }
         }
     }
 
@@ -1400,37 +1411,41 @@ class MainViewModel @Inject constructor(
     }
 
     private suspend fun runInitialReinstallRestoreAndAutoBackup(uid: String) {
-        val config = musicDriveBackupManager.getConfig(uid)
+        runCatching {
+            val config = musicDriveBackupManager.getConfig(uid)
 
-        // 1. Auto-connect Google Cloud Backup & inspect remote snapshot on sign-in / reinstall
-        val auth = musicDriveBackupManager.requestDriveAuthorization()
-        if (auth is DriveAuthOutcome.Authorized) {
-            val inspect = musicDriveBackupManager.inspectRemoteBackup(auth.accessToken, uid)
-            val remote = inspect.getOrNull()
-            if (remote != null) {
-                _musicDriveBackupState.update { it.copy(remoteBackup = remote) }
-            }
-
-            if (!config.hasCompletedInitialRestoreCheck) {
-                val isLocalEmpty = repository.isLocalHistoryAndLibraryEmpty()
-                if (isLocalEmpty && remote != null) {
-                    _musicDriveBackupState.update {
-                        it.copy(
-                            isBusy = true,
-                            isAutoRestoring = true,
-                            remoteBackup = remote,
-                            statusMessage = "Restoring your history & library from Google Cloud…",
-                            errorMessage = null,
-                        )
-                    }
-                    performRestoreWithToken(auth.accessToken, uid, isAutoReinstallRestore = true)
+            // 1. Auto-connect Google Cloud Backup & inspect remote snapshot on sign-in / reinstall
+            val auth = musicDriveBackupManager.requestDriveAuthorization()
+            if (auth is DriveAuthOutcome.Authorized) {
+                val inspect = musicDriveBackupManager.inspectRemoteBackup(auth.accessToken, uid)
+                val remote = inspect.getOrNull()
+                if (remote != null) {
+                    _musicDriveBackupState.update { it.copy(remoteBackup = remote) }
                 }
-                musicDriveBackupManager.markInitialRestoreChecked(uid)
-            }
-        }
 
-        // 2. Scheduled WhatsApp-style auto-backup check
-        maybeRunScheduledAutoBackup(explicitUid = uid)
+                if (!config.hasCompletedInitialRestoreCheck) {
+                    val isLocalEmpty = repository.isLocalHistoryAndLibraryEmpty()
+                    if (isLocalEmpty && remote != null) {
+                        _musicDriveBackupState.update {
+                            it.copy(
+                                isBusy = true,
+                                isAutoRestoring = true,
+                                remoteBackup = remote,
+                                statusMessage = "Restoring your history & library from Google Cloud…",
+                                errorMessage = null,
+                            )
+                        }
+                        performRestoreWithToken(auth.accessToken, uid, isAutoReinstallRestore = true)
+                    }
+                    musicDriveBackupManager.markInitialRestoreChecked(uid)
+                }
+            }
+
+            // 2. Scheduled WhatsApp-style auto-backup check
+            maybeRunScheduledAutoBackup(explicitUid = uid)
+        }.onFailure {
+            _musicDriveBackupState.update { it.copy(isBusy = false, isAutoRestoring = false) }
+        }
     }
 
     fun scheduleAutoDriveBackupCheckIfDue() {
@@ -1448,48 +1463,52 @@ class MainViewModel @Inject constructor(
         val uid = explicitUid ?: _musicDriveBackupState.value.boundUserId ?: return
         if (_musicDriveBackupState.value.isBusy) return
         viewModelScope.launch {
-            val cfg = musicDriveBackupManager.getConfig(uid)
-            if (!musicDriveBackupManager.isEligibleForAutoBackupNow(cfg)) return@launch
+            runCatching {
+                val cfg = musicDriveBackupManager.getConfig(uid)
+                if (!musicDriveBackupManager.isEligibleForAutoBackupNow(cfg)) return@launch
 
-            val payload = repository.exportMusicBackupPayload(
-                includeSearchHistory = cfg.includeSearchHistory,
-                includePlaylistsAndFavorites = cfg.includePlaylistsAndFavorites,
-            )
-            if (!payload.hasAnyData()) return@launch
+                val payload = repository.exportMusicBackupPayload(
+                    includeSearchHistory = cfg.includeSearchHistory,
+                    includePlaylistsAndFavorites = cfg.includePlaylistsAndFavorites,
+                )
+                if (!payload.hasAnyData()) return@launch
 
-            when (val auth = musicDriveBackupManager.requestDriveAuthorization()) {
-                is DriveAuthOutcome.Authorized -> {
-                    _musicDriveBackupState.update {
-                        it.copy(
-                            isBusy = true,
-                            statusMessage = "Auto-backing up history to Google Cloud…",
-                            errorMessage = null,
+                when (val auth = musicDriveBackupManager.requestDriveAuthorization()) {
+                    is DriveAuthOutcome.Authorized -> {
+                        _musicDriveBackupState.update {
+                            it.copy(
+                                isBusy = true,
+                                statusMessage = "Auto-backing up history to Google Cloud…",
+                                errorMessage = null,
+                            )
+                        }
+                        val uploadResult = musicDriveBackupManager.uploadMusicBackup(
+                            accessToken = auth.accessToken,
+                            ownerUid = uid,
+                            payload = payload,
+                        )
+                        uploadResult.fold(
+                            onSuccess = { info ->
+                                _musicDriveBackupState.update {
+                                    it.copy(
+                                        isBusy = false,
+                                        remoteBackup = info,
+                                        statusMessage = "Auto-backed up to Google Cloud (${formatDriveBackupBytes(info.sizeBytes)})",
+                                        errorMessage = null,
+                                    )
+                                }
+                            },
+                            onFailure = {
+                                _musicDriveBackupState.update {
+                                    it.copy(isBusy = false, statusMessage = null)
+                                }
+                            },
                         )
                     }
-                    val uploadResult = musicDriveBackupManager.uploadMusicBackup(
-                        accessToken = auth.accessToken,
-                        ownerUid = uid,
-                        payload = payload,
-                    )
-                    uploadResult.fold(
-                        onSuccess = { info ->
-                            _musicDriveBackupState.update {
-                                it.copy(
-                                    isBusy = false,
-                                    remoteBackup = info,
-                                    statusMessage = "Auto-backed up to Google Cloud (${formatDriveBackupBytes(info.sizeBytes)})",
-                                    errorMessage = null,
-                                )
-                            }
-                        },
-                        onFailure = {
-                            _musicDriveBackupState.update {
-                                it.copy(isBusy = false, statusMessage = null)
-                            }
-                        },
-                    )
+                    else -> Unit
                 }
-                else -> Unit
+            }.onFailure {
+                _musicDriveBackupState.update { it.copy(isBusy = false, statusMessage = null) }
             }
         }
     }

@@ -13,7 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.widget.RemoteViews
 import androidx.core.graphics.drawable.toBitmap
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.MainActivity
@@ -21,6 +21,7 @@ import com.example.R
 import com.example.domain.model.Track
 import com.example.security.SecureStorageFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +37,8 @@ import javax.inject.Singleton
 class JHMusicWidgetUpdater @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val prefs by lazy {
         SecureStorageFactory.createEncryptedPrefs(context, PREFS_NAME)
     }
@@ -80,50 +82,63 @@ class JHMusicWidgetUpdater @Inject constructor(
             lastLyricLine = null
         }
 
-        prefs.edit()
-            .putString(KEY_TITLE, title)
-            .putString(KEY_ARTIST, artist)
-            .putString(KEY_THUMB, thumbUrl)
-            .putBoolean(KEY_IS_PLAYING, isPlaying)
-            .apply {
-                if (trackChanged) remove(KEY_LYRIC)
-            }
-            .apply()
+        scope.launch {
+            runCatching {
+                prefs.edit()
+                    .putString(KEY_TITLE, title)
+                    .putString(KEY_ARTIST, artist)
+                    .putString(KEY_THUMB, thumbUrl)
+                    .putBoolean(KEY_IS_PLAYING, isPlaying)
+                    .apply {
+                        if (trackChanged) remove(KEY_LYRIC)
+                    }
+                    .apply()
 
-        pushUpdate(loadArtworkIfNeeded = trackChanged, thumbUrl = thumbUrl)
+                pushUpdateInternal(loadArtworkIfNeeded = trackChanged, thumbUrl = thumbUrl)
+            }
+        }
     }
 
     fun updateActiveLyric(lyricLine: String?) {
         val normalized = lyricLine?.trim()?.takeIf { it.isNotBlank() }
         if (normalized == lastLyricLine) return
         lastLyricLine = normalized
-        prefs.edit().putString(KEY_LYRIC, normalized).apply()
-        pushUpdate(loadArtworkIfNeeded = false, thumbUrl = cachedArtworkUrl)
+        scope.launch {
+            runCatching {
+                prefs.edit().putString(KEY_LYRIC, normalized).apply()
+                pushUpdateInternal(loadArtworkIfNeeded = false, thumbUrl = cachedArtworkUrl)
+            }
+        }
     }
 
     fun refreshAllWidgets() {
-        val thumb = prefs.getString(KEY_THUMB, null)
-        pushUpdate(loadArtworkIfNeeded = thumb != null && cachedArtworkBitmap == null, thumbUrl = thumb)
+        scope.launch {
+            runCatching {
+                val thumb = prefs.getString(KEY_THUMB, null)
+                pushUpdateInternal(
+                    loadArtworkIfNeeded = thumb != null && cachedArtworkBitmap?.isRecycled != false,
+                    thumbUrl = thumb,
+                )
+            }
+        }
     }
 
-    private fun pushUpdate(loadArtworkIfNeeded: Boolean, thumbUrl: String?) {
-        val appWidgetManager = AppWidgetManager.getInstance(context)
+    private suspend fun pushUpdateInternal(loadArtworkIfNeeded: Boolean, thumbUrl: String?) {
+        val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
         val component = ComponentName(context, JHMusicWidgetProvider::class.java)
-        val widgetIds = appWidgetManager.getAppWidgetIds(component)
+        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
         if (widgetIds.isEmpty()) return
 
         // Immediate update with current cached bitmap/text so Play/Pause & lyrics feel instant
         applyRemoteViews(appWidgetManager, widgetIds)
 
         if (loadArtworkIfNeeded && !thumbUrl.isNullOrBlank()) {
-            scope.launch {
-                val bitmap = loadRoundedBitmap(thumbUrl)
-                cachedArtworkUrl = thumbUrl
-                cachedArtworkBitmap = bitmap
-                val latestIds = appWidgetManager.getAppWidgetIds(component)
-                if (latestIds.isNotEmpty()) {
-                    applyRemoteViews(appWidgetManager, latestIds)
-                }
+            val bitmap = loadRoundedBitmap(thumbUrl)
+            cachedArtworkUrl = thumbUrl
+            cachedArtworkBitmap = bitmap
+            val latestIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
+            if (latestIds.isNotEmpty()) {
+                applyRemoteViews(appWidgetManager, latestIds)
             }
         } else if (thumbUrl.isNullOrBlank()) {
             cachedArtworkUrl = null
@@ -161,7 +176,7 @@ class JHMusicWidgetUpdater @Inject constructor(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
             )
 
-            val art = cachedArtworkBitmap
+            val art = cachedArtworkBitmap?.takeUnless { it.isRecycled }
             if (art != null) {
                 setImageViewBitmap(R.id.widget_artwork, art)
             } else {
@@ -199,7 +214,7 @@ class JHMusicWidgetUpdater @Inject constructor(
     }
 
     private suspend fun loadRoundedBitmap(url: String): Bitmap? = runCatching {
-        val loader = ImageLoader(context)
+        val loader = context.imageLoader
         val normalizedUrl = com.example.util.ArtworkUrlNormalizer.normalize(url, maxDimension = 384) ?: url
         val request = ImageRequest.Builder(context)
             .data(normalizedUrl)

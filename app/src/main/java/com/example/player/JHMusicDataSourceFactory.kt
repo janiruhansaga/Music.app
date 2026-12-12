@@ -13,6 +13,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.example.data.remote.NewPipeStreamExtractor
 import com.example.data.remote.OkHttpNewPipeDownloader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -48,7 +49,9 @@ object JHMusicDataSourceFactory {
                     ?: throw IOException("Missing YouTube videoId in URI: $uri")
                 val resolved = try {
                     runBlocking { streamExtractor.extractBestAudioStream(videoId) }
-                } catch (e: Exception) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Throwable) {
                     streamExtractor.invalidateCache(videoId)
                     throw IOException("Failed to extract audio stream for $videoId: ${e.message}", e)
                 }
@@ -124,7 +127,9 @@ object JHMusicDataSourceFactory {
                     ?: throw IOException("Missing YouTube videoId in video URI: $uri")
                 val resolved = try {
                     runBlocking { streamExtractor.extractBestVideoStream(videoId) }
-                } catch (e: Exception) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Throwable) {
                     streamExtractor.invalidateVideoCache(videoId)
                     throw IOException("Failed to extract video stream for $videoId: ${e.message}", e)
                 }

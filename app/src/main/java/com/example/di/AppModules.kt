@@ -164,11 +164,31 @@ object PlayerModule {
         databaseProvider: DatabaseProvider,
     ): Cache {
         val cacheDir = File(context.filesDir, "jhmusic_audio_cache")
-        return SimpleCache(
-            cacheDir,
-            LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
-            databaseProvider,
-        )
+        return try {
+            SimpleCache(
+                cacheDir,
+                LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
+                databaseProvider,
+            )
+        } catch (_: Throwable) {
+            // Self-heal corrupted cache index/span files (Android "Clear Cache" does not touch filesDir)
+            runCatching { cacheDir.deleteRecursively() }
+            val fallbackDir = File(context.cacheDir, "jhmusic_audio_cache_recovered").apply { mkdirs() }
+            runCatching {
+                cacheDir.mkdirs()
+                SimpleCache(
+                    cacheDir,
+                    LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
+                    databaseProvider,
+                )
+            }.getOrElse {
+                SimpleCache(
+                    fallbackDir,
+                    LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
+                    databaseProvider,
+                )
+            }
+        }
     }
 
     @Provides

@@ -27,6 +27,7 @@ import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +40,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,7 +82,11 @@ class PlaybackController @Inject constructor(
     private val shakeToSkipDetector: ShakeToSkipDetector,
     private val widgetUpdater: JHMusicWidgetUpdater,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ ->
+        _state.update { it.copy(isBuffering = false, isLoadingAutoplay = false) }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
+    private val connectionMutex = Mutex()
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -125,7 +132,9 @@ class PlaybackController @Inject constructor(
                 if (crossfadeSeconds <= 0) {
                     crossfadeFadeInJob?.cancel()
                     isCrossfadeFadingIn = false
-                    mediaController?.volume = 1.0f
+                    runCatching {
+                        mediaController?.takeIf { it.isConnected }?.volume = 1.0f
+                    }
                 }
 
                 updateShakeDetectorState()
@@ -139,13 +148,15 @@ class PlaybackController @Inject constructor(
     }
 
     private fun updateShakeDetectorState() {
-        if (shakeToSkipEnabled && _state.value.isPlaying) {
-            shakeToSkipDetector.startListening(shakeSensitivity) {
-                scope.launch { skipNext() }
+        runCatching {
+            if (shakeToSkipEnabled && _state.value.isPlaying) {
+                shakeToSkipDetector.startListening(shakeSensitivity) {
+                    scope.launch { skipNext() }
+                }
+                shakeToSkipDetector.updateSensitivity(shakeSensitivity)
+            } else {
+                shakeToSkipDetector.stopListening()
             }
-            shakeToSkipDetector.updateSensitivity(shakeSensitivity)
-        } else {
-            shakeToSkipDetector.stopListening()
         }
     }
 
@@ -195,74 +206,68 @@ class PlaybackController @Inject constructor(
 
     private fun connectToService() {
         scope.launch {
-            runCatching {
-                val token = SessionToken(
-                    context,
-                    ComponentName(context, JHMusicPlaybackService::class.java),
-                )
-                val controller = MediaController.Builder(context, token).buildAsync().await()
-                mediaController = controller
-                controller.addListener(playerListener)
-                syncStateFromController(controller)
-            }
+            val controller = ensureConnected() ?: return@launch
+            syncStateFromController(controller)
         }
     }
 
     private fun startProgressTicker() {
         scope.launch {
             while (isActive) {
-                val controller = mediaController
-                if (controller != null && (controller.isPlaying || controller.playbackState == Player.STATE_BUFFERING)) {
-                    val pos = controller.currentPosition.coerceAtLeast(0L)
-                    val currentTrack = _state.value.currentTrack
-                    val dur = controller.duration.takeIf { it > 0L }
-                        ?: currentTrack?.durationMs
-                        ?: 0L
-                    _state.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            isPlaying = controller.isPlaying,
-                            isBuffering = controller.playbackState == Player.STATE_BUFFERING,
-                        )
-                    }
-
-                    // Track real listening duration for JH Wrapped
-                    if (controller.isPlaying && currentTrack != null) {
-                        if (activeListeningTrack?.id != currentTrack.id) {
-                            flushListeningSession()
-                            activeListeningTrack = currentTrack
+                runCatching {
+                    val controller = mediaController?.takeIf { it.isConnected }
+                    if (controller != null && (controller.isPlaying || controller.playbackState == Player.STATE_BUFFERING)) {
+                        val pos = controller.currentPosition.coerceAtLeast(0L)
+                        val currentTrack = _state.value.currentTrack
+                        val dur = controller.duration.takeIf { it > 0L }
+                            ?: currentTrack?.durationMs
+                            ?: 0L
+                        _state.update {
+                            it.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                isPlaying = controller.isPlaying,
+                                isBuffering = controller.playbackState == Player.STATE_BUFFERING,
+                            )
                         }
-                        activeListeningAccumulatedMs += 250L
-                        if (activeListeningAccumulatedMs >= 15_000L) {
-                            flushListeningSession(minThresholdMs = 5_000L)
-                        }
-                    }
 
-                    // Smooth DJ-style Crossfade ramp-out near track end
-                    val cfMs = crossfadeSeconds * 1_000L
-                    if (controller.isPlaying &&
-                        cfMs > 0L &&
-                        dur > (cfMs * 2L + 2_000L) &&
-                        controller.hasNextMediaItem() &&
-                        controller.repeatMode != Player.REPEAT_MODE_ONE
-                    ) {
-                        val remainingMs = (dur - pos).coerceAtLeast(0L)
-                        if (remainingMs in 1L..cfMs) {
-                            crossfadeFadeInJob?.cancel()
-                            isCrossfadeFadingIn = false
-                            val frac = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1.0f)
-                            controller.volume = frac
-                            if (remainingMs <= 350L && crossfadeAdvancedForTrackId != currentTrack?.id) {
-                                crossfadeAdvancedForTrackId = currentTrack?.id
-                                controller.seekToNextMediaItem()
-                                startCrossfadeFadeIn(controller)
+                        // Track real listening duration for JH Wrapped
+                        if (controller.isPlaying && currentTrack != null) {
+                            if (activeListeningTrack?.id != currentTrack.id) {
+                                flushListeningSession()
+                                activeListeningTrack = currentTrack
                             }
-                        } else if (!isCrossfadeFadingIn && controller.volume < 0.99f) {
+                            activeListeningAccumulatedMs += 250L
+                            if (activeListeningAccumulatedMs >= 15_000L) {
+                                flushListeningSession(minThresholdMs = 5_000L)
+                            }
+                        }
+
+                        // Smooth DJ-style Crossfade ramp-out near track end
+                        val cfMs = crossfadeSeconds * 1_000L
+                        if (controller.isPlaying &&
+                            cfMs > 0L &&
+                            dur > (cfMs * 2L + 2_000L) &&
+                            controller.hasNextMediaItem() &&
+                            controller.repeatMode != Player.REPEAT_MODE_ONE
+                        ) {
+                            val remainingMs = (dur - pos).coerceAtLeast(0L)
+                            if (remainingMs in 1L..cfMs) {
+                                crossfadeFadeInJob?.cancel()
+                                isCrossfadeFadingIn = false
+                                val frac = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1.0f)
+                                controller.volume = frac
+                                if (remainingMs <= 350L && crossfadeAdvancedForTrackId != currentTrack?.id) {
+                                    crossfadeAdvancedForTrackId = currentTrack?.id
+                                    controller.seekToNextMediaItem()
+                                    startCrossfadeFadeIn(controller)
+                                }
+                            } else if (!isCrossfadeFadingIn && controller.volume < 0.99f) {
+                                controller.volume = 1.0f
+                            }
+                        } else if (cfMs <= 0L && controller.volume < 0.99f) {
                             controller.volume = 1.0f
                         }
-                    } else if (cfMs <= 0L && controller.volume < 0.99f) {
-                        controller.volume = 1.0f
                     }
                 }
                 delay(250L)
@@ -359,37 +364,39 @@ class PlaybackController @Inject constructor(
     }
 
     private fun syncStateFromController(player: Player) {
-        val queue = buildList {
-            for (i in 0 until player.mediaItemCount) {
-                player.getMediaItemAt(i).toTrackOrNull()?.let { add(it) }
+        runCatching {
+            val queue = buildList {
+                for (i in 0 until player.mediaItemCount) {
+                    player.getMediaItemAt(i).toTrackOrNull()?.let { add(it) }
+                }
             }
-        }
-        val currentIndex = player.currentMediaItemIndex.takeIf { it in queue.indices } ?: -1
-        val currentTrack = queue.getOrNull(currentIndex)
-        val duration = player.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
+            val currentIndex = player.currentMediaItemIndex.takeIf { it in queue.indices } ?: -1
+            val currentTrack = queue.getOrNull(currentIndex)
+            val duration = player.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
 
-        if (!player.isPlaying) {
-            flushListeningSession()
-        }
+            if (!player.isPlaying) {
+                flushListeningSession()
+            }
 
-        _state.update { prev ->
-            prev.copy(
-                currentTrack = currentTrack,
-                queue = queue,
-                currentIndex = currentIndex,
-                isPlaying = player.isPlaying,
-                isBuffering = player.playbackState == Player.STATE_BUFFERING,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
-                durationMs = duration,
-                shuffleEnabled = player.shuffleModeEnabled,
-                repeatMode = player.repeatMode,
-                playbackSpeed = player.playbackParameters.speed,
-                errorMessage = if (player.playbackState == Player.STATE_READY) null else prev.errorMessage,
-            )
-        }
+            _state.update { prev ->
+                prev.copy(
+                    currentTrack = currentTrack,
+                    queue = queue,
+                    currentIndex = currentIndex,
+                    isPlaying = player.isPlaying,
+                    isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                    positionMs = player.currentPosition.coerceAtLeast(0L),
+                    durationMs = duration,
+                    shuffleEnabled = player.shuffleModeEnabled,
+                    repeatMode = player.repeatMode,
+                    playbackSpeed = player.playbackParameters.speed,
+                    errorMessage = if (player.playbackState == Player.STATE_READY) null else prev.errorMessage,
+                )
+            }
 
-        updateShakeDetectorState()
-        widgetUpdater.updatePlayback(currentTrack, player.isPlaying)
+            updateShakeDetectorState()
+            widgetUpdater.updatePlayback(currentTrack, player.isPlaying)
+        }
     }
 
     fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {
@@ -420,20 +427,40 @@ class PlaybackController @Inject constructor(
         lastAutoplaySeedId = null
         lastAutoRetriedTrackId = null
         autoRetryCountForTrack = 0
-        tracks.getOrNull(startIndex)?.takeIf { !it.isLocal }?.let {
+        // Cap the active queue window sent across Android Binder IPC to prevent TransactionTooLargeException
+        val clampedInputIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        val windowStart = if (tracks.size > MAX_ACTIVE_QUEUE_SIZE) {
+            (clampedInputIdx - 10).coerceIn(0, tracks.size - MAX_ACTIVE_QUEUE_SIZE)
+        } else {
+            0
+        }
+        val windowEnd = (windowStart + MAX_ACTIVE_QUEUE_SIZE).coerceAtMost(tracks.size)
+        val boundedTracks = tracks.subList(windowStart, windowEnd)
+        val boundedStartIndex = (clampedInputIdx - windowStart).coerceIn(0, boundedTracks.lastIndex)
+
+        boundedTracks.getOrNull(boundedStartIndex)?.takeIf { !it.isLocal }?.let {
             streamExtractor.clearFailedSources(it.id)
         }
         scope.launch {
-            val controller = ensureConnected() ?: return@launch
-            val items = tracks.map { it.toMediaItem() }
-            val safeIndex = startIndex.coerceIn(0, items.lastIndex)
-            _state.update { it.copy(errorMessage = null, isBuffering = true) }
-            controller.setMediaItems(items, safeIndex, 0L)
-            controller.prepare()
-            controller.play()
-            recordPlayHistory(tracks[safeIndex])
-            syncStateFromController(controller)
-            maybeAppendAutoplayTracks()
+            runCatching {
+                val controller = ensureConnected() ?: return@launch
+                val items = boundedTracks.map { it.toMediaItem() }
+                val safeIndex = boundedStartIndex.coerceIn(0, items.lastIndex)
+                _state.update { it.copy(errorMessage = null, isBuffering = true) }
+                controller.setMediaItems(items, safeIndex, 0L)
+                controller.prepare()
+                controller.play()
+                recordPlayHistory(boundedTracks[safeIndex])
+                syncStateFromController(controller)
+                maybeAppendAutoplayTracks()
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        errorMessage = err.message ?: "Unable to start playback. Tap to retry.",
+                    )
+                }
+            }
         }
     }
 
@@ -698,12 +725,19 @@ class PlaybackController @Inject constructor(
                 ).take(10)
 
                 if (freshTracks.isNotEmpty()) {
-                    val beforeCount = controller.mediaItemCount
-                    controller.addMediaItems(freshTracks.map { it.toMediaItem() })
-                    syncStateFromController(controller)
-                    if (forceAutoSkip && beforeCount < controller.mediaItemCount) {
-                        controller.seekToDefaultPosition(beforeCount)
-                        controller.play()
+                    val activeController = mediaController?.takeIf { it.isConnected } ?: return@runCatching
+                    // Trim old played items behind currentIndex so long Autoplay sessions never overflow Binder IPC
+                    val liveCurrentIdx = activeController.currentMediaItemIndex
+                    if (liveCurrentIdx > MAX_PLAYED_HISTORY_IN_QUEUE) {
+                        val trimCount = liveCurrentIdx - MAX_PLAYED_HISTORY_IN_QUEUE
+                        runCatching { activeController.removeMediaItems(0, trimCount) }
+                    }
+                    val beforeCount = activeController.mediaItemCount
+                    activeController.addMediaItems(freshTracks.map { it.toMediaItem() })
+                    syncStateFromController(activeController)
+                    if (forceAutoSkip && beforeCount < activeController.mediaItemCount) {
+                        activeController.seekToDefaultPosition(beforeCount)
+                        activeController.play()
                     }
                 }
             }
@@ -715,9 +749,17 @@ class PlaybackController @Inject constructor(
         _state.update { it.copy(errorMessage = null) }
     }
 
-    private suspend fun ensureConnected(): MediaController? {
-        mediaController?.let { return it }
-        return runCatching {
+    private suspend fun ensureConnected(): MediaController? = connectionMutex.withLock {
+        val existing = mediaController
+        if (existing != null && existing.isConnected) {
+            return@withLock existing
+        }
+        if (existing != null) {
+            runCatching { existing.removeListener(playerListener) }
+            runCatching { existing.release() }
+            mediaController = null
+        }
+        return@withLock runCatching {
             val token = SessionToken(
                 context,
                 ComponentName(context, JHMusicPlaybackService::class.java),
@@ -743,8 +785,7 @@ class PlaybackController @Inject constructor(
                 if (existing == null) {
                     songDao.insertIgnore(SongEntity.fromDomain(track))
                 }
-                historyDao.deleteEntriesForSong(track.id)
-                historyDao.insertHistory(PlayHistoryEntity(songId = track.id))
+                historyDao.replaceSongHistory(track.id)
             }
         }
     }
@@ -798,5 +839,7 @@ class PlaybackController @Inject constructor(
         private const val EXTRA_LOCAL_URI = "jhmusic_local_uri"
         private const val EXTRA_THUMBNAIL = "jhmusic_thumbnail"
         private const val MAX_SESSION_DEDUP_HISTORY = 60
+        private const val MAX_ACTIVE_QUEUE_SIZE = 50
+        private const val MAX_PLAYED_HISTORY_IN_QUEUE = 15
     }
 }

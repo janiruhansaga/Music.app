@@ -108,8 +108,10 @@ class AudioBeatAnalyzer @Inject constructor() {
             val remaining = inputBuffer.remaining()
             if (remaining <= 0) return
 
-            // Analyze a read-only duplicate so the audio stream itself passes through untouched
-            analyzeBuffer(inputBuffer.duplicate())
+            // Analyze a read-only duplicate preserving exact ByteOrder (duplicate() resets to BIG_ENDIAN!)
+            runCatching {
+                analyzeBuffer(inputBuffer.duplicate().order(inputBuffer.order()))
+            }
 
             val output = replaceOutputBuffer(remaining)
             output.put(inputBuffer)
@@ -134,9 +136,19 @@ class AudioBeatAnalyzer @Inject constructor() {
             smoothHigh = 0f
             smoothEnergy = 0f
             beatPulse = 0f
+            avgBass = 0.05f
+            runningBassPeak = 0.18f
+            runningMidPeak = 0.16f
+            runningHighPeak = 0.10f
+            runningEnergyPeak = 0.22f
             windowPos = 0
+            monoWindow.fill(0f)
             smoothBands.fill(0f)
+            bandPeaks.fill(0.12f)
         }
+
+        private fun sanitizeUnit(value: Float): Float =
+            if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
 
         private fun recomputeGoertzelCoefficients() {
             val sr = sampleRate.toDouble()
@@ -151,6 +163,7 @@ class AudioBeatAnalyzer @Inject constructor() {
         private fun analyzeBuffer(buf: ByteBuffer) {
             val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
             val frameBytes = bytesPerSample * channelCount
+            if (frameBytes <= 0) return
             val totalFrames = buf.remaining() / frameBytes
             if (totalFrames <= 0) return
 
@@ -180,15 +193,24 @@ class AudioBeatAnalyzer @Inject constructor() {
                 } else {
                     for (ch in 0 until channelCount) {
                         val idx = frameOffset + ch * 4
-                        mono += buf.getFloat(idx)
+                        val rawSample = buf.getFloat(idx)
+                        if (rawSample.isFinite()) {
+                            mono += rawSample.coerceIn(-2f, 2f)
+                        }
                     }
                 }
-                mono /= channelCount
+                mono = (mono / channelCount).let { if (it.isFinite()) it.coerceIn(-2f, 2f) else 0f }
 
                 // 2-pole cascaded LPF isolates punchy kick & sub-bass
                 lp1 += bassAlpha * (mono - lp1)
                 lp2 += bassAlpha * (lp1 - lp2)
                 midLp += midAlpha * (mono - midLp)
+
+                if (!lp1.isFinite() || !lp2.isFinite() || !midLp.isFinite()) {
+                    lp1 = 0f
+                    lp2 = 0f
+                    midLp = 0f
+                }
 
                 val bassSample = lp2
                 val midSample = midLp - lp2
@@ -204,49 +226,55 @@ class AudioBeatAnalyzer @Inject constructor() {
             }
 
             val invN = 1.0 / totalFrames
-            val rawBass = sqrt(bassSq * invN).toFloat()
-            val rawMid = sqrt(midSq * invN).toFloat()
-            val rawHigh = sqrt(highSq * invN).toFloat()
-            val rawEnergy = sqrt(totalSq * invN).toFloat()
+            val rawBass = sqrt((bassSq * invN).coerceAtLeast(0.0)).toFloat().let { if (it.isFinite()) it else 0f }
+            val rawMid = sqrt((midSq * invN).coerceAtLeast(0.0)).toFloat().let { if (it.isFinite()) it else 0f }
+            val rawHigh = sqrt((highSq * invN).coerceAtLeast(0.0)).toFloat().let { if (it.isFinite()) it else 0f }
+            val rawEnergy = sqrt((totalSq * invN).coerceAtLeast(0.0)).toFloat().let { if (it.isFinite()) it else 0f }
 
             // Adaptive peak tracking so both soft acoustic & booming bass tracks react vibrantly
-            runningBassPeak = maxOf(rawBass, runningBassPeak * 0.996f, 0.08f)
-            runningMidPeak = maxOf(rawMid, runningMidPeak * 0.996f, 0.07f)
-            runningHighPeak = maxOf(rawHigh, runningHighPeak * 0.996f, 0.04f)
-            runningEnergyPeak = maxOf(rawEnergy, runningEnergyPeak * 0.996f, 0.10f)
+            runningBassPeak = maxOf(rawBass, runningBassPeak * 0.996f, 0.08f).let { if (it.isFinite()) it else 0.18f }
+            runningMidPeak = maxOf(rawMid, runningMidPeak * 0.996f, 0.07f).let { if (it.isFinite()) it else 0.16f }
+            runningHighPeak = maxOf(rawHigh, runningHighPeak * 0.996f, 0.04f).let { if (it.isFinite()) it else 0.10f }
+            runningEnergyPeak = maxOf(rawEnergy, runningEnergyPeak * 0.996f, 0.10f).let { if (it.isFinite()) it else 0.22f }
 
-            val normBass = (rawBass / runningBassPeak).coerceIn(0f, 1f)
-            val normMid = (rawMid / runningMidPeak).coerceIn(0f, 1f)
-            val normHigh = (rawHigh / runningHighPeak).coerceIn(0f, 1f)
-            val normEnergy = (rawEnergy / runningEnergyPeak).coerceIn(0f, 1f)
+            val normBass = sanitizeUnit(rawBass / runningBassPeak)
+            val normMid = sanitizeUnit(rawMid / runningMidPeak)
+            val normHigh = sanitizeUnit(rawHigh / runningHighPeak)
+            val normEnergy = sanitizeUnit(rawEnergy / runningEnergyPeak)
 
             // Fast attack, smooth release envelopes
-            smoothBass = if (normBass > smoothBass) {
-                smoothBass * 0.25f + normBass * 0.75f
-            } else {
-                smoothBass * 0.78f + normBass * 0.22f
-            }
-            smoothMid = if (normMid > smoothMid) {
-                smoothMid * 0.30f + normMid * 0.70f
-            } else {
-                smoothMid * 0.80f + normMid * 0.20f
-            }
-            smoothHigh = if (normHigh > smoothHigh) {
-                smoothHigh * 0.30f + normHigh * 0.70f
-            } else {
-                smoothHigh * 0.76f + normHigh * 0.24f
-            }
-            smoothEnergy = smoothEnergy * 0.60f + normEnergy * 0.40f
+            smoothBass = sanitizeUnit(
+                if (normBass > smoothBass) {
+                    smoothBass * 0.25f + normBass * 0.75f
+                } else {
+                    smoothBass * 0.78f + normBass * 0.22f
+                },
+            )
+            smoothMid = sanitizeUnit(
+                if (normMid > smoothMid) {
+                    smoothMid * 0.30f + normMid * 0.70f
+                } else {
+                    smoothMid * 0.80f + normMid * 0.20f
+                },
+            )
+            smoothHigh = sanitizeUnit(
+                if (normHigh > smoothHigh) {
+                    smoothHigh * 0.30f + normHigh * 0.70f
+                } else {
+                    smoothHigh * 0.76f + normHigh * 0.24f
+                },
+            )
+            smoothEnergy = sanitizeUnit(smoothEnergy * 0.60f + normEnergy * 0.40f)
 
             // Kick/beat onset detection
-            avgBass = avgBass * 0.90f + rawBass * 0.10f
+            avgBass = (avgBass * 0.90f + rawBass * 0.10f).let { if (it.isFinite()) it.coerceAtLeast(0f) else 0.05f }
             val onsetRatio = if (avgBass > 0.005f) rawBass / avgBass else 0f
-            if (onsetRatio > 1.22f && normBass > 0.32f) {
-                val hit = ((onsetRatio - 1.15f) * 1.35f).coerceIn(0.35f, 1f)
+            if (onsetRatio.isFinite() && onsetRatio > 1.22f && normBass > 0.32f) {
+                val hit = sanitizeUnit((onsetRatio - 1.15f) * 1.35f).coerceIn(0.35f, 1f)
                 beatPulse = maxOf(beatPulse, hit)
             } else {
                 beatPulse *= 0.80f
-                if (beatPulse < 0.02f) beatPulse = 0f
+                if (!beatPulse.isFinite() || beatPulse < 0.02f) beatPulse = 0f
             }
 
             // Throttle UI state emission to ~50fps (~20ms)
@@ -270,16 +298,18 @@ class AudioBeatAnalyzer @Inject constructor() {
                     idx++
                     if (idx == windowSize) idx = 0
                 }
-                val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0f)
-                val mag = sqrt(power) / (windowSize * 0.45f)
-                bandPeaks[b] = maxOf(mag, bandPeaks[b] * 0.994f, 0.05f)
-                val normalized = (mag / bandPeaks[b]).coerceIn(0f, 1f)
-                val prev = smoothBands[b]
-                val next = if (normalized > prev) {
-                    prev * 0.25f + normalized * 0.75f
-                } else {
-                    prev * 0.72f + normalized * 0.28f
-                }
+                val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).let { if (it.isFinite() && it > 0f) it else 0f }
+                val mag = (sqrt(power) / (windowSize * 0.45f)).let { if (it.isFinite()) it else 0f }
+                bandPeaks[b] = maxOf(mag, bandPeaks[b] * 0.994f, 0.05f).let { if (it.isFinite()) it else 0.12f }
+                val normalized = sanitizeUnit(mag / bandPeaks[b])
+                val prev = sanitizeUnit(smoothBands[b])
+                val next = sanitizeUnit(
+                    if (normalized > prev) {
+                        prev * 0.25f + normalized * 0.75f
+                    } else {
+                        prev * 0.72f + normalized * 0.28f
+                    },
+                )
                 smoothBands[b] = next
                 bandList.add(next)
             }
@@ -289,7 +319,7 @@ class AudioBeatAnalyzer @Inject constructor() {
                 midLevel = smoothMid,
                 highLevel = smoothHigh,
                 energyLevel = smoothEnergy,
-                beatPulse = beatPulse,
+                beatPulse = sanitizeUnit(beatPulse),
                 bands = bandList,
             )
         }

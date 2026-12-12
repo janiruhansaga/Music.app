@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 29,
-  "latestVersionName": "1.6.9",
-  "releaseNotes": "JH Music v1.6.9 — Fixed Cloud Backup connection (no more Google Drive Access Blocked error!), instant Google Cloud Auto-Backup & automatic reinstall restore for listening history, search history, favorites, playlists & chats, plus YouTube-style Song | Video mode and Smart Autoplay.",
+  "latestVersionCode": 30,
+  "latestVersionName": "1.7.0",
+  "releaseNotes": "JH Music v1.7.0 — Major Stability & Crash Fix Update: Fixed app closing during continuous listening and on song tap, resolved audio visualizer/DSP crashes, fixed widget memory leak, added Autoplay queue memory protection, and automatic audio cache self-healing.",
   "downloadUrl": "https://github.com/janiruhansaga/Music.app/releases/latest"
 }

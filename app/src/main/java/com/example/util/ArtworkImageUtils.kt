@@ -84,11 +84,11 @@ object SmartArtworkTrimTransformation : Transformation {
 
     override val cacheKey: String = "jh_smart_artwork_trim_v1"
 
-    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap = runCatching {
         val w = input.width
         val h = input.height
-        if (w < 64 || h < 64 || input.config == Bitmap.Config.HARDWARE) {
-            return input
+        if (w < 64 || h < 64 || input.isRecycled || input.config == Bitmap.Config.HARDWARE) {
+            return@runCatching input
         }
 
         // 1. Detect symmetric horizontal black bars (top & bottom)
@@ -148,11 +148,11 @@ object SmartArtworkTrimTransformation : Transformation {
         val outW = (cropRight - cropLeft).coerceAtLeast(1)
         val outH = (cropBottom - cropTop).coerceAtLeast(1)
         if (cropLeft == 0 && cropTop == 0 && outW == w && outH == h) {
-            return input
+            return@runCatching input
         }
 
-        return Bitmap.createBitmap(input, cropLeft, cropTop, outW, outH)
-    }
+        Bitmap.createBitmap(input, cropLeft, cropTop, outW, outH)
+    }.getOrDefault(input)
 
     private fun scanDarkHorizontalEdge(
         bitmap: Bitmap,

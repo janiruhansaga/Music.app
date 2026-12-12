@@ -195,12 +195,17 @@ fun NowPlayingSheet(
         if (uri != null) onImportLocalLrc(uri)
     }
 
-    val backdropBass = if (playbackState.isPlaying) beatState.bassLevel else 0f
+    val backdropBass = if (playbackState.isPlaying && beatState.bassLevel.isFinite()) {
+        beatState.bassLevel.coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
+                if (size.width <= 0f || size.height <= 0f) return@drawBehind
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -210,6 +215,7 @@ fun NowPlayingSheet(
                         ),
                     ),
                 )
+                val glowRadius = (size.width * (0.84f + backdropBass * 0.18f)).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -218,7 +224,7 @@ fun NowPlayingSheet(
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.24f),
-                        radius = size.width * (0.84f + backdropBass * 0.18f),
+                        radius = glowRadius,
                     ),
                 )
             }

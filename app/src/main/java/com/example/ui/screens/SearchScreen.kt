@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -406,10 +407,10 @@ fun SearchScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
-                            items(
+                            itemsIndexed(
                                 items = searchState.suggestions.take(5),
-                                key = { "sug_$it" },
-                            ) { suggestion ->
+                                key = { idx, sug -> "sug_${idx}_$sug" },
+                            ) { _, suggestion ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -470,10 +471,10 @@ fun SearchScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
-                            items(
+                            itemsIndexed(
                                 items = searchState.artists,
-                                key = { "artist_${it.browseId.ifBlank { it.name }}" },
-                            ) { artist ->
+                                key = { idx, artist -> "artist_${idx}_${artist.browseId.ifBlank { artist.name }}" },
+                            ) { _, artist ->
                                 ArtistRowItem(
                                     artist = artist,
                                     onClick = {
@@ -502,7 +503,10 @@ fun SearchScreen(
                             }
                         }
 
-                        items(searchState.results, key = { it.id }) { track ->
+                        itemsIndexed(
+                            items = searchState.results,
+                            key = { idx, track -> "res_${idx}_${track.id}" },
+                        ) { _, track ->
                             TrackRowItem(
                                 track = track,
                                 isPlaying = track.id == currentPlayingId,

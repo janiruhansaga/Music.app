@@ -752,7 +752,7 @@ private fun TrackListTabContent(
                 }
             }
         }
-        items(tracks, key = { it.id }) { track ->
+        itemsIndexed(tracks, key = { idx, track -> "lib_${idx}_${track.id}" }) { _, track ->
             TrackRowItem(
                 track = track,
                 isPlaying = track.id == currentPlayingId,
@@ -857,7 +857,7 @@ private fun LocalAudioTabContent(
                 )
             }
         } else {
-            items(tracks, key = { it.id }) { track ->
+            itemsIndexed(tracks, key = { idx, track -> "local_${idx}_${track.id}" }) { _, track ->
                 TrackRowItem(
                     track = track,
                     isPlaying = track.id == currentPlayingId,
@@ -1029,7 +1029,7 @@ private fun PlaylistDetailView(
                 )
             }
         } else {
-            items(tracks, key = { it.id }) { track ->
+            itemsIndexed(tracks, key = { idx, track -> "pl_${idx}_${track.id}" }) { _, track ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

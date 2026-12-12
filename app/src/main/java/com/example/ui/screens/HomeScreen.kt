@@ -637,10 +637,10 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = homeState.similarTracks.take(8),
-                    key = { "similar_${seedTrack.id}_${it.id}" },
-                ) { track ->
+                    key = { idx, track -> "similar_${seedTrack.id}_${idx}_${track.id}" },
+                ) { _, track ->
                     TrackRowItem(
                         track = track,
                         isPlaying = track.id == currentPlayingId,
@@ -718,10 +718,10 @@ fun HomeScreen(
                     }
                     if (sectionIndex == 0) {
                         // First section rendered as rich editorial track rows for instant one-tap playback
-                        items(
+                        itemsIndexed(
                             items = section.tracks.take(8),
-                            key = { "qp_${sectionIndex}_${it.id}" },
-                        ) { track ->
+                            key = { idx, track -> "qp_${sectionIndex}_${idx}_${track.id}" },
+                        ) { _, track ->
                             TrackRowItem(
                                 track = track,
                                 isPlaying = track.id == currentPlayingId,
@@ -742,10 +742,10 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(
+                                itemsIndexed(
                                     items = section.tracks,
-                                    key = { "card_${sectionIndex}_${it.id}" },
-                                ) { track ->
+                                    key = { idx, track -> "card_${sectionIndex}_${idx}_${track.id}" },
+                                ) { _, track ->
                                     TrackSquareCard(
                                         track = track,
                                         isPlaying = track.id == currentPlayingId,

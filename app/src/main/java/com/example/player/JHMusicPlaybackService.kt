@@ -51,7 +51,7 @@ class JHMusicPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        chatNotificationMonitor.ensureStarted()
+        runCatching { chatNotificationMonitor.ensureStarted() }
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -88,13 +88,13 @@ class JHMusicPlaybackService : MediaSessionService() {
             .build()
 
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            audioEffectsController.attachToAudioSession(player.audioSessionId)
+            runCatching { audioEffectsController.attachToAudioSession(player.audioSessionId) }
         }
         player.addListener(
             object : Player.Listener {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
                     if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                        audioEffectsController.attachToAudioSession(audioSessionId)
+                        runCatching { audioEffectsController.attachToAudioSession(audioSessionId) }
                     }
                 }
 
@@ -133,11 +133,11 @@ class JHMusicPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        audioBeatAnalyzer.resetToSilence()
-        audioEffectsController.release()
+        runCatching { audioBeatAnalyzer.resetToSilence() }
+        runCatching { audioEffectsController.release() }
         mediaSession?.run {
-            player.release()
-            release()
+            runCatching { player.release() }
+            runCatching { release() }
             mediaSession = null
         }
         super.onDestroy()

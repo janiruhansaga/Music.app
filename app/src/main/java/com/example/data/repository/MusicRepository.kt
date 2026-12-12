@@ -222,7 +222,9 @@ class MusicRepository @Inject constructor(
         songDao.observeDownloadedIds().map { it.toSet() }
 
     fun observeHistory(): Flow<List<Track>> =
-        historyDao.observeRecentHistory(50).map { list -> list.map { it.song.toDomain() } }
+        historyDao.observeRecentHistory(50).map { list ->
+            list.map { it.song.toDomain() }.distinctBy { it.id }
+        }
 
     fun observePlaylists(): Flow<List<PlaylistWithSongs>> =
         playlistDao.observePlaylistsWithSongs()

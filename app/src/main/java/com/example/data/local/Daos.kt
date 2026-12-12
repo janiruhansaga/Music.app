@@ -100,6 +100,12 @@ interface HistoryDao {
     suspend fun deleteEntriesForSong(songId: String)
 
     @Transaction
+    suspend fun replaceSongHistory(songId: String, playedAt: Long = System.currentTimeMillis()) {
+        deleteEntriesForSong(songId)
+        insertHistory(PlayHistoryEntity(songId = songId, playedAt = playedAt))
+    }
+
+    @Transaction
     @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT :limit")
     suspend fun getRecentHistorySnapshot(limit: Int = 500): List<HistoryWithSong>
 
