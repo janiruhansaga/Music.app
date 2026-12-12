@@ -104,6 +104,8 @@ fun HomeScreen(
     onOpenPublicPlaylist: (PublicPlaylist) -> Unit,
     onOpenWrapped: () -> Unit = {},
     onOpenSongFinder: () -> Unit = {},
+    isDualEarbudPlaying: Boolean = false,
+    onOpenDualEarbud: () -> Unit = {},
     liveActiveUsersCount: Int? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -201,6 +203,25 @@ fun HomeScreen(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilledTonalIconButton(
+                                onClick = onOpenDualEarbud,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (isDualEarbudPlaying) {
+                                        Color(0xFF38BDF8).copy(alpha = 0.90f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.45f)
+                                    },
+                                    contentColor = if (isDualEarbudPlaying) Color(0xFF06101B) else Color(0xFF38BDF8),
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_dual_earbud_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Headphones,
+                                    contentDescription = stringResource(R.string.dual_earbud_title),
+                                )
+                            }
                             FilledTonalIconButton(
                                 onClick = onOpenWrapped,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(

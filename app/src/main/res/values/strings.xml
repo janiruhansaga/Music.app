@@ -284,4 +284,36 @@
     <string name="drive_restore_dialog_body">Connect your Google Drive to check for a previous JH Music backup and automatically restore your listening history, search history, favorites, and playlists.</string>
     <string name="drive_restore_dialog_confirm">Check &amp; Restore</string>
     <string name="drive_restore_dialog_skip">Skip for Now</string>
+
+    <!-- Split Earbud / Neckband Dual Song Player -->
+    <string name="dual_earbud_title">Split Earbud Studio</string>
+    <string name="dual_earbud_subtitle">Play 2 different songs at once — Left &amp; Right earbuds or neckband</string>
+    <string name="dual_earbud_gear_connected_format">Connected: %1$s • Ready for Left / Right split</string>
+    <string name="dual_earbud_gear_disconnected">Connect Bluetooth earbuds, neckband, or wired earphones for L / R split</string>
+    <string name="dual_earbud_play_both">Play Both</string>
+    <string name="dual_earbud_pause_both">Pause Both</string>
+    <string name="dual_earbud_swap_lr">Swap L ⇄ R</string>
+    <string name="dual_earbud_stop_all">Stop both decks</string>
+    <string name="dual_earbud_left_title">Left Earbud (L)</string>
+    <string name="dual_earbud_right_title">Right Earbud (R)</string>
+    <string name="dual_earbud_channel_active">Playing • 100% isolated channel</string>
+    <string name="dual_earbud_channel_loading">Loading audio stream…</string>
+    <string name="dual_earbud_channel_isolated">Ready • Isolated stereo channel</string>
+    <string name="dual_earbud_loop_toggle">Toggle repeat track</string>
+    <string name="dual_earbud_clear_deck">Clear deck</string>
+    <string name="dual_earbud_pick_song_prompt">Pick a song for %1$s Earbud</string>
+    <string name="dual_earbud_change_song">Change Song</string>
+    <string name="dual_earbud_volume_desc">Toggle mute channel</string>
+    <string name="dual_earbud_stereo_tip">Works with Bluetooth earbuds, Bluetooth neckbands &amp; wired stereo earphones. For crisp 100% Left/Right separation, make sure Android Accessibility "Mono Audio" is turned off.</string>
+    <string name="dual_earbud_picker_title_left">Pick Song for Left Earbud (L)</string>
+    <string name="dual_earbud_picker_title_right">Pick Song for Right Earbud (R)</string>
+    <string name="dual_earbud_search_placeholder">Search any song on YouTube Music…</string>
+    <string name="dual_earbud_empty_search">Type a song or artist name above and tap search</string>
+    <string name="dual_earbud_empty_history">No recent history yet. Search any song above!</string>
+    <string name="dual_earbud_empty_favorites">No favorite songs yet. Search any song above!</string>
+    <string name="dual_earbud_empty_local">No local device songs scanned yet.</string>
+    <string name="dual_earbud_send_left">Play in Left Earbud (L)</string>
+    <string name="dual_earbud_send_right">Play in Right Earbud (R)</string>
+    <string name="dual_earbud_close">Close</string>
+    <string name="dual_earbud_search_action">Search songs</string>
 </resources>

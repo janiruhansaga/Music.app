@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -486,6 +487,8 @@ fun TrackOptionsBottomSheet(
     onGoToArtist: () -> Unit,
     onStartRadio: () -> Unit,
     onShareTrack: () -> Unit,
+    onPlayInLeftEarbud: (() -> Unit)? = null,
+    onPlayInRightEarbud: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -587,6 +590,28 @@ fun TrackOptionsBottomSheet(
                     label = "Start Radio Mix",
                     onClick = {
                         onStartRadio()
+                        onDismiss()
+                    },
+                )
+            }
+            if (onPlayInLeftEarbud != null) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.Headphones,
+                    label = stringResource(R.string.dual_earbud_send_left),
+                    tint = Color(0xFF38BDF8),
+                    onClick = {
+                        onPlayInLeftEarbud()
+                        onDismiss()
+                    },
+                )
+            }
+            if (onPlayInRightEarbud != null) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.Headphones,
+                    label = stringResource(R.string.dual_earbud_send_right),
+                    tint = Color(0xFFFB7185),
+                    onClick = {
+                        onPlayInRightEarbud()
                         onDismiss()
                     },
                 )

@@ -115,7 +115,9 @@ import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.CommuteArrivalDialog
 import com.example.ui.components.CommuteMapPickerOverlay
 import com.example.ui.components.CommuteStopAlarmSheet
+import com.example.player.EarbudChannelSide
 import com.example.ui.components.CustomLyricsEditorSheet
+import com.example.ui.components.DualEarbudStudioSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
@@ -261,6 +263,9 @@ fun JHMusicRootScreen(
     val songFinderResults by viewModel.songFinderResults.collectAsStateWithLifecycle()
     val isSearchingSongFinder by viewModel.isSearchingSongFinder.collectAsStateWithLifecycle()
     val musicDriveBackupState by viewModel.musicDriveBackupState.collectAsStateWithLifecycle()
+    val dualEarbudState by viewModel.dualEarbudState.collectAsStateWithLifecycle()
+    val dualPickerSearchResults by viewModel.dualPickerSearchResults.collectAsStateWithLifecycle()
+    val isSearchingDualPicker by viewModel.isSearchingDualPicker.collectAsStateWithLifecycle()
 
     val cloudFavoritesState = if (cloudViewModel != null) {
         cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
@@ -370,6 +375,7 @@ fun JHMusicRootScreen(
     var showWrappedSheet by remember { mutableStateOf(false) }
     var showLyricsQuoteCardSheet by remember { mutableStateOf(false) }
     var showSongFinderSheet by remember { mutableStateOf(false) }
+    var showDualEarbudSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(commuteShareOpenEvent) {
         if (commuteShareOpenEvent > 0L) {
@@ -789,6 +795,8 @@ fun JHMusicRootScreen(
                                             viewModel.clearSongFinderResults()
                                             showSongFinderSheet = true
                                         },
+                                        isDualEarbudPlaying = dualEarbudState.isAnyPlaying,
+                                        onOpenDualEarbud = { showDualEarbudSheet = true },
                                         liveActiveUsersCount = liveActiveUsersCount,
                                     )
                                 }
@@ -1025,6 +1033,8 @@ fun JHMusicRootScreen(
                                         onSelectShakeSensitivity = viewModel::setShakeSensitivity,
                                         onOpenEqualizer = { showEqualizerSheet = true },
                                         onOpenCommuteAlarm = { showCommuteAlarmSheet = true },
+                                        dualEarbudState = dualEarbudState,
+                                        onOpenDualEarbud = { showDualEarbudSheet = true },
                                         onOpenYouTubePlaylistImport = { showYouTubeImportDialog = true },
                                         onRefreshCacheSize = viewModel::refreshCacheSize,
                                         onClearCache = viewModel::clearAudioCache,
@@ -1388,6 +1398,14 @@ fun JHMusicRootScreen(
                 },
                 onStartRadio = { viewModel.playTrackWithRadio(track) },
                 onShareTrack = { shareTrack(context, track) },
+                onPlayInLeftEarbud = {
+                    viewModel.sendTrackToDualEarbud(EarbudChannelSide.LEFT, track)
+                    showDualEarbudSheet = true
+                },
+                onPlayInRightEarbud = {
+                    viewModel.sendTrackToDualEarbud(EarbudChannelSide.RIGHT, track)
+                    showDualEarbudSheet = true
+                },
             )
         }
 
@@ -1622,6 +1640,32 @@ fun JHMusicRootScreen(
                 onSearchByLyrics = viewModel::searchSongFinderByLyrics,
                 onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
                 onDismiss = { showSongFinderSheet = false },
+            )
+        }
+
+        // Split Earbud / Neckband Dual Song Studio Sheet (Left & Right Independent Songs)
+        if (showDualEarbudSheet) {
+            DualEarbudStudioSheet(
+                state = dualEarbudState,
+                historyTracks = libraryState.history,
+                favoriteTracks = libraryState.favorites,
+                localTracks = libraryState.localTracks,
+                pickerSearchResults = dualPickerSearchResults,
+                isSearchingPicker = isSearchingDualPicker,
+                onSearchPicker = viewModel::searchForDualEarbudPicker,
+                onRefreshGear = viewModel.dualEarbudManager::refreshConnectedAudioGear,
+                onPickTrackForSide = { side, track ->
+                    viewModel.sendTrackToDualEarbud(side, track)
+                },
+                onTogglePlayPause = viewModel.dualEarbudManager::togglePlayPause,
+                onTogglePlayPauseBoth = viewModel.dualEarbudManager::togglePlayPauseBoth,
+                onSeekTo = viewModel.dualEarbudManager::seekTo,
+                onVolumeChange = viewModel.dualEarbudManager::setVolume,
+                onToggleLoop = viewModel.dualEarbudManager::toggleLoop,
+                onClearDeck = viewModel.dualEarbudManager::clearDeck,
+                onSwapSides = viewModel.dualEarbudManager::swapLeftAndRight,
+                onStopAll = viewModel.dualEarbudManager::stopAndRelease,
+                onDismiss = { showDualEarbudSheet = false },
             )
         }
     }

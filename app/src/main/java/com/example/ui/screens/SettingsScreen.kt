@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
@@ -99,6 +100,7 @@ import com.example.data.preferences.SnowfallMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.update.UpdateCheckResult
 import com.example.player.AudioEffectsState
+import com.example.player.DualEarbudUiState
 import com.example.security.SecurityIntegrityReport
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.LiveActiveUsersBadge
@@ -148,6 +150,8 @@ fun SettingsScreen(
     onSelectShakeSensitivity: (Int) -> Unit = {},
     onOpenEqualizer: () -> Unit,
     onOpenCommuteAlarm: () -> Unit,
+    dualEarbudState: DualEarbudUiState = DualEarbudUiState(),
+    onOpenDualEarbud: () -> Unit = {},
     onOpenYouTubePlaylistImport: () -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearCache: () -> Unit,
@@ -1094,6 +1098,51 @@ fun SettingsScreen(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+
+                    // Split Earbud / Neckband Dual Song Studio Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenDualEarbud)
+                            .padding(vertical = 8.dp)
+                            .testTag("settings_dual_earbud_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = null,
+                            tint = if (dualEarbudState.isAnyPlaying) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.dual_earbud_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (dualEarbudState.isAnyPlaying) {
+                                    "Active • L: ${dualEarbudState.leftDeck.track?.title ?: "Empty"} | R: ${dualEarbudState.rightDeck.track?.title ?: "Empty"}"
+                                } else {
+                                    stringResource(R.string.dual_earbud_subtitle)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (dualEarbudState.isAnyPlaying) {
+                                    EmeraldSuccess
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

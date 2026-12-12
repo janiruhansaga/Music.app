@@ -41,6 +41,9 @@ import com.example.player.AudioBeatAnalyzer
 import com.example.player.AudioBeatState
 import com.example.player.AudioEffectsController
 import com.example.player.AudioEffectsState
+import com.example.player.DualEarbudPlayerManager
+import com.example.player.DualEarbudUiState
+import com.example.player.EarbudChannelSide
 import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import com.example.player.SpatialAudioState
@@ -157,6 +160,7 @@ class MainViewModel @Inject constructor(
     private val widgetUpdater: JHMusicWidgetUpdater,
     private val securityIntegrityManager: SecurityIntegrityManager,
     private val musicDriveBackupManager: GoogleDriveMusicBackupManager,
+    val dualEarbudManager: DualEarbudPlayerManager,
 ) : ViewModel() {
 
     private val _securityReport = MutableStateFlow<SecurityIntegrityReport?>(null)
@@ -167,6 +171,13 @@ class MainViewModel @Inject constructor(
     val spatialAudioState: StateFlow<SpatialAudioState> = spatialReverbAudioProcessor.state
     val beatState: StateFlow<AudioBeatState> = audioBeatAnalyzer.beatState
     val commuteAlarmState: StateFlow<CommuteAlarmState> = commuteAlarmManager.state
+    val dualEarbudState: StateFlow<DualEarbudUiState> = dualEarbudManager.state
+
+    private val _dualPickerSearchResults = MutableStateFlow<List<Track>>(emptyList())
+    val dualPickerSearchResults: StateFlow<List<Track>> = _dualPickerSearchResults.asStateFlow()
+
+    private val _isSearchingDualPicker = MutableStateFlow(false)
+    val isSearchingDualPicker: StateFlow<Boolean> = _isSearchingDualPicker.asStateFlow()
 
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.preferences
         .stateIn(
@@ -670,6 +681,7 @@ class MainViewModel @Inject constructor(
 
     // Playback Actions
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
+        dualEarbudManager.pauseAll()
         playbackController.playTrack(track, queue)
     }
 
@@ -679,6 +691,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun playTrackWithRadio(track: Track) {
+        dualEarbudManager.pauseAll()
         playbackController.playTrack(track, listOf(track))
         if (!track.isLocal) {
             viewModelScope.launch {
@@ -691,7 +704,30 @@ class MainViewModel @Inject constructor(
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+        dualEarbudManager.pauseAll()
         playbackController.playQueue(tracks, startIndex)
+    }
+
+    // Split Earbud / Neckband Dual Song Actions
+    fun sendTrackToDualEarbud(side: EarbudChannelSide, track: Track) {
+        dualEarbudManager.loadTrack(side = side, track = track, autoPlay = true)
+        val sideLabel = if (side == EarbudChannelSide.LEFT) "Left Earbud (L)" else "Right Earbud (R)"
+        showMessage("Playing \"${track.title}\" in $sideLabel")
+    }
+
+    fun searchForDualEarbudPicker(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            _dualPickerSearchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingDualPicker.value = true
+            _dualPickerSearchResults.value = runCatching {
+                repository.searchOnline(clean, SearchFilter.SONGS)
+            }.getOrDefault(emptyList())
+            _isSearchingDualPicker.value = false
+        }
     }
 
     fun addToQueue(track: Track) {
