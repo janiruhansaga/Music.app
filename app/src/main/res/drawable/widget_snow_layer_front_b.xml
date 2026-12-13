@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="144dp"
+    android:viewportWidth="320"
+    android:viewportHeight="144">
+
+    <!-- Soft luminous outer bokeh halos (staggered Frame B) -->
+    <path
+        android:fillColor="#29A6E8FF"
+        android:pathData="M48,54 a4.8,4.8 0 1,0 9.6,0 a4.8,4.8 0 1,0 -9.6,0 Z
+                          M146,16 a4.6,4.6 0 1,0 9.2,0 a4.6,4.6 0 1,0 -9.2,0 Z
+                          M236,24 a5.2,5.2 0 1,0 10.4,0 a5.2,5.2 0 1,0 -10.4,0 Z
+                          M300,66 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0 Z
+                          M28,108 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 Z
+                          M132,124 a4.6,4.6 0 1,0 9.2,0 a4.6,4.6 0 1,0 -9.2,0 Z
+                          M240,114 a4.8,4.8 0 1,0 9.6,0 a4.8,4.8 0 1,0 -9.6,0 Z" />
+
+    <!-- Bright crisp inner snow orbs -->
+    <path
+        android:fillColor="#D4FFFFFF"
+        android:pathData="M50.7,54 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0 Z
+                          M148.6,16 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z
+                          M238.8,24 a2.4,2.4 0 1,0 4.8,0 a2.4,2.4 0 1,0 -4.8,0 Z
+                          M302.5,66 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z
+                          M30.8,108 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z
+                          M134.6,124 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z
+                          M242.7,114 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0 Z
+                          M92,42 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0 Z
+                          M192,82 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0 Z
+                          M284,132 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+
+    <!-- Delicate 6-pointed crystalline snowflakes -->
+    <path
+        android:pathData="M24,14 L24,23 M20.1,16.25 L27.9,20.75 M20.1,20.75 L27.9,16.25
+                          M194,20 L194,30 M189.7,22.5 L198.3,27.5 M189.7,27.5 L198.3,22.5
+                          M278,44 L278,53 M274.1,46.25 L281.9,50.75 M274.1,50.75 L281.9,46.25
+                          M88,112 L88,122 M83.7,114.5 L92.3,119.5 M83.7,119.5 L92.3,114.5
+                          M178,66 L178,75 M174.1,68.25 L181.9,72.75 M174.1,72.75 L181.9,68.25"
+        android:strokeWidth="1.2"
+        android:strokeColor="#C2EEF9FF"
+        android:strokeLineCap="round" />
+</vector>

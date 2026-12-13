@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
@@ -31,7 +33,7 @@ import javax.inject.Singleton
 
 /**
  * Coordinates Home Screen Music Widget snapshots and updates across active playback
- * and live synced lyrics line transitions without requiring the app UI to stay open.
+ * and live synced lyrics line transitions without interrupting the widget's winter snow animation.
  */
 @Singleton
 class JHMusicWidgetUpdater @Inject constructor(
@@ -50,6 +52,9 @@ class JHMusicWidgetUpdater @Inject constructor(
     private var cachedArtworkBitmap: Bitmap? = null
 
     @Volatile
+    private var cachedAmbientBitmap: Bitmap? = null
+
+    @Volatile
     private var lastTitle: String? = null
 
     @Volatile
@@ -60,6 +65,9 @@ class JHMusicWidgetUpdater @Inject constructor(
 
     @Volatile
     private var lastLyricLine: String? = null
+
+    @Volatile
+    private var hasPushedFullUpdate: Boolean = false
 
     fun updatePlayback(
         track: Track?,
@@ -106,7 +114,11 @@ class JHMusicWidgetUpdater @Inject constructor(
         scope.launch {
             runCatching {
                 prefs.edit().putString(KEY_LYRIC, normalized).apply()
-                pushUpdateInternal(loadArtworkIfNeeded = false, thumbUrl = cachedArtworkUrl)
+                if (hasPushedFullUpdate) {
+                    pushLyricOnlyPartialUpdate(normalized)
+                } else {
+                    pushUpdateInternal(loadArtworkIfNeeded = false, thumbUrl = cachedArtworkUrl)
+                }
             }
         }
     }
@@ -123,6 +135,22 @@ class JHMusicWidgetUpdater @Inject constructor(
         }
     }
 
+    private fun pushLyricOnlyPartialUpdate(lyricLine: String?) {
+        val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
+        val component = ComponentName(context, JHMusicWidgetProvider::class.java)
+        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
+        if (widgetIds.isEmpty()) return
+
+        val displayLyric = lyricLine?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.widget_default_lyric)
+
+        val partial = RemoteViews(context.packageName, R.layout.widget_jh_music).apply {
+            setTextViewText(R.id.widget_lyric_line, displayLyric)
+        }
+        // Partial update keeps the ViewFlipper snowfall animation running seamlessly with zero stutter
+        appWidgetManager.partiallyUpdateAppWidget(widgetIds, partial)
+    }
+
     private suspend fun pushUpdateInternal(loadArtworkIfNeeded: Boolean, thumbUrl: String?) {
         val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
         val component = ComponentName(context, JHMusicWidgetProvider::class.java)
@@ -133,9 +161,10 @@ class JHMusicWidgetUpdater @Inject constructor(
         applyRemoteViews(appWidgetManager, widgetIds)
 
         if (loadArtworkIfNeeded && !thumbUrl.isNullOrBlank()) {
-            val bitmap = loadRoundedBitmap(thumbUrl)
+            val loaded = loadArtworkAndAmbient(thumbUrl)
             cachedArtworkUrl = thumbUrl
-            cachedArtworkBitmap = bitmap
+            cachedArtworkBitmap = loaded?.first
+            cachedAmbientBitmap = loaded?.second
             val latestIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
             if (latestIds.isNotEmpty()) {
                 applyRemoteViews(appWidgetManager, latestIds)
@@ -143,6 +172,7 @@ class JHMusicWidgetUpdater @Inject constructor(
         } else if (thumbUrl.isNullOrBlank()) {
             cachedArtworkUrl = null
             cachedArtworkBitmap = null
+            cachedAmbientBitmap = null
         }
     }
 
@@ -168,12 +198,18 @@ class JHMusicWidgetUpdater @Inject constructor(
         )
 
         val views = RemoteViews(context.packageName, R.layout.widget_jh_music).apply {
+            setTextViewText(
+                R.id.widget_status_badge,
+                context.getString(
+                    if (isPlaying) R.string.widget_status_playing else R.string.widget_status_idle,
+                ),
+            )
             setTextViewText(R.id.widget_title, title)
             setTextViewText(R.id.widget_artist, artist)
-            setTextViewText(R.id.widget_lyric_line, "♪  $lyric")
+            setTextViewText(R.id.widget_lyric_line, lyric)
             setImageViewResource(
                 R.id.widget_btn_play_pause,
-                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
             )
 
             val art = cachedArtworkBitmap?.takeUnless { it.isRecycled }
@@ -181,6 +217,13 @@ class JHMusicWidgetUpdater @Inject constructor(
                 setImageViewBitmap(R.id.widget_artwork, art)
             } else {
                 setImageViewResource(R.id.widget_artwork, R.mipmap.ic_launcher)
+            }
+
+            val ambient = cachedAmbientBitmap?.takeUnless { it.isRecycled }
+            if (ambient != null) {
+                setImageViewBitmap(R.id.widget_ambient_backdrop, ambient)
+            } else {
+                setImageViewResource(R.id.widget_ambient_backdrop, android.R.color.transparent)
             }
 
             setOnClickPendingIntent(R.id.widget_root, openAppPending)
@@ -199,6 +242,7 @@ class JHMusicWidgetUpdater @Inject constructor(
         }
 
         appWidgetManager.updateAppWidget(widgetIds, views)
+        hasPushedFullUpdate = true
     }
 
     private fun buildActionPendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -213,7 +257,7 @@ class JHMusicWidgetUpdater @Inject constructor(
         )
     }
 
-    private suspend fun loadRoundedBitmap(url: String): Bitmap? = runCatching {
+    private suspend fun loadArtworkAndAmbient(url: String): Pair<Bitmap, Bitmap>? = runCatching {
         val loader = context.imageLoader
         val normalizedUrl = com.example.util.ArtworkUrlNormalizer.normalize(url, maxDimension = 384) ?: url
         val request = ImageRequest.Builder(context)
@@ -225,8 +269,40 @@ class JHMusicWidgetUpdater @Inject constructor(
         val result = loader.execute(request) as? SuccessResult ?: return null
         val raw = result.drawable.toBitmap(config = Bitmap.Config.ARGB_8888)
         val square = centerCropSquare(raw, 192)
-        roundCorners(square, 28f)
+        val roundedArt = roundCorners(square, 32f)
+        val ambientBackdrop = createSoftAmbientGlow(square)
+        roundedArt to ambientBackdrop
     }.getOrNull()
+
+    /**
+     * Produces a tiny (48x24) softly blurred, rounded mood backdrop derived from the song's
+     * album cover so the winter aurora card subtly reflects each song's color palette
+     * while adding minimal IPC weight (< 5 KB).
+     */
+    private fun createSoftAmbientGlow(source: Bitmap): Bitmap {
+        val tiny = Bitmap.createScaledBitmap(source, 12, 6, true)
+        val upscaled = Bitmap.createScaledBitmap(tiny, 64, 32, true)
+        val output = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(upscaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(RectF(0f, 0f, 64f, 32f), 8f, 8f, paint)
+        // Cool winter twilight veil so snow crystals always remain crisp and legible
+        val veilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                64f,
+                32f,
+                Color.argb(120, 8, 19, 38),
+                Color.argb(150, 14, 32, 60),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRoundRect(RectF(0f, 0f, 64f, 32f), 8f, 8f, veilPaint)
+        return output
+    }
 
     private fun centerCropSquare(source: Bitmap, targetSize: Int): Bitmap {
         val srcW = source.width

@@ -1605,10 +1605,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Live Group Jam Parties: Start a Group Jam as Host, invite friends or share your 6-letter Room Code, build a collaborative Group Song List together, listen in real-time sync, send live floating emoji reactions, transfer Host control, and save Group Jam songs as a Playlist!"
+                "JH Music v${BuildConfig.VERSION_NAME} — Redesigned Winter Snowfall Home Screen Widget with smooth dual-layer falling snow animation, frosted glass playback controls, dynamic album-art aurora glow, frosted live lyrics bar, and faster direct APK update downloads!"
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Live Group Jam Parties with Host Controls & Real-Time Sync."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Redesigned Winter Snowfall Home Screen Widget & Direct APK Updates."
             },
         )
     }

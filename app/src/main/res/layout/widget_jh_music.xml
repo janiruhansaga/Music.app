@@ -1,105 +1,266 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_jh_music_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:clipChildren="true"
+    android:clipToOutline="true"
+    android:clipToPadding="true"
+    tools:targetApi="s">
 
-    <!-- Top row: Artwork + Title/Artist + Controls -->
-    <LinearLayout
+    <!-- Dynamic album-art ambient tint backdrop (very subtle behind frost glass) -->
+    <ImageView
+        android:id="@+id/widget_ambient_backdrop"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:alpha="0.28"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <!-- Winter northern-lights aurora shimmer & bottom frost mist -->
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_frost_glow_overlay"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no" />
+
+    <!-- Parallax Snowfall Layer 1: Gentle distant snow drift (4.6s seamless loop) -->
+    <ViewFlipper
+        android:id="@+id/widget_snow_back"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:autoStart="true"
+        android:clickable="false"
+        android:flipInterval="4600"
+        android:focusable="false"
+        android:inAnimation="@anim/widget_snow_fall_in_slow"
+        android:outAnimation="@anim/widget_snow_fall_out_slow">
 
         <ImageView
-            android:id="@+id/widget_artwork"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="@drawable/widget_lyric_pill_bg"
-            android:contentDescription="@string/widget_artwork_desc"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:importantForAccessibility="no"
             android:scaleType="centerCrop"
-            android:src="@mipmap/ic_launcher" />
+            android:src="@drawable/widget_snow_layer_back_a" />
 
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:src="@drawable/widget_snow_layer_back_b" />
+    </ViewFlipper>
+
+    <!-- Parallax Snowfall Layer 2: Closer crystalline snowflakes & glowing bokeh (3.1s seamless loop) -->
+    <ViewFlipper
+        android:id="@+id/widget_snow_front"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:autoStart="true"
+        android:clickable="false"
+        android:flipInterval="3100"
+        android:focusable="false"
+        android:inAnimation="@anim/widget_snow_fall_in_front"
+        android:outAnimation="@anim/widget_snow_fall_out_front">
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:src="@drawable/widget_snow_layer_front_a" />
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:src="@drawable/widget_snow_layer_front_b" />
+    </ViewFlipper>
+
+    <!-- Foreground Content: Artwork, Metadata, Glass Controls & Frosted Synced Lyrics -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="10dp">
+
+        <!-- Top row: Frosted Artwork + Winter Header / Title / Artist + Controls -->
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/widget_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/widget_default_title"
-                android:textColor="#FFFFFFFF"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+            <!-- Album Artwork inside delicate frosted ice rim -->
+            <FrameLayout
+                android:layout_width="58dp"
+                android:layout_height="58dp"
+                android:background="@drawable/widget_artwork_frame"
+                android:padding="2dp">
 
-            <TextView
-                android:id="@+id/widget_artist"
-                android:layout_width="match_parent"
+                <ImageView
+                    android:id="@+id/widget_artwork"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/widget_artwork_desc"
+                    android:scaleType="centerCrop"
+                    android:src="@mipmap/ic_launcher" />
+            </FrameLayout>
+
+            <!-- Track info column -->
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/widget_default_artist"
-                android:textColor="#B8C0D0"
-                android:textSize="12sp" />
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <!-- Subtle winter live badge -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="11dp"
+                        android:layout_height="11dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_widget_snowflake" />
+
+                    <TextView
+                        android:id="@+id/widget_status_badge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:letterSpacing="0.08"
+                        android:maxLines="1"
+                        android:text="@string/widget_status_idle"
+                        android:textAllCaps="true"
+                        android:textColor="#CC9EE8FF"
+                        android:textSize="9.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:shadowColor="#80040B16"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
+                    android:text="@string/widget_default_title"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_artist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:shadowColor="#66040B16"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.5"
+                    android:text="@string/widget_default_artist"
+                    android:textColor="#D6D9ECFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Frosted glass playback controls -->
+            <ImageButton
+                android:id="@+id/widget_btn_prev"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/widget_control_btn_bg"
+                android:contentDescription="@string/widget_prev_desc"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_prev" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_play_pause"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/widget_play_btn_bg"
+                android:contentDescription="@string/widget_play_pause_desc"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_play" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_next"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/widget_control_btn_bg"
+                android:contentDescription="@string/widget_next_desc"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_next" />
         </LinearLayout>
 
-        <!-- Transport controls (48dp touch targets for accessibility) -->
-        <ImageButton
-            android:id="@+id/widget_btn_prev"
-            android:layout_width="40dp"
-            android:layout_height="44dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/widget_prev_desc"
-            android:src="@android:drawable/ic_media_previous"
-            android:tint="#E6FFFFFF" />
+        <!-- Bottom row: Frosted Winter Capsule with Live Synced Lyrics -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/widget_lyric_pill_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp">
 
-        <ImageButton
-            android:id="@+id/widget_btn_play_pause"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginHorizontal="4dp"
-            android:background="@drawable/widget_play_btn_bg"
-            android:contentDescription="@string/widget_play_pause_desc"
-            android:padding="8dp"
-            android:src="@android:drawable/ic_media_play"
-            android:tint="#FF0B0E14" />
+            <ImageView
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:layout_marginEnd="6dp"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_widget_music_note" />
 
-        <ImageButton
-            android:id="@+id/widget_btn_next"
-            android:layout_width="40dp"
-            android:layout_height="44dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/widget_next_desc"
-            android:src="@android:drawable/ic_media_next"
-            android:tint="#E6FFFFFF" />
+            <TextView
+                android:id="@+id/widget_lyric_line"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_default_lyric"
+                android:textColor="#F2E8F8FF"
+                android:textSize="12sp"
+                android:textStyle="italic" />
+        </LinearLayout>
     </LinearLayout>
-
-    <!-- Bottom row: Live Active Synced Lyrics Line -->
-    <TextView
-        android:id="@+id/widget_lyric_line"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/widget_lyric_pill_bg"
-        android:ellipsize="end"
-        android:gravity="center_vertical"
-        android:maxLines="1"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="6dp"
-        android:text="@string/widget_default_lyric"
-        android:textColor="#FFE9D5FF"
-        android:textSize="12sp"
-        android:textStyle="italic" />
-</LinearLayout>
+</FrameLayout>

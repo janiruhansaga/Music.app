@@ -223,6 +223,8 @@
     <string name="widget_prev_desc">Previous song</string>
     <string name="widget_play_pause_desc">Play or pause</string>
     <string name="widget_next_desc">Next song</string>
+    <string name="widget_status_playing">JH Music • Now Playing</string>
+    <string name="widget_status_idle">JH Music</string>
 
     <!-- JH Wrapped, Quote Card Maker, Song Finder, Crossfade & Shake to Skip -->
     <string name="jh_wrapped_title">JH Wrapped</string>
