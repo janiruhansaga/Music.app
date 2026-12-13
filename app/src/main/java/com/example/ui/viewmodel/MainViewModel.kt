@@ -989,11 +989,15 @@ class MainViewModel @Inject constructor(
     fun onCloudReleaseReceived(cloudRelease: CloudAppRelease?) {
         val info = appUpdateChecker.evaluateCloudRelease(cloudRelease) ?: return
         if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-            _updateState.value = UpdateCheckResult.Available(info)
             val releaseKey = "${info.latestVersionCode}:${info.latestVersionName}:${cloudRelease?.updatedAt?.seconds ?: 0L}"
-            if (releaseKey != lastPromptedReleaseKey) {
-                lastPromptedReleaseKey = releaseKey
-                _showUpdateDialog.value = true
+            viewModelScope.launch {
+                val directUrl = appUpdateChecker.resolveDirectDownloadUrl(info.downloadUrl)
+                val resolvedInfo = info.copy(downloadUrl = directUrl)
+                _updateState.value = UpdateCheckResult.Available(resolvedInfo)
+                if (releaseKey != lastPromptedReleaseKey) {
+                    lastPromptedReleaseKey = releaseKey
+                    _showUpdateDialog.value = true
+                }
             }
         }
     }

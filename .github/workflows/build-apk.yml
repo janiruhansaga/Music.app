@@ -123,9 +123,12 @@ jobs:
         run: |
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
           APK_NAME="JH-Music-v${VERSION_NAME}.apk"
+          LATEST_APK_NAME="JH-Music-latest.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          cp app/build/outputs/apk/debug/app-debug.apk "${LATEST_APK_NAME}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "latest_apk_name=${LATEST_APK_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload JH Music APK artifact
         uses: actions/upload-artifact@v4
@@ -140,12 +143,13 @@ jobs:
         run: |
           TAG="v${{ steps.version.outputs.version_name }}"
           APK="${{ steps.version.outputs.apk_name }}"
+          LATEST_APK="${{ steps.version.outputs.latest_apk_name }}"
           NOTES=$(python3 -c 'import json; print(json.load(open("update/version.json")).get("releaseNotes", "New JH Music update available."))')
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" "$APK" "$LATEST_APK" --clobber
             gh release edit "$TAG" --notes "$NOTES" --latest
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK" "$LATEST_APK" \
               --title "JH Music ${TAG}" \
               --notes "$NOTES" \
               --latest

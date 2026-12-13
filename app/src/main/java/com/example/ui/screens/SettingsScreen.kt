@@ -1613,9 +1613,17 @@ private fun DeveloperUpdateBroadcastPanel(
         )
     }
     var downloadUrlText by remember(latestCloudRelease?.downloadUrl) {
+        val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
+        val isGitHubReleasePage = savedUrl.contains("github.com/", ignoreCase = true) &&
+            savedUrl.contains("/releases", ignoreCase = true) &&
+            !savedUrl.contains("/download/", ignoreCase = true) &&
+            !savedUrl.endsWith(".apk", ignoreCase = true)
         mutableStateOf(
-            latestCloudRelease?.downloadUrl?.takeIf { it.isNotBlank() }
-                ?: "https://github.com/janiruhansaga/Music.app/releases/latest",
+            if (savedUrl.isBlank() || isGitHubReleasePage) {
+                com.example.data.update.AppUpdateChecker.DEFAULT_APK_DOWNLOAD_URL
+            } else {
+                savedUrl
+            },
         )
     }
 
