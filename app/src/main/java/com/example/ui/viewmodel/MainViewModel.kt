@@ -1138,6 +1138,21 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun saveGroupJamAsPlaylist(roomName: String, hostName: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val safeName = roomName.trim().ifBlank { "Group Jam" }
+        val playlistName = "$safeName (Jam)"
+        viewModelScope.launch {
+            repository.savePublicPlaylistCopy(
+                name = playlistName,
+                description = "Collaborative Group Jam hosted by $hostName",
+                coverUrl = tracks.firstOrNull()?.thumbnailUrl,
+                tracks = tracks,
+            )
+            showMessage("Saved \"$playlistName\" (${tracks.size} songs) to your Library")
+        }
+    }
+
     fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch {
             repository.deletePlaylist(playlistId)

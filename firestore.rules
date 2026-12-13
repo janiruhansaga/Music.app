@@ -265,6 +265,40 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidJamSession(data) {
+      return data.roomCode is string && data.roomCode.size() == 6 && data.roomCode.matches('^[A-Z0-9]{6}$') &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             data.hostUid is string && isValidId(data.hostUid) &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+             data.active is bool &&
+             data.guestsCanAdd is bool &&
+             data.guestsCanControl is bool &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 30 &&
+             data.memberUids[0] is string &&
+             data.hostUid in data.memberUids &&
+             data.memberNames is map && data.memberNames.size() <= 30 &&
+             (!('memberPhotos' in data) || data.memberPhotos == null || (data.memberPhotos is map && data.memberPhotos.size() <= 30)) &&
+             data.invitedUids is list && data.invitedUids.size() <= 50 &&
+             (data.invitedUids.size() == 0 || data.invitedUids[0] is string) &&
+             data.currentTrackId is string && data.currentTrackId.size() <= 128 &&
+             data.currentTrackTitle is string && data.currentTrackTitle.size() <= 200 &&
+             data.currentTrackArtist is string && data.currentTrackArtist.size() <= 150 &&
+             (!('currentTrackThumbnailUrl' in data) || data.currentTrackThumbnailUrl == null || (data.currentTrackThumbnailUrl is string && data.currentTrackThumbnailUrl.size() <= 500)) &&
+             data.currentTrackDurationMs is int && data.currentTrackDurationMs >= 0 && data.currentTrackDurationMs <= 86400000 &&
+             data.currentQueueIndex is int && data.currentQueueIndex >= -1 && data.currentQueueIndex <= 100 &&
+             data.playing is bool &&
+             data.positionMs is int && data.positionMs >= 0 && data.positionMs <= 86400000 &&
+             data.playbackUpdatedAtMs is int && data.playbackUpdatedAtMs >= 0 &&
+             data.queue is list && data.queue.size() <= 100 &&
+             (data.queue.size() == 0 || data.queue[0] is map) &&
+             (!('lastReactionEmoji' in data) || data.lastReactionEmoji == null || (data.lastReactionEmoji is string && data.lastReactionEmoji.size() <= 16)) &&
+             (!('lastReactionBy' in data) || data.lastReactionBy == null || (data.lastReactionBy is string && data.lastReactionBy.size() <= 60)) &&
+             (!('lastReactionAtMs' in data) || data.lastReactionAtMs == null || (data.lastReactionAtMs is int && data.lastReactionAtMs >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Collection: /users/{userId} (strictly owner-isolated PII; no listing) ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -785,6 +819,122 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'updatedAt']);
 
       allow delete: if false;
+    }
+
+    // --- Collection: /jam_sessions/{sessionId} (Real-Time Collaborative Group Jam Sessions) ---
+    match /jam_sessions/{sessionId} {
+      // Direct get allowed for active rooms (secret 6-char roomCode embedded in sessionId = jam_<CODE>) or existing members/host
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        existing().active == true ||
+        request.auth.uid in existing().memberUids ||
+        request.auth.uid == existing().hostUid
+      );
+
+      // List strictly scoped to rooms where the user is a member or invited friend
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().memberUids ||
+        request.auth.uid in existing().invitedUids
+      );
+
+      // Creator always starts as the Host with themselves as the initial member
+      allow create: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidJamSession(incoming()) &&
+                       sessionId == ('jam_' + incoming().roomCode) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'name', 'createdBy', 'hostUid', 'hostName',
+                         'active', 'guestsCanAdd', 'guestsCanControl',
+                         'memberUids', 'memberNames', 'invitedUids',
+                         'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+                         'currentTrackDurationMs', 'currentQueueIndex',
+                         'playing', 'positionMs', 'playbackUpdatedAtMs',
+                         'queue', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'name', 'createdBy', 'hostUid', 'hostName',
+                         'active', 'guestsCanAdd', 'guestsCanControl',
+                         'memberUids', 'memberNames', 'memberPhotos', 'invitedUids',
+                         'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+                         'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
+                         'playing', 'positionMs', 'playbackUpdatedAtMs',
+                         'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs',
+                         'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidJamSession(incoming()) &&
+                       existing().active == true &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Host full control (playback, queue, permissions, invites, kick, transfer host, end session, reactions)
+                         (
+                           existing().hostUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'hostUid', 'hostName', 'active',
+                             'guestsCanAdd', 'guestsCanControl',
+                             'memberUids', 'memberNames', 'memberPhotos', 'invitedUids',
+                             'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+                             'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
+                             'playing', 'positionMs', 'playbackUpdatedAtMs',
+                             'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Self-join an active Group Jam by room code or invite
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().active == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt'])
+                         ) ||
+                         // Action 3: Non-host member leaves the Group Jam cleanly
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().hostUid &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt'])
+                         ) ||
+                         // Action 4: Joined guest collaboratively updates the shared group song queue (when guestsCanAdd == true)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           existing().guestsCanAdd == true &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['queue', 'updatedAt'])
+                         ) ||
+                         // Action 5: Joined member sends a live emoji reaction
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs', 'updatedAt'])
+                         ) ||
+                         // Action 6: Joined guest co-DJ controls playback (only when Host enabled guestsCanControl)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           existing().guestsCanControl == true &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+                             'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
+                             'playing', 'positionMs', 'playbackUpdatedAtMs', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().hostUid == request.auth.uid;
     }
   }
 }

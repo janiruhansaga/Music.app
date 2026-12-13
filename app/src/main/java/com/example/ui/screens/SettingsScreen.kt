@@ -1605,10 +1605,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Clean Artwork-Only Now Playing & Critical Crash Fixes: Removed music video mode to keep a sleek artwork-only player, fixed song-tap memory & foreground service crashes, and added Settings crash diagnostics."
+                "JH Music v${BuildConfig.VERSION_NAME} — Live Group Jam Parties: Start a Group Jam as Host, invite friends or share your 6-letter Room Code, build a collaborative Group Song List together, listen in real-time sync, send live floating emoji reactions, transfer Host control, and save Group Jam songs as a Playlist!"
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Clean Artwork-Only Now Playing & Stability Update."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Live Group Jam Parties with Host Controls & Real-Time Sync."
             },
         )
     }

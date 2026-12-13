@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -538,6 +539,7 @@ fun TrackOptionsBottomSheet(
     onShareTrack: () -> Unit,
     onPlayInLeftEarbud: (() -> Unit)? = null,
     onPlayInRightEarbud: (() -> Unit)? = null,
+    onAddToGroupJam: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -639,6 +641,17 @@ fun TrackOptionsBottomSheet(
                     label = "Start Radio Mix",
                     onClick = {
                         onStartRadio()
+                        onDismiss()
+                    },
+                )
+            }
+            if (onAddToGroupJam != null && !track.isLocal) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.Groups,
+                    label = stringResource(R.string.jam_add_song_title),
+                    tint = Color(0xFFD8B4FE),
+                    onClick = {
+                        onAddToGroupJam()
                         onDismiss()
                     },
                 )

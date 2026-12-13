@@ -927,6 +927,147 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JamSession": {
+      "title": "JamSession",
+      "description": "Real-time collaborative Group Jam listening session with Host controls, synchronized playback state, collaborative song queue, member directory, and live emoji reactions.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric join code matching sessionId suffix."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title of the Group Jam party room."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Immutable UID of the original session creator."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "UID of the current Host controlling synchronized playback and room settings."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the current Host."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "True while the Group Jam session is live; false locks the room as ended."
+        },
+        "guestsCanAdd": {
+          "type": "boolean",
+          "description": "Allows joined friends to collaboratively add or remove their songs in the shared group queue."
+        },
+        "guestsCanControl": {
+          "type": "boolean",
+          "description": "Optional co-DJ mode allowing joined friends to play, pause, skip, and seek for the room."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (max 30) of currently joined participant UIDs."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Map of participant UID to display name."
+        },
+        "memberPhotos": {
+          "type": "object",
+          "description": "Optional map of participant UID to avatar photo URL."
+        },
+        "invitedUids": {
+          "type": "array",
+          "description": "Bounded list (max 50) of invited friend UIDs so they see the live Jam in their lobby."
+        },
+        "currentTrackId": {
+          "type": "string",
+          "description": "ID of the currently synchronized song, or empty if idle."
+        },
+        "currentTrackTitle": {
+          "type": "string",
+          "description": "Title of the currently synchronized song."
+        },
+        "currentTrackArtist": {
+          "type": "string",
+          "description": "Artist of the currently synchronized song."
+        },
+        "currentTrackThumbnailUrl": {
+          "type": "string",
+          "description": "Optional artwork URL of the currently synchronized song."
+        },
+        "currentTrackDurationMs": {
+          "type": "integer",
+          "description": "Duration in milliseconds of the currently synchronized song."
+        },
+        "currentQueueIndex": {
+          "type": "integer",
+          "description": "Active index inside the collaborative queue, or -1 if none."
+        },
+        "playing": {
+          "type": "boolean",
+          "description": "True when the Host's synchronized playback is actively playing."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Playback position in milliseconds at playbackUpdatedAtMs."
+        },
+        "playbackUpdatedAtMs": {
+          "type": "integer",
+          "description": "Epoch millisecond timestamp when playback state was last synced."
+        },
+        "queue": {
+          "type": "array",
+          "description": "Bounded collaborative song list (max 100 tracks) built together by Host and friends."
+        },
+        "lastReactionEmoji": {
+          "type": "string",
+          "description": "Optional latest live emoji reaction sent in the room."
+        },
+        "lastReactionBy": {
+          "type": "string",
+          "description": "Optional display name of the member who sent the latest reaction."
+        },
+        "lastReactionAtMs": {
+          "type": "integer",
+          "description": "Optional epoch milliseconds of the latest reaction for live animation trigger."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomCode",
+        "name",
+        "createdBy",
+        "hostUid",
+        "hostName",
+        "active",
+        "guestsCanAdd",
+        "guestsCanControl",
+        "memberUids",
+        "memberNames",
+        "invitedUids",
+        "currentTrackId",
+        "currentTrackTitle",
+        "currentTrackArtist",
+        "currentTrackDurationMs",
+        "currentQueueIndex",
+        "playing",
+        "positionMs",
+        "playbackUpdatedAtMs",
+        "queue",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1013,6 +1154,12 @@
         "$ref": "#/entities/AppReleaseConfig"
       },
       "description": "Live app release config document (/app_config/latest_release) readable by signed-in users and writable only by the JH Music developer."
+    },
+    "/jam_sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/JamSession"
+      },
+      "description": "Real-time collaborative Group Jam rooms keyed by jam_<ROOMCODE> with Host playback sync and shared group song queues."
     }
   }
 }

@@ -76,12 +76,18 @@
 # ==============================================================================
 -keep class com.example.data.cloud.** { *; }
 -keep class com.example.chat.** { *; }
+-keep class com.example.jam.** { *; }
 -keepclassmembers class com.example.data.cloud.** {
     public <init>(...);
     public <fields>;
     public <methods>;
 }
 -keepclassmembers class com.example.chat.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.example.jam.** {
     public <init>(...);
     public <fields>;
     public <methods>;

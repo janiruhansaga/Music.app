@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
@@ -64,6 +65,7 @@ import com.example.data.cloud.ListeningPresence
 import com.example.data.cloud.PublicPlaylist
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.Track
+import com.example.jam.JamSession
 import com.example.ui.components.AdaptiveGlassCard
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.FriendsListeningStrip
@@ -107,6 +109,9 @@ fun HomeScreen(
     onOpenSongFinder: () -> Unit = {},
     isDualEarbudPlaying: Boolean = false,
     onOpenDualEarbud: () -> Unit = {},
+    activeJamSession: JamSession? = null,
+    availableFriendJamsCount: Int = 0,
+    onOpenGroupJam: () -> Unit = {},
     liveActiveUsersCount: Int? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -184,7 +189,29 @@ fun HomeScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val jamHighlight = activeJamSession != null || availableFriendJamsCount > 0
+                            FilledTonalIconButton(
+                                onClick = onOpenGroupJam,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (activeJamSession != null) {
+                                        Color(0xFF8B5CF6).copy(alpha = 0.92f)
+                                    } else if (availableFriendJamsCount > 0) {
+                                        Color(0xFF7C3AED).copy(alpha = 0.72f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.45f)
+                                    },
+                                    contentColor = if (jamHighlight) Color.White else Color(0xFFD8B4FE),
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_group_jam_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = stringResource(R.string.jam_title),
+                                )
+                            }
                             FilledTonalIconButton(
                                 onClick = onOpenDualEarbud,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -343,6 +370,80 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Group Jam Banner (shown while hosting/participating in a Jam OR when a friend invited you)
+        if (activeJamSession != null || availableFriendJamsCount > 0) {
+            item(key = "group_jam_live_banner") {
+                val isHosting = activeJamSession?.isHost(currentUserId) == true
+                val titleText = if (activeJamSession != null) {
+                    stringResource(
+                        if (isHosting) R.string.jam_home_banner_live_host else R.string.jam_home_banner_live_guest,
+                        activeJamSession.name,
+                        activeJamSession.memberUids.size,
+                    )
+                } else {
+                    "Live Group Jam ($availableFriendJamsCount active)"
+                }
+                val subtitleText = if (activeJamSession != null) {
+                    if (activeJamSession.currentTrackTitle.isNotBlank()) {
+                        "♪ ${activeJamSession.currentTrackTitle} • Code ${activeJamSession.roomCode}"
+                    } else {
+                        stringResource(R.string.jam_home_banner_tap_open)
+                    }
+                } else {
+                    "Your friends are jamming live — tap to join & add songs together!"
+                }
+                Surface(
+                    onClick = onOpenGroupJam,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF4C1D95).copy(alpha = 0.58f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isHosting) Color(0xFFFBBF24).copy(alpha = 0.55f) else Color(0xFFA78BFA).copy(alpha = 0.55f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("home_group_jam_live_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF8B5CF6).copy(alpha = 0.45f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null,
+                                tint = if (isHosting) Color(0xFFFDE68A) else Color.White,
+                                modifier = Modifier.padding(8.dp).size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE9D5FF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

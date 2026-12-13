@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -164,6 +165,8 @@ fun NowPlayingSheet(
     onShareTrack: (Track) -> Unit,
     onArtistClick: (Track) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
+    isGroupJamActive: Boolean = false,
+    onOpenGroupJam: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = playbackState.currentTrack ?: return
@@ -277,17 +280,31 @@ fun NowPlayingSheet(
                     }
                 }
 
-                IconButton(
-                    onClick = { onAddToPlaylist(track) },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("player_add_playlist_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = stringResource(R.string.playlist_add_to),
-                        tint = Color.White,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenGroupJam,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("player_group_jam_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = stringResource(R.string.jam_title),
+                            tint = if (isGroupJamActive) Color(0xFFD8B4FE) else Color.White.copy(alpha = 0.88f),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onAddToPlaylist(track) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("player_add_playlist_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = stringResource(R.string.playlist_add_to),
+                            tint = Color.White,
+                        )
+                    }
                 }
             }
 

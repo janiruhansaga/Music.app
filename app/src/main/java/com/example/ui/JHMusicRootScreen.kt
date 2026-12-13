@@ -150,6 +150,10 @@ import com.example.chat.ChatLockManager
 import com.example.chat.ChatNotificationMonitor
 import com.example.chat.ChatRepository
 import com.example.chat.ChatViewModel
+import com.example.jam.GroupJamRepository
+import com.example.jam.GroupJamViewModel
+import com.example.jam.JamUiState
+import com.example.ui.components.GroupJamOverlay
 import com.example.ui.screens.chat.ChatRoomScreen
 import com.example.ui.screens.chat.GuestChatSignInPrompt
 import com.example.ui.screens.chat.OneTimePhotoViewer
@@ -227,6 +231,31 @@ fun JHMusicRootScreen(
                         onActiveRoomChanged = { roomId ->
                             chatNotificationMonitor?.setActiveOpenRoom(roomId)
                         },
+                    )
+                }
+            },
+        )
+    } else {
+        null
+    }
+
+    val groupJamViewModel: GroupJamViewModel? = if (currentUser != null) {
+        val currentUserId = currentUser.uid
+        viewModel(
+            key = "jam_$currentUserId",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    GroupJamViewModel(
+                        repository = GroupJamRepository(db),
+                        playbackController = viewModel.playbackController,
+                        currentUserId = currentUserId,
+                        currentDisplayName = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Host",
+                        currentPhotoUrl = currentUser.photoUrl?.toString(),
                     )
                 }
             },
@@ -380,6 +409,7 @@ fun JHMusicRootScreen(
     var showLyricsQuoteCardSheet by remember { mutableStateOf(false) }
     var showSongFinderSheet by remember { mutableStateOf(false) }
     var showDualEarbudSheet by remember { mutableStateOf(false) }
+    var showGroupJamOverlay by remember { mutableStateOf(false) }
 
     LaunchedEffect(commuteShareOpenEvent) {
         if (commuteShareOpenEvent > 0L) {
@@ -464,6 +494,17 @@ fun JHMusicRootScreen(
         chatViewModel.currentChatUser.collectAsStateWithLifecycle().value
     } else {
         null
+    }
+    val groupJamState = if (groupJamViewModel != null) {
+        groupJamViewModel.uiState.collectAsStateWithLifecycle().value
+    } else {
+        JamUiState()
+    }
+    LaunchedEffect(currentChatUser?.effectiveName, currentUser?.displayName, currentUser?.photoUrl, groupJamViewModel) {
+        groupJamViewModel?.updateUserProfileMeta(
+            displayName = currentChatUser?.effectiveName ?: currentUser?.displayName,
+            photoUrl = currentChatUser?.photoUrl ?: currentUser?.photoUrl?.toString(),
+        )
     }
     val chatFriendships = if (chatViewModel != null) {
         chatViewModel.friendships.collectAsStateWithLifecycle().value
@@ -801,6 +842,9 @@ fun JHMusicRootScreen(
                                         },
                                         isDualEarbudPlaying = dualEarbudState.isAnyPlaying,
                                         onOpenDualEarbud = { showDualEarbudSheet = true },
+                                        activeJamSession = groupJamState.activeSession,
+                                        availableFriendJamsCount = groupJamState.availableFriendJams.size,
+                                        onOpenGroupJam = { showGroupJamOverlay = true },
                                         liveActiveUsersCount = liveActiveUsersCount,
                                     )
                                 }
@@ -998,6 +1042,7 @@ fun JHMusicRootScreen(
                                         onSignOut = {
                                             onResetGuestPromptAfterSignOut()
                                             coroutineScope.launch {
+                                                groupJamViewModel?.leaveActiveJamBeforeSignOut()
                                                 cloudViewModel?.markAppPresenceInactiveBeforeSignOut()
                                                 signOutGoogle(
                                                     credentialManager = credentialManager,
@@ -1181,6 +1226,11 @@ fun JHMusicRootScreen(
                             viewModel.openArtistByName(track.artist, track.thumbnailUrl)
                         },
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
+                        isGroupJamActive = groupJamState.activeSession != null,
+                        onOpenGroupJam = {
+                            isPlayerExpanded = false
+                            showGroupJamOverlay = true
+                        },
                     )
                 }
 
@@ -1359,6 +1409,82 @@ fun JHMusicRootScreen(
                     }
                 }
 
+                // Full-screen Real-Time Collaborative Group Jam Overlay
+                AnimatedVisibility(
+                    visible = showGroupJamOverlay,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it }),
+                ) {
+                    GroupJamOverlay(
+                        currentUserId = currentUser?.uid,
+                        currentUserName = currentChatUser?.effectiveName
+                            ?: currentUser?.displayName
+                            ?: "Host",
+                        uiState = groupJamState,
+                        playbackState = playbackState,
+                        friendships = chatFriendships,
+                        favoriteTracks = libraryState.favorites,
+                        historyTracks = libraryState.history,
+                        pickerSearchResults = dualPickerSearchResults,
+                        isSearchingPicker = isSearchingDualPicker,
+                        onSearchPicker = viewModel::searchForDualEarbudPicker,
+                        onCreateJam = { roomName, invites, canAdd, canControl ->
+                            groupJamViewModel?.createGroupJam(
+                                roomName = roomName,
+                                invitedFriendUids = invites,
+                                guestsCanAdd = canAdd,
+                                guestsCanControl = canControl,
+                            )
+                        },
+                        onJoinByCode = { code -> groupJamViewModel?.joinByCode(code) },
+                        onJoinSession = { jam -> groupJamViewModel?.joinExistingSession(jam) },
+                        onLeaveOrEnd = { groupJamViewModel?.leaveOrEndSession() },
+                        onAddSongToQueue = { track -> groupJamViewModel?.addSongToGroupQueue(track) },
+                        onRemoveSongFromQueue = { entryId -> groupJamViewModel?.removeSongFromGroupQueue(entryId) },
+                        onPlayQueueIndex = { index -> groupJamViewModel?.playQueueEntry(index) },
+                        onTogglePlayPause = { groupJamViewModel?.toggleJamPlayPause() },
+                        onSkipNext = { groupJamViewModel?.skipNextInJam() },
+                        onSkipPrevious = { groupJamViewModel?.skipPreviousInJam() },
+                        onSyncNow = { groupJamViewModel?.syncNowWithHost() },
+                        onSendReaction = { emoji -> groupJamViewModel?.sendReaction(emoji) },
+                        onUpdatePermissions = { canAdd, canControl ->
+                            groupJamViewModel?.updatePermissions(canAdd, canControl)
+                        },
+                        onInviteFriends = { uids -> groupJamViewModel?.inviteFriends(uids) },
+                        onTransferHost = { targetUid -> groupJamViewModel?.transferHost(targetUid) },
+                        onKickMember = { targetUid -> groupJamViewModel?.kickMember(targetUid) },
+                        onSaveQueueAsPlaylist = { roomName, hostName, tracks ->
+                            viewModel.saveGroupJamAsPlaylist(roomName, hostName, tracks)
+                        },
+                        onSignInWithGoogle = {
+                            if (!isSigningInFromSettings) {
+                                isSigningInFromSettings = true
+                                settingsAuthError = null
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isSigningInFromSettings = false
+                                        settingsAuthError = null
+                                        viewModel.showUserMessage("Signed in with Google")
+                                    },
+                                    onAuthError = { msg ->
+                                        isSigningInFromSettings = false
+                                        settingsAuthError = msg
+                                        viewModel.showUserMessage(msg)
+                                    },
+                                    onAuthCancelled = {
+                                        isSigningInFromSettings = false
+                                    },
+                                    scope = coroutineScope,
+                                )
+                            }
+                        },
+                        onShowMessage = viewModel::showUserMessage,
+                        onDismiss = { showGroupJamOverlay = false },
+                    )
+                }
+
                 // Customizable festive snowfall overlay (ON/OFF, On App Open / Always / Periodic, scale)
                 ChristmasSnowOverlay(
                     enabled = userPreferences.snowfallEnabled,
@@ -1409,6 +1535,11 @@ fun JHMusicRootScreen(
                 onPlayInRightEarbud = {
                     viewModel.sendTrackToDualEarbud(EarbudChannelSide.RIGHT, track)
                     showDualEarbudSheet = true
+                },
+                onAddToGroupJam = if (groupJamState.activeSession?.canUserAddSongs(currentUser?.uid) == true && !track.isLocal) {
+                    { groupJamViewModel?.addSongToGroupQueue(track) }
+                } else {
+                    null
                 },
             )
         }

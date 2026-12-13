@@ -1602,3 +1602,231 @@ test("UserCloudBackup: owner-only create/get/list/update/delete; blocks unauth, 
   );
 });
 
+// --- 16. Real-Time Collaborative Group Jam Sessions (/jam_sessions/{sessionId}) ---
+
+test("GroupJam: Host starts session, friends join by code/invite, build group songs, react, transfer host & end with terminal lock", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const code = "7K4P9X";
+  const sessionId = `jam_${code}`;
+
+  const validSession = {
+    roomCode: code,
+    name: "Friday Night Sinhala Jam",
+    createdBy: ALICE_UID,
+    hostUid: ALICE_UID,
+    hostName: "Alice",
+    active: true,
+    guestsCanAdd: true,
+    guestsCanControl: false,
+    memberUids: [ALICE_UID],
+    memberNames: { [ALICE_UID]: "Alice" },
+    memberPhotos: {},
+    invitedUids: [BOB_UID],
+    currentTrackId: "track_1",
+    currentTrackTitle: "Sanda Renu",
+    currentTrackArtist: "Kasun Kalhara",
+    currentTrackThumbnailUrl: "https://i.ytimg.com/vi/track_1/hqdefault.jpg",
+    currentTrackDurationMs: 240000,
+    currentQueueIndex: 0,
+    playing: true,
+    positionMs: 12000,
+    playbackUpdatedAtMs: Date.now() - 2000,
+    queue: [
+      {
+        entryId: "e1",
+        trackId: "track_1",
+        title: "Sanda Renu",
+        artist: "Kasun Kalhara",
+        album: "Single",
+        durationMs: 240000,
+        thumbnailUrl: "https://i.ytimg.com/vi/track_1/hqdefault.jpg",
+        addedByUid: ALICE_UID,
+        addedByName: "Alice",
+        addedAtMs: Date.now() - 4000,
+      },
+    ],
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated blocked
+  await assertFails(unauthDb.collection("jam_sessions").doc(sessionId).set(validSession));
+  await assertFails(unauthDb.collection("jam_sessions").doc(sessionId).get());
+
+  // Mismatched doc ID vs roomCode blocked
+  await assertFails(
+    aliceDb.collection("jam_sessions").doc("jam_WRONG1").set(validSession)
+  );
+
+  // Spoofed hostUid blocked on create
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).set(validSession)
+  );
+
+  // Alice starts the Group Jam and becomes Host
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).set(validSession)
+  );
+
+  // Unfiltered list on jam_sessions MUST fail
+  await assertFails(bobDb.collection("jam_sessions").get());
+
+  // Bob sees the live Jam via invitedUids filter & Alice sees via memberUids filter
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").where("invitedUids", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").where("memberUids", "array-contains", ALICE_UID).get()
+  );
+
+  // Bob CANNOT hijack hostUid while joining
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      hostUid: BOB_UID,
+      hostName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // Bob joins the Group Jam cleanly (adds ONLY himself)
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // Charlie (NOT a member yet) CANNOT add songs to the queue or send reactions
+  await assertFails(
+    charlieDb.collection("jam_sessions").doc(sessionId).update({
+      lastReactionEmoji: "🔥",
+      lastReactionBy: "Charlie",
+      lastReactionAtMs: Date.now() - 2500,
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob (joined guest) collaboratively adds a song to the group queue (guestsCanAdd == true)
+  const queueWithBobSong = [
+    ...validSession.queue,
+    {
+      entryId: "e2",
+      trackId: "track_2",
+      title: "Oba Ha",
+      artist: "Mihindu Ariyaratne",
+      album: "",
+      durationMs: 215000,
+      thumbnailUrl: "",
+      addedByUid: BOB_UID,
+      addedByName: "Bob",
+      addedAtMs: Date.now() - 2500,
+    },
+  ];
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      queue: queueWithBobSong,
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob sends a live emoji reaction
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      lastReactionEmoji: "🔥",
+      lastReactionBy: "Bob",
+      lastReactionAtMs: Date.now() - 2200,
+      updatedAt: new Date(Date.now() - 2200),
+    })
+  );
+
+  // Bob CANNOT control playback while guestsCanControl == false
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      playing: false,
+      positionMs: 45000,
+      playbackUpdatedAtMs: Date.now() - 2000,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Alice (Host) turns on Co-DJ playback control and syncs playback
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).update({
+      guestsCanControl: true,
+      playing: true,
+      positionMs: 30000,
+      playbackUpdatedAtMs: Date.now() - 1800,
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+
+  // Now Bob (Co-DJ) CAN pause/seek playback
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      playing: false,
+      positionMs: 35000,
+      playbackUpdatedAtMs: Date.now() - 1600,
+      updatedAt: new Date(Date.now() - 1600),
+    })
+  );
+
+  // Alice (Host) locks guestsCanAdd = false -> Bob is blocked from editing queue
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).update({
+      guestsCanAdd: false,
+      updatedAt: new Date(Date.now() - 1400),
+    })
+  );
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      queue: validSession.queue,
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+
+  // Alice transfers Host crown to Bob!
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).update({
+      hostUid: BOB_UID,
+      hostName: "Bob",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Now Alice is a guest and can leave cleanly
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [BOB_UID],
+      memberNames: { [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Bob (new Host) ends the Group Jam (active -> false)
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      active: false,
+      playing: false,
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+
+  // Terminal state lock: once active == false, even Host cannot mutate it further
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      active: true,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+});
+
+
