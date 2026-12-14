@@ -3,6 +3,13 @@ package com.example.story
 import androidx.compose.runtime.Immutable
 import com.example.domain.model.Track
 
+enum class StoryStudioTab(val shortLabel: String) {
+    ISRC("IG ISRC"),
+    STYLE("Photo"),
+    LYRICS("Lyrics"),
+    CLIP("Trim"),
+}
+
 enum class StoryLyricAnimation(
     val displayName: String,
     val subtitle: String,
@@ -102,7 +109,11 @@ data class StoryTransform(
 
 @Immutable
 data class StoryStudioUiState(
+    val isOpen: Boolean = false,
     val track: Track? = null,
+    val initialTab: StoryStudioTab = StoryStudioTab.ISRC,
+    val resolvedDurationMs: Long = 0L,
+    val isResolvingDuration: Boolean = false,
     val clipStartMs: Long = 0L,
     val clipDurationSec: Int = 15,
     val customBackgroundUri: String? = null,
@@ -125,13 +136,31 @@ data class StoryStudioUiState(
     val exportErrorMessage: String? = null,
     val lastExportedFilePath: String? = null,
     val activeShareTarget: StoryShareTarget? = null,
+    // Instagram ISRC Finder state
+    val isrcQuery: String = "",
+    val isrcResults: List<IsrcTrackResult> = emptyList(),
+    val isSearchingIsrc: Boolean = false,
+    val isrcErrorMessage: String? = null,
+    val lastCopiedIsrc: String? = null,
 ) {
     val clipDurationMs: Long
         get() = clipDurationSec * 1000L
 
+    /**
+     * Always returns a usable song duration so the Clip Trimmer slider is NEVER locked at 0:00
+     * even when a Search/Home track hasn't reported its exact duration yet.
+     */
+    val effectiveDurationMs: Long
+        get() = resolvedDurationMs.takeIf { it > 0L }
+            ?: track?.durationMs?.takeIf { it > 0L }
+            ?: 210_000L
+
+    val hasExactDuration: Boolean
+        get() = (resolvedDurationMs > 0L) || ((track?.durationMs ?: 0L) > 0L)
+
     val maxClipStartMs: Long
         get() {
-            val total = track?.durationMs ?: 0L
+            val total = effectiveDurationMs
             return if (total > clipDurationMs) total - clipDurationMs else 0L
         }
 }

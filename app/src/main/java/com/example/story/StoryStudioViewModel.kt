@@ -28,6 +28,7 @@ class StoryStudioViewModel @Inject constructor(
     private val playbackController: PlaybackController,
     private val aiStoryLyricsGenerator: AiStoryLyricsGenerator,
     private val storyVideoExporter: StoryVideoExporter,
+    private val isrcFinderClient: IsrcFinderClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StoryStudioUiState())
@@ -38,6 +39,8 @@ class StoryStudioViewModel @Inject constructor(
     private var usingSyncedSource: Boolean = false
 
     private var loadLyricsJob: Job? = null
+    private var resolveDurationJob: Job? = null
+    private var isrcSearchJob: Job? = null
     private var aiLyricsJob: Job? = null
     private var exportJob: Job? = null
     private var previewTimerJob: Job? = null
@@ -46,28 +49,69 @@ class StoryStudioViewModel @Inject constructor(
         track: Track,
         existingLyrics: LyricsState? = null,
         currentPlaybackPositionMs: Long = 0L,
+        initialTab: StoryStudioTab = StoryStudioTab.ISRC,
     ) {
         cancelRunningJobs()
         cachedSyncedLines = emptyList()
         cachedPlainLyrics = null
         usingSyncedSource = false
 
-        val defaultDurationSec = 15
-        val clipLenMs = defaultDurationSec * 1000L
-        val maxStart = if (track.durationMs > clipLenMs) track.durationMs - clipLenMs else 0L
-        val smartStartMs = when {
-            currentPlaybackPositionMs in 1_000L..maxStart -> currentPlaybackPositionMs
-            track.durationMs >= 60_000L -> 30_000L.coerceAtMost(maxStart)
+        val playerState = playbackController.state.value
+        val knownDurationMs = when {
+            track.durationMs > 0L -> track.durationMs
+            playerState.currentTrack?.id == track.id && playerState.durationMs > 0L -> playerState.durationMs
             else -> 0L
         }
 
+        val defaultDurationSec = 15
+        val clipLenMs = defaultDurationSec * 1000L
+        val effectiveDur = if (knownDurationMs > 0L) knownDurationMs else 210_000L
+        val maxStart = (effectiveDur - clipLenMs).coerceAtLeast(0L)
+        val smartStartMs = when {
+            currentPlaybackPositionMs in 1_000L..maxStart -> currentPlaybackPositionMs
+            effectiveDur >= 60_000L -> 30_000L.coerceAtMost(maxStart)
+            else -> 0L
+        }
+
+        val cleanIsrcQuery = isrcFinderClient.buildCleanSearchQuery(track.title, track.artist)
+
         _uiState.value = StoryStudioUiState(
+            isOpen = true,
             track = track,
+            initialTab = initialTab,
+            resolvedDurationMs = knownDurationMs,
+            isResolvingDuration = knownDurationMs <= 0L,
             clipStartMs = smartStartMs,
             clipDurationSec = defaultDurationSec,
             isLoadingLyrics = true,
+            isrcQuery = cleanIsrcQuery,
+            isSearchingIsrc = cleanIsrcQuery.isNotBlank(),
         )
 
+        // 1) Resolve real audio duration asynchronously if the track came from Search/Home with durationMs == 0
+        if (knownDurationMs <= 0L) {
+            resolveDurationJob = viewModelScope.launch {
+                val resolved = runCatching { storyVideoExporter.resolveRealDurationMs(track) }.getOrDefault(0L)
+                _uiState.update { cur ->
+                    if (cur.track?.id != track.id) return@update cur
+                    val nextDur = if (resolved > 0L) resolved else cur.resolvedDurationMs
+                    val nextMaxStart = ((if (nextDur > 0L) nextDur else cur.effectiveDurationMs) - cur.clipDurationMs)
+                        .coerceAtLeast(0L)
+                    cur.copy(
+                        resolvedDurationMs = nextDur,
+                        isResolvingDuration = false,
+                        clipStartMs = cur.clipStartMs.coerceIn(0L, nextMaxStart),
+                    )
+                }
+            }
+        }
+
+        // 2) Auto-lookup official ISRC code for Instagram Story Music Sticker right away!
+        if (cleanIsrcQuery.isNotBlank()) {
+            searchIsrcNow(cleanIsrcQuery)
+        }
+
+        // 3) Load synced/plain lyrics
         if (existingLyrics is LyricsState.Synced || existingLyrics is LyricsState.Plain) {
             applyFetchedLyricsState(existingLyrics)
         } else {
@@ -79,10 +123,94 @@ class StoryStudioViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Opens the Story Studio directly on the Instagram ISRC Finder tab — works even if no track
+     * is currently playing so anyone can search any song and copy its `isrc:XXXXXXXXXXXX` code!
+     */
+    fun openIsrcFinder(currentTrack: Track? = null, existingLyrics: LyricsState? = null, positionMs: Long = 0L) {
+        if (currentTrack != null) {
+            openForTrack(
+                track = currentTrack,
+                existingLyrics = existingLyrics,
+                currentPlaybackPositionMs = positionMs,
+                initialTab = StoryStudioTab.ISRC,
+            )
+            return
+        }
+        cancelRunningJobs()
+        _uiState.value = StoryStudioUiState(
+            isOpen = true,
+            track = null,
+            initialTab = StoryStudioTab.ISRC,
+        )
+    }
+
     fun closeStudio() {
         stopAudioPreview()
         cancelRunningJobs()
         _uiState.value = StoryStudioUiState()
+    }
+
+    fun onIsrcQueryChange(query: String) {
+        _uiState.update {
+            it.copy(
+                isrcQuery = query,
+                isrcErrorMessage = null,
+            )
+        }
+    }
+
+    fun searchIsrcNow(queryOverride: String? = null) {
+        val query = (queryOverride ?: _uiState.value.isrcQuery).trim()
+        if (query.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isrcResults = emptyList(),
+                    isSearchingIsrc = false,
+                    isrcErrorMessage = "Type a song name or artist to find its Instagram ISRC code.",
+                )
+            }
+            return
+        }
+
+        isrcSearchJob?.cancel()
+        isrcSearchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isrcQuery = query,
+                    isSearchingIsrc = true,
+                    isrcErrorMessage = null,
+                )
+            }
+            try {
+                val results = isrcFinderClient.searchIsrc(query)
+                _uiState.update {
+                    it.copy(
+                        isrcResults = results,
+                        isSearchingIsrc = false,
+                        isrcErrorMessage = if (results.isEmpty()) {
+                            "No official ISRC code found for \"$query\". Try searching with shorter keywords or export the song clip below."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "ISRC search failed", e)
+                _uiState.update {
+                    it.copy(
+                        isSearchingIsrc = false,
+                        isrcErrorMessage = "Could not reach ISRC catalog. Check your internet connection and retry.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun markIsrcCopied(isrcQuery: String) {
+        _uiState.update { it.copy(lastCopiedIsrc = isrcQuery) }
     }
 
     private fun applyFetchedLyricsState(lyricsState: LyricsState) {
@@ -159,11 +287,15 @@ class StoryStudioViewModel @Inject constructor(
         }
     }
 
+    fun nudgeClipStartMs(deltaMs: Long) {
+        setClipStartMs(_uiState.value.clipStartMs + deltaMs)
+    }
+
     fun setClipDurationSec(durationSec: Int) {
         val safeDuration = if (durationSec >= 30) 30 else 15
         _uiState.update { current ->
             val clipMs = safeDuration * 1000L
-            val maxStart = ((current.track?.durationMs ?: 0L) - clipMs).coerceAtLeast(0L)
+            val maxStart = (current.effectiveDurationMs - clipMs).coerceAtLeast(0L)
             val clampedStart = current.clipStartMs.coerceIn(0L, maxStart)
             val updatedLines = when {
                 usingSyncedSource && cachedSyncedLines.isNotEmpty() ->
@@ -391,10 +523,19 @@ class StoryStudioViewModel @Inject constructor(
             if (!playbackController.state.value.isPlaying) {
                 playbackController.togglePlayPause()
             }
+            // Grab real player duration if we didn't have it yet
+            val playerDur = playbackController.state.value.durationMs
+            if (playerDur > 0L && state.resolvedDurationMs <= 0L) {
+                _uiState.update { it.copy(resolvedDurationMs = playerDur, isResolvingDuration = false) }
+            }
         } else {
             playbackController.playTrack(track, listOf(track))
             viewModelScope.launch {
-                delay(650L)
+                delay(750L)
+                val playerDur = playbackController.state.value.durationMs
+                if (playerDur > 0L && _uiState.value.resolvedDurationMs <= 0L) {
+                    _uiState.update { it.copy(resolvedDurationMs = playerDur, isResolvingDuration = false) }
+                }
                 if (_uiState.value.isPreviewPlayingAudio && state.clipStartMs > 0L) {
                     playbackController.seekTo(state.clipStartMs)
                 }
@@ -444,6 +585,12 @@ class StoryStudioViewModel @Inject constructor(
         stopAudioPreview()
         exportJob?.cancel()
 
+        // For Instagram Story: send clean song clip (no baked extra layers unless user added photo/lyrics)
+        // so users can add their own text, stickers, filters normally inside Instagram's native Story editor!
+        val cleanIgAudioMode = target == StoryShareTarget.INSTAGRAM_STORY &&
+            state.customBackgroundUri.isNullOrBlank() &&
+            !state.showLyrics
+
         exportJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -455,7 +602,11 @@ class StoryStudioViewModel @Inject constructor(
                 )
             }
             try {
-                val existingFile = state.lastExportedFilePath?.let { java.io.File(it) }
+                val existingFile = if (!cleanIgAudioMode) {
+                    state.lastExportedFilePath?.let { java.io.File(it) }
+                } else {
+                    null
+                }
                 val videoFile = if (existingFile != null && existingFile.exists() && existingFile.length() > 16_384L) {
                     existingFile
                 } else {
@@ -470,6 +621,7 @@ class StoryStudioViewModel @Inject constructor(
                         lyricAnimation = state.lyricAnimation,
                         lyricLines = state.lyricLines,
                         customBackgroundUri = state.customBackgroundUri,
+                        cleanAudioOnlyCanvas = cleanIgAudioMode,
                         onProgress = { progress, stage ->
                             _uiState.update {
                                 it.copy(
@@ -486,7 +638,7 @@ class StoryStudioViewModel @Inject constructor(
                         isExporting = false,
                         exportProgress = 1f,
                         exportStageLabel = "",
-                        lastExportedFilePath = videoFile.absolutePath,
+                        lastExportedFilePath = if (!cleanIgAudioMode) videoFile.absolutePath else null,
                         activeShareTarget = null,
                     )
                 }
@@ -549,7 +701,6 @@ class StoryStudioViewModel @Inject constructor(
                 )
             }
         }
-        // Fallback: take nearest lines starting right around clipStartMs and distribute cleanly
         val startIdx = lines.indexOfLast { it.timestampMs <= clipStartMs }.coerceAtLeast(0)
         val count = if (clipDurationMs >= 25_000L) 8 else 5
         val slice = lines.drop(startIdx).map { it.text.trim() }.filter { it.isNotBlank() }.take(count)
@@ -588,6 +739,8 @@ class StoryStudioViewModel @Inject constructor(
 
     private fun cancelRunningJobs() {
         loadLyricsJob?.cancel()
+        resolveDurationJob?.cancel()
+        isrcSearchJob?.cancel()
         aiLyricsJob?.cancel()
         exportJob?.cancel()
         previewTimerJob?.cancel()

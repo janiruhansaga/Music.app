@@ -859,6 +859,13 @@ fun JHMusicRootScreen(
                                         autoVibePlaylists = autoVibePlaylists,
                                         onOpenVibeMix = { vibeMix -> selectedVibeMixId = vibeMix.id },
                                         onPlayVibeMix = { vibeMix -> viewModel.playVibeMix(vibeMix, shuffle = false) },
+                                        onOpenIsrcFinder = {
+                                            storyViewModel.openIsrcFinder(
+                                                currentTrack = playbackState.currentTrack,
+                                                existingLyrics = lyricsState,
+                                                positionMs = playbackState.positionMs,
+                                            )
+                                        },
                                     )
                                 }
 
@@ -1530,9 +1537,9 @@ fun JHMusicRootScreen(
                     )
                 }
 
-                // Full-screen Story & Status Studio Overlay (Instagram Story / WhatsApp Status 9:16 MP4 + AI Lyrics)
+                // Full-screen Story & Status Studio + Instagram ISRC Finder Overlay
                 AnimatedVisibility(
-                    visible = storyStudioState.track != null,
+                    visible = storyStudioState.isOpen,
                     enter = slideInVertically(initialOffsetY = { it }),
                     exit = slideOutVertically(targetOffsetY = { it }),
                 ) {
@@ -1540,6 +1547,7 @@ fun JHMusicRootScreen(
                         state = storyStudioState,
                         onClose = storyViewModel::closeStudio,
                         onClipStartChange = storyViewModel::setClipStartMs,
+                        onNudgeClipStart = storyViewModel::nudgeClipStartMs,
                         onClipDurationChange = storyViewModel::setClipDurationSec,
                         onCustomBackgroundPicked = storyViewModel::setCustomBackgroundUri,
                         onBackdropThemeSelected = storyViewModel::setBackdropTheme,
@@ -1555,6 +1563,10 @@ fun JHMusicRootScreen(
                         onRestoreSongLyrics = storyViewModel::restoreSongSyncedLyrics,
                         onSaveManualLyrics = storyViewModel::applyManualCustomLyrics,
                         onToggleAudioPreview = storyViewModel::toggleAudioPreview,
+                        onIsrcQueryChange = storyViewModel::onIsrcQueryChange,
+                        onSearchIsrc = { storyViewModel.searchIsrcNow() },
+                        onIsrcCopied = storyViewModel::markIsrcCopied,
+                        onShowMessage = viewModel::showUserMessage,
                         onCancelExport = storyViewModel::cancelExport,
                         onExportAndShare = { target ->
                             storyViewModel.exportAndDeliver(

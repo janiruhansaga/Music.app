@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 36,
-  "latestVersionName": "1.9.1",
-  "releaseNotes": "JH Music v1.9.1 — Upgraded Story & Status Studio: ultra-fast MP4 export with zero stalls • Bright full-frame custom story photos with single-piece Instagram-style Music Stickers (IG Dark, IG White, IG Cover, Glass Mini) • Drag anywhere & pinch-to-resize song stickers and lyrics directly on the preview!",
+  "latestVersionCode": 37,
+  "latestVersionName": "1.9.2",
+  "releaseNotes": "JH Music v1.9.2 — NEW Instagram ISRC Finder: search any song, copy its official isrc: code in 1 tap & paste straight into Instagram Story's Music sticker • Fixed WhatsApp Status 'No audio available' with interleaved AAC-LC audio • Fixed song trimming on all tracks with auto duration detection & -5s/+5s steppers • Full mobile-responsive Story Studio layout!",
   "downloadUrl": "https://janiruhansaga.com"
 }

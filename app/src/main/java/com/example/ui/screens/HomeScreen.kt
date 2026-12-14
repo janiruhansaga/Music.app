@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
@@ -137,6 +138,7 @@ fun HomeScreen(
     autoVibePlaylists: List<AutoVibePlaylist> = emptyList(),
     onOpenVibeMix: (AutoVibePlaylist) -> Unit = {},
     onPlayVibeMix: (AutoVibePlaylist) -> Unit = {},
+    onOpenIsrcFinder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val glassEnabled = LocalGlassUiEnabled.current
@@ -366,6 +368,22 @@ fun HomeScreen(
                                                 imageVector = Icons.Rounded.DirectionsBus,
                                                 contentDescription = stringResource(R.string.commute_title),
                                                 tint = if (commuteAlarmState.isActive) Color.Black else Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenIsrcFinder()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("home_isrc_finder_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tag,
+                                                contentDescription = "Instagram ISRC Finder",
+                                                tint = Color(0xFFF472B6),
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
