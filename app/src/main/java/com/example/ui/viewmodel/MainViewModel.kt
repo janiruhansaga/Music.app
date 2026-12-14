@@ -32,11 +32,13 @@ import com.example.data.update.AppUpdateChecker
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.ArtistDetail
 import com.example.domain.model.ArtistItem
+import com.example.domain.model.AutoVibePlaylist
 import com.example.domain.model.HomeSection
 import com.example.domain.model.LyricsCandidate
 import com.example.domain.model.LyricsState
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
+import com.example.domain.vibe.AutoVibePlaylistEngine
 import com.example.player.AudioBeatAnalyzer
 import com.example.player.AudioBeatState
 import com.example.player.AudioEffectsController
@@ -53,10 +55,12 @@ import com.example.security.SecurityIntegrityManager
 import com.example.security.SecurityIntegrityReport
 import com.example.widget.JHMusicWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -246,6 +250,32 @@ class MainViewModel @Inject constructor(
         initialValue = LibraryUiState(),
     )
 
+    private val _vibeExtraTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    private val _enrichingVibeId = MutableStateFlow<String?>(null)
+    val enrichingVibeId: StateFlow<String?> = _enrichingVibeId.asStateFlow()
+
+    val autoVibePlaylists: StateFlow<List<AutoVibePlaylist>> = combine(
+        libraryState,
+        listeningSessions,
+        playbackState,
+        _homeState,
+        _vibeExtraTracks,
+    ) { library, sessions, playback, home, extraFresh ->
+        AutoVibePlaylistEngine.buildVibePlaylists(
+            history = library.history,
+            favorites = library.favorites,
+            downloads = library.downloads,
+            sessions = sessions,
+            currentTrack = playback.currentTrack,
+            similarTracks = home.similarTracks,
+            extraFreshByVibeId = extraFresh,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList(),
+    )
+
     private val _lyricsState = MutableStateFlow<LyricsState>(LyricsState.Idle)
     val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
 
@@ -289,6 +319,8 @@ class MainViewModel @Inject constructor(
     private var pendingMusicDriveAction: PendingMusicDriveAction? = null
 
     private var searchJob: Job? = null
+    private var latestSearchRequestId: Long = 0L
+    private var inFlightSearchKey: String? = null
     private var suggestionJob: Job? = null
     private var artistJob: Job? = null
     private var moodJob: Job? = null
@@ -504,10 +536,12 @@ class MainViewModel @Inject constructor(
 
     // Search, Suggestions & Search History
     fun onSearchQueryChanged(newQuery: String) {
-        _searchState.update { it.copy(query = newQuery) }
+        _searchState.update { it.copy(query = newQuery, errorMessage = null) }
         searchJob?.cancel()
+        inFlightSearchKey = null
         suggestionJob?.cancel()
         if (newQuery.isBlank()) {
+            latestSearchRequestId++
             _searchState.update {
                 it.copy(
                     artists = emptyList(),
@@ -522,13 +556,25 @@ class MainViewModel @Inject constructor(
         }
         suggestionJob = viewModelScope.launch {
             delay(200L)
-            val liveSuggestions = runCatching { repository.getSearchSuggestions(newQuery) }
-                .getOrDefault(emptyList())
-            _searchState.update { it.copy(suggestions = liveSuggestions) }
+            val liveSuggestions = try {
+                repository.getSearchSuggestions(newQuery)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            ensureActive()
+            if (_searchState.value.query == newQuery) {
+                _searchState.update { it.copy(suggestions = liveSuggestions) }
+            }
         }
+        val filterSnapshot = _searchState.value.filter
+        val key = searchKey(newQuery, filterSnapshot)
+        val reqId = ++latestSearchRequestId
+        inFlightSearchKey = key
         searchJob = viewModelScope.launch {
-            delay(500L)
-            executeSearch(newQuery, _searchState.value.filter, saveHistory = false)
+            delay(450L)
+            executeSearch(newQuery, filterSnapshot, saveHistory = false, requestId = reqId)
         }
     }
 
@@ -537,29 +583,47 @@ class MainViewModel @Inject constructor(
         val query = _searchState.value.query
         if (query.isNotBlank()) {
             searchJob?.cancel()
+            val reqId = ++latestSearchRequestId
+            inFlightSearchKey = searchKey(query, filter)
             searchJob = viewModelScope.launch {
-                executeSearch(query, filter, saveHistory = false)
+                executeSearch(query, filter, saveHistory = false, requestId = reqId)
             }
         }
     }
 
     fun selectSearchSuggestionOrHistory(term: String) {
-        _searchState.update { it.copy(query = term, suggestions = emptyList()) }
+        _searchState.update { it.copy(query = term, suggestions = emptyList(), errorMessage = null) }
         searchJob?.cancel()
         suggestionJob?.cancel()
+        val filterSnapshot = _searchState.value.filter
+        val reqId = ++latestSearchRequestId
+        inFlightSearchKey = searchKey(term, filterSnapshot)
         searchJob = viewModelScope.launch {
-            executeSearch(term, _searchState.value.filter, saveHistory = true)
+            executeSearch(term, filterSnapshot, saveHistory = true, requestId = reqId)
         }
     }
 
     fun submitSearchImmediately() {
-        val query = _searchState.value.query
+        val query = _searchState.value.query.trim()
         if (query.isBlank()) return
-        searchJob?.cancel()
+        val filterSnapshot = _searchState.value.filter
+        val key = searchKey(query, filterSnapshot)
         suggestionJob?.cancel()
-        _searchState.update { it.copy(suggestions = emptyList()) }
+        _searchState.update { it.copy(suggestions = emptyList(), errorMessage = null) }
+
+        // If the exact same search is already actively loading, let it finish instead of cancelling & restarting!
+        if (searchJob?.isActive == true && inFlightSearchKey == key && _searchState.value.isLoading) {
+            viewModelScope.launch {
+                runCatching { repository.saveSearchQuery(query) }
+            }
+            return
+        }
+
+        searchJob?.cancel()
+        val reqId = ++latestSearchRequestId
+        inFlightSearchKey = key
         searchJob = viewModelScope.launch {
-            executeSearch(query, _searchState.value.filter, saveHistory = true)
+            executeSearch(query, filterSnapshot, saveHistory = true, requestId = reqId)
         }
     }
 
@@ -574,61 +638,128 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    private suspend fun executeSearch(query: String, filter: SearchFilter, saveHistory: Boolean) {
+    private fun searchKey(query: String, filter: SearchFilter): String =
+        "${query.trim().lowercase()}|${filter.name}"
+
+    private suspend fun executeSearch(
+        query: String,
+        filter: SearchFilter,
+        saveHistory: Boolean,
+        requestId: Long,
+    ) {
+        if (requestId != latestSearchRequestId) return
         _searchState.update { it.copy(isLoading = true, errorMessage = null, hasSearched = true) }
         if (saveHistory) {
-            repository.saveSearchQuery(query)
-        }
-        runCatching {
-            when (filter) {
-                SearchFilter.ARTISTS -> coroutineScope {
-                    val artistsDeferred = async {
-                        runCatching { repository.searchArtists(query) }.getOrDefault(emptyList())
-                    }
-                    val songsDeferred = async {
-                        runCatching { repository.searchOnline(query, SearchFilter.ALL) }.getOrDefault(emptyList())
-                    }
-                    val matchedArtists = artistsDeferred.await()
-                    val matchedSongs = songsDeferred.await()
-                    matchedArtists to matchedSongs
-                }
-                SearchFilter.ALL,
-                SearchFilter.SONGS,
-                -> coroutineScope {
-                    val artistsDeferred = async {
-                        runCatching { repository.searchArtists(query) }
-                            .getOrDefault(emptyList())
-                            .take(3)
-                    }
-                    val songsDeferred = async {
-                        repository.searchOnline(query, filter)
-                    }
-                    val matchedArtists = artistsDeferred.await()
-                    val matchedSongs = songsDeferred.await()
-                    matchedArtists to matchedSongs
-                }
-                else -> {
-                    emptyList<ArtistItem>() to repository.searchOnline(query, filter)
-                }
+            try {
+                repository.saveSearchQuery(query)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Non-fatal history write failure
             }
         }
-            .onSuccess { (artists, tracks) ->
+
+        try {
+            var outcome = fetchSearchBatch(query, filter)
+            // Single silent fast retry if transient network hiccup returned empty on first try
+            if (outcome.first.isEmpty() && outcome.second.isEmpty()) {
+                delay(220L)
+                if (requestId != latestSearchRequestId) return
+                outcome = fetchSearchBatch(query, filter)
+            }
+            if (requestId != latestSearchRequestId) return
+            inFlightSearchKey = null
+            _searchState.update {
+                it.copy(
+                    isLoading = false,
+                    artists = outcome.first,
+                    results = outcome.second,
+                    errorMessage = null,
+                )
+            }
+        } catch (ce: CancellationException) {
+            // Never surface coroutine cancellation to the UI
+            throw ce
+        } catch (firstErr: Throwable) {
+            // One silent automatic retry before showing any network error so first search succeeds reliably
+            try {
+                delay(250L)
+                if (requestId != latestSearchRequestId) return
+                val retryOutcome = fetchSearchBatch(query, filter)
+                if (requestId != latestSearchRequestId) return
+                inFlightSearchKey = null
                 _searchState.update {
                     it.copy(
                         isLoading = false,
-                        artists = artists,
-                        results = tracks,
+                        artists = retryOutcome.first,
+                        results = retryOutcome.second,
+                        errorMessage = null,
                     )
                 }
-            }
-            .onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (requestId != latestSearchRequestId) return
+                inFlightSearchKey = null
+                val friendly = firstErr.message
+                    ?.takeUnless { it.contains("cancel", ignoreCase = true) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't load results right now. Please check your internet and try again."
                 _searchState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.message ?: "Search failed",
+                        errorMessage = friendly,
                     )
                 }
             }
+        }
+    }
+
+    private suspend fun fetchSearchBatch(
+        query: String,
+        filter: SearchFilter,
+    ): Pair<List<ArtistItem>, List<Track>> = when (filter) {
+        SearchFilter.ARTISTS -> coroutineScope {
+            val artistsDeferred = async {
+                try {
+                    repository.searchArtists(query)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            val songsDeferred = async {
+                try {
+                    repository.searchOnline(query, SearchFilter.ALL)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            artistsDeferred.await() to songsDeferred.await()
+        }
+        SearchFilter.ALL,
+        SearchFilter.SONGS,
+        -> coroutineScope {
+            val artistsDeferred = async {
+                try {
+                    repository.searchArtists(query).take(3)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            val songsDeferred = async {
+                repository.searchOnline(query, filter)
+            }
+            artistsDeferred.await() to songsDeferred.await()
+        }
+        else -> {
+            emptyList<ArtistItem>() to repository.searchOnline(query, filter)
+        }
     }
 
     // Artist Profile & Songs Browser
@@ -642,25 +773,29 @@ class MainViewModel @Inject constructor(
             errorMessage = null,
         )
         artistJob = viewModelScope.launch {
-            runCatching { repository.fetchArtistDetail(artist) }
-                .onSuccess { detail ->
-                    _artistState.update {
-                        it.copy(
-                            isLoading = false,
-                            artist = detail.artist,
-                            detail = detail,
-                            errorMessage = if (detail.allSongs.isEmpty()) "No songs found for ${detail.artist.name}" else null,
-                        )
-                    }
+            try {
+                val detail = repository.fetchArtistDetail(artist)
+                ensureActive()
+                _artistState.update {
+                    it.copy(
+                        isLoading = false,
+                        artist = detail.artist,
+                        detail = detail,
+                        errorMessage = if (detail.allSongs.isEmpty()) "No songs found for ${detail.artist.name}" else null,
+                    )
                 }
-                .onFailure { err ->
-                    _artistState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = err.message ?: "Could not load artist songs",
-                        )
-                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _artistState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = err.message
+                            ?.takeUnless { it.contains("cancel", ignoreCase = true) }
+                            ?: "Could not load artist songs",
+                    )
                 }
+            }
         }
     }
 
@@ -1154,6 +1289,78 @@ class MainViewModel @Inject constructor(
                 tracks = tracks,
             )
             showMessage("Saved \"$playlistName\" (${tracks.size} songs) to your Library")
+        }
+    }
+
+    fun playVibeMix(vibeMix: AutoVibePlaylist, shuffle: Boolean = false) {
+        val queue = vibeMix.domainTracks
+        if (queue.isEmpty()) return
+        val playList = if (shuffle) queue.shuffled() else queue
+        playbackController.playQueue(playList, startIndex = 0)
+        showMessage(
+            if (shuffle) "Shuffling ${vibeMix.title}" else "Playing ${vibeMix.title}",
+        )
+    }
+
+    fun enrichVibeMixWithFreshTracks(vibeMix: AutoVibePlaylist) {
+        if (_enrichingVibeId.value == vibeMix.id) return
+        viewModelScope.launch {
+            _enrichingVibeId.value = vibeMix.id
+            try {
+                val seedTrack = vibeMix.domainTracks.firstOrNull { !it.isLocal }
+                val fetched = buildList<Track> {
+                    if (seedTrack != null) {
+                        val similar = try {
+                            repository.fetchRelatedTracks(seedTrack.id)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        addAll(similar)
+                    }
+                    if (size < 8) {
+                        val searched = try {
+                            repository.searchOnline(vibeMix.discoveryQuery, SearchFilter.SONGS)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        addAll(searched)
+                    }
+                }.distinctBy { it.id }
+
+                if (fetched.isNotEmpty()) {
+                    _vibeExtraTracks.update { current ->
+                        val existing = current[vibeMix.id].orEmpty()
+                        current + (vibeMix.id to (existing + fetched).distinctBy { it.id }.take(15))
+                    }
+                    showMessage("Blended fresh ${vibeMix.title} tracks with your favorites")
+                } else {
+                    showMessage("No extra tracks found for this vibe right now")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (_enrichingVibeId.value == vibeMix.id) {
+                    _enrichingVibeId.value = null
+                }
+            }
+        }
+    }
+
+    fun saveVibeMixAsPlaylist(vibeMix: AutoVibePlaylist) {
+        val tracks = vibeMix.domainTracks
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            repository.savePublicPlaylistCopy(
+                name = vibeMix.title,
+                description = "${vibeMix.subtitle} • Auto Vibe Mix",
+                coverUrl = vibeMix.coverArtUrls.firstOrNull(),
+                tracks = tracks,
+            )
+            showMessage("Saved \"${vibeMix.title}\" (${tracks.size} songs) to your Library")
         }
     }
 

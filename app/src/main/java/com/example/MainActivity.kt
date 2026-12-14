@@ -28,6 +28,7 @@ import com.example.data.preferences.AppPreferencesRepository
 import com.example.security.SecureScreenEffect
 import com.example.security.SecurityIntegrityManager
 import com.example.security.SecurityTamperBlockingScreen
+import com.example.security.configureAppCheck
 import com.example.ui.JHMusicRootScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
@@ -56,6 +57,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

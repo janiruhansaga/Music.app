@@ -117,11 +117,18 @@
 
     </application>
 
-    <!-- Allow Android 11+ visibility for system SpeechRecognizer service (Mic Song Finder) -->
+    <!-- Allow Android 11+ visibility for SpeechRecognizer, Instagram Stories & WhatsApp Status -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="com.instagram.share.ADD_TO_STORY" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
     </queries>
 
 </manifest>

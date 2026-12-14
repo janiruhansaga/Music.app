@@ -73,6 +73,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +120,7 @@ import com.example.ui.components.CommuteStopAlarmSheet
 import com.example.player.EarbudChannelSide
 import com.example.ui.components.CustomLyricsEditorSheet
 import com.example.ui.components.DualEarbudStudioSheet
+import com.example.ui.components.VibeMixDetailSheet
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.GlassNavTabItem
 import com.example.ui.components.JHMusicMiniPlayer
@@ -129,8 +132,10 @@ import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.PublicPlaylistDetailOverlay
 import com.example.ui.components.ReinstallDriveRestoreDialog
 import com.example.ui.components.SantaSleighIntroOverlay
+import com.example.story.StoryStudioViewModel
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.SongFinderSheet
+import com.example.ui.components.StoryStudioOverlay
 import com.example.ui.components.TrackOptionsBottomSheet
 import com.example.ui.components.shareTrack
 import com.example.ui.screens.HomeScreen
@@ -191,6 +196,7 @@ fun JHMusicRootScreen(
     chatNotificationMonitor: ChatNotificationMonitor? = null,
     onResetGuestPromptAfterSignOut: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
+    storyViewModel: StoryStudioViewModel = hiltViewModel(),
 ) {
     val cloudViewModel: CloudLibraryViewModel? = if (currentUser != null) {
         val currentUserId = currentUser.uid
@@ -295,6 +301,10 @@ fun JHMusicRootScreen(
     val dualEarbudState by viewModel.dualEarbudState.collectAsStateWithLifecycle()
     val dualPickerSearchResults by viewModel.dualPickerSearchResults.collectAsStateWithLifecycle()
     val isSearchingDualPicker by viewModel.isSearchingDualPicker.collectAsStateWithLifecycle()
+    val autoVibePlaylists by viewModel.autoVibePlaylists.collectAsStateWithLifecycle()
+    val enrichingVibeId by viewModel.enrichingVibeId.collectAsStateWithLifecycle()
+    val storyStudioState by storyViewModel.uiState.collectAsStateWithLifecycle()
+    var selectedVibeMixId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val cloudFavoritesState = if (cloudViewModel != null) {
         cloudViewModel.cloudFavorites.collectAsStateWithLifecycle().value
@@ -846,6 +856,9 @@ fun JHMusicRootScreen(
                                         availableFriendJamsCount = groupJamState.availableFriendJams.size,
                                         onOpenGroupJam = { showGroupJamOverlay = true },
                                         liveActiveUsersCount = liveActiveUsersCount,
+                                        autoVibePlaylists = autoVibePlaylists,
+                                        onOpenVibeMix = { vibeMix -> selectedVibeMixId = vibeMix.id },
+                                        onPlayVibeMix = { vibeMix -> viewModel.playVibeMix(vibeMix, shuffle = false) },
                                     )
                                 }
 
@@ -1171,6 +1184,31 @@ fun JHMusicRootScreen(
                     }
                 }
 
+                // Clear any lingering TextField focus/cursor handle popup whenever an overlay opens or tab changes
+                val rootFocusManager = LocalFocusManager.current
+                val rootKeyboardController = LocalSoftwareKeyboardController.current
+                LaunchedEffect(currentDestination?.route) {
+                    rootFocusManager.clearFocus(force = true)
+                    rootKeyboardController?.hide()
+                }
+                LaunchedEffect(
+                    isPlayerExpanded,
+                    artistState.isOpen,
+                    showGroupJamOverlay,
+                    showSongFinderSheet,
+                    showCommuteAlarmSheet,
+                ) {
+                    if (isPlayerExpanded ||
+                        artistState.isOpen ||
+                        showGroupJamOverlay ||
+                        showSongFinderSheet ||
+                        showCommuteAlarmSheet
+                    ) {
+                        rootFocusManager.clearFocus(force = true)
+                        rootKeyboardController?.hide()
+                    }
+                }
+
                 // Full-screen Now Playing Overlay with Dynamic Palette Gradient & Synced Lyrics
                 AnimatedVisibility(
                     visible = isPlayerExpanded && playbackState.currentTrack != null,
@@ -1230,6 +1268,13 @@ fun JHMusicRootScreen(
                         onOpenGroupJam = {
                             isPlayerExpanded = false
                             showGroupJamOverlay = true
+                        },
+                        onOpenStoryStudio = { track ->
+                            storyViewModel.openForTrack(
+                                track = track,
+                                existingLyrics = if (playbackState.currentTrack?.id == track.id) lyricsState else null,
+                                currentPlaybackPositionMs = if (playbackState.currentTrack?.id == track.id) playbackState.positionMs else 0L,
+                            )
                         },
                     )
                 }
@@ -1485,6 +1530,38 @@ fun JHMusicRootScreen(
                     )
                 }
 
+                // Full-screen Story & Status Studio Overlay (Instagram Story / WhatsApp Status 9:16 MP4 + AI Lyrics)
+                AnimatedVisibility(
+                    visible = storyStudioState.track != null,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it }),
+                ) {
+                    StoryStudioOverlay(
+                        state = storyStudioState,
+                        onClose = storyViewModel::closeStudio,
+                        onClipStartChange = storyViewModel::setClipStartMs,
+                        onClipDurationChange = storyViewModel::setClipDurationSec,
+                        onCustomBackgroundPicked = storyViewModel::setCustomBackgroundUri,
+                        onBackdropThemeSelected = storyViewModel::setBackdropTheme,
+                        onCardStyleSelected = storyViewModel::setCardStyle,
+                        onToggleShowLyrics = storyViewModel::setShowLyrics,
+                        onLyricAnimationSelected = storyViewModel::setLyricAnimation,
+                        onAiLanguageSelected = storyViewModel::setAiLanguage,
+                        onGenerateAiLyrics = storyViewModel::generateAiLyrics,
+                        onRestoreSongLyrics = storyViewModel::restoreSongSyncedLyrics,
+                        onSaveManualLyrics = storyViewModel::applyManualCustomLyrics,
+                        onToggleAudioPreview = storyViewModel::toggleAudioPreview,
+                        onCancelExport = storyViewModel::cancelExport,
+                        onExportAndShare = { target ->
+                            storyViewModel.exportAndDeliver(
+                                context = context,
+                                target = target,
+                                onMessage = viewModel::showUserMessage,
+                            )
+                        },
+                    )
+                }
+
                 // Customizable festive snowfall overlay (ON/OFF, On App Open / Always / Periodic, scale)
                 ChristmasSnowOverlay(
                     enabled = userPreferences.snowfallEnabled,
@@ -1540,6 +1617,13 @@ fun JHMusicRootScreen(
                     { groupJamViewModel?.addSongToGroupQueue(track) }
                 } else {
                     null
+                },
+                onCreateStoryStatus = {
+                    storyViewModel.openForTrack(
+                        track = track,
+                        existingLyrics = if (playbackState.currentTrack?.id == track.id) lyricsState else null,
+                        currentPlaybackPositionMs = if (playbackState.currentTrack?.id == track.id) playbackState.positionMs else 0L,
+                    )
                 },
             )
         }
@@ -1635,6 +1719,33 @@ fun JHMusicRootScreen(
                 radiusMeters = commuteAlarmState.triggerRadiusMeters,
                 onReplayVoice = viewModel.commuteAlarmManager::replayArrivalVoice,
                 onDismiss = viewModel.commuteAlarmManager::dismissArrival,
+            )
+        }
+
+        // Auto-Generated Vibe Playlist Detail Bottom Sheet
+        val activeVibeMix = selectedVibeMixId?.let { id ->
+            autoVibePlaylists.firstOrNull { it.id == id }
+        }
+        if (activeVibeMix != null) {
+            VibeMixDetailSheet(
+                vibeMix = activeVibeMix,
+                currentPlayingId = playbackState.currentTrack?.id,
+                isEnriching = enrichingVibeId == activeVibeMix.id,
+                onDismiss = { selectedVibeMixId = null },
+                onPlayAll = { shuffle ->
+                    viewModel.playVibeMix(activeVibeMix, shuffle = shuffle)
+                    selectedVibeMixId = null
+                },
+                onTrackClick = { track, queue ->
+                    viewModel.playTrack(track, queue)
+                },
+                onTrackMoreClick = { optionsTrack = it },
+                onBlendFreshTracks = {
+                    viewModel.enrichVibeMixWithFreshTracks(activeVibeMix)
+                },
+                onSaveAsPlaylist = {
+                    viewModel.saveVibeMixAsPlaylist(activeVibeMix)
+                },
             )
         }
 

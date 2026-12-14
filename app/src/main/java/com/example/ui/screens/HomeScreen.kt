@@ -1,8 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,15 +25,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
@@ -40,12 +51,18 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.chat.Friendship
@@ -62,8 +80,10 @@ import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
 import com.example.commute.formatCommuteEta
 import com.example.data.cloud.ListeningPresence
+import androidx.compose.ui.text.font.FontWeight
 import com.example.data.cloud.PublicPlaylist
 import com.example.data.update.UpdateCheckResult
+import com.example.domain.model.AutoVibePlaylist
 import com.example.domain.model.Track
 import com.example.jam.JamSession
 import com.example.ui.components.AdaptiveGlassCard
@@ -75,6 +95,7 @@ import com.example.ui.components.LocalGlassUiEnabled
 import com.example.ui.components.PublicPlaylistSquareCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.TrackSquareCard
+import com.example.ui.components.VibeMixCarouselCard
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
@@ -113,12 +134,25 @@ fun HomeScreen(
     availableFriendJamsCount: Int = 0,
     onOpenGroupJam: () -> Unit = {},
     liveActiveUsersCount: Int? = null,
+    autoVibePlaylists: List<AutoVibePlaylist> = emptyList(),
+    onOpenVibeMix: (AutoVibePlaylist) -> Unit = {},
+    onPlayVibeMix: (AutoVibePlaylist) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val glassEnabled = LocalGlassUiEnabled.current
     val bottomDockClearance = LocalBottomDockClearance.current
+    val listState = rememberLazyListState()
+    var isHeaderToolsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    // Auto-collapse the floating quick-tools pill when scrolling so the hero banner stays clean
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && isHeaderToolsExpanded) {
+            isHeaderToolsExpanded = false
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("home_screen"),
@@ -189,111 +223,224 @@ fun HomeScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            val jamHighlight = activeJamSession != null || availableFriendJamsCount > 0
-                            FilledTonalIconButton(
-                                onClick = onOpenGroupJam,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (activeJamSession != null) {
-                                        Color(0xFF8B5CF6).copy(alpha = 0.92f)
-                                    } else if (availableFriendJamsCount > 0) {
-                                        Color(0xFF7C3AED).copy(alpha = 0.72f)
+                        // Collapsible Frosted-Glass Quick-Tools Capsule — stays neatly folded so the banner shines
+                        val jamHighlight = activeJamSession != null || availableFriendJamsCount > 0
+                        val hasAnyActiveFeature = jamHighlight || isDualEarbudPlaying || commuteAlarmState.isActive
+                        val toolsPillShape = RoundedCornerShape(24.dp)
+
+                        Surface(
+                            shape = toolsPillShape,
+                            color = Color(0xFF0A1020).copy(alpha = if (isHeaderToolsExpanded) 0.80f else 0.52f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isHeaderToolsExpanded) {
+                                    Color.White.copy(alpha = 0.26f)
+                                } else {
+                                    Color.White.copy(alpha = 0.20f)
+                                },
+                            ),
+                            shadowElevation = if (isHeaderToolsExpanded) 12.dp else 6.dp,
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .then(
+                                    if (glassEnabled) {
+                                        Modifier.liquidGlass(shape = toolsPillShape, strong = isHeaderToolsExpanded)
                                     } else {
-                                        Color.Black.copy(alpha = 0.45f)
+                                        Modifier
                                     },
-                                    contentColor = if (jamHighlight) Color.White else Color(0xFFD8B4FE),
                                 ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_group_jam_button"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Groups,
-                                    contentDescription = stringResource(R.string.jam_title),
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = onOpenDualEarbud,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (isDualEarbudPlaying) {
-                                        Color(0xFF38BDF8).copy(alpha = 0.90f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.45f)
-                                    },
-                                    contentColor = if (isDualEarbudPlaying) Color(0xFF06101B) else Color(0xFF38BDF8),
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_dual_earbud_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Headphones,
-                                    contentDescription = stringResource(R.string.dual_earbud_title),
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = onOpenWrapped,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.45f),
-                                    contentColor = Color(0xFF86EFAC),
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_wrapped_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.BarChart,
-                                    contentDescription = stringResource(R.string.jh_wrapped_title),
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = onOpenCommuteAlarm,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (commuteAlarmState.isActive) {
-                                        EmeraldSuccess.copy(alpha = 0.85f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.45f)
-                                    },
-                                    contentColor = if (commuteAlarmState.isActive) Color.Black else Color.White,
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_commute_alarm_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DirectionsBus,
-                                    contentDescription = stringResource(R.string.commute_title),
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = onRefresh,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.45f),
-                                    contentColor = Color.White,
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_refresh_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(R.string.home_refresh),
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = onOpenSettings,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.45f),
-                                    contentColor = Color.White,
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_settings_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = stringResource(R.string.settings_title),
-                                )
+                                AnimatedVisibility(
+                                    visible = isHeaderToolsExpanded,
+                                    enter = expandHorizontally(
+                                        expandFrom = Alignment.End,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    ) + fadeIn(),
+                                    exit = shrinkHorizontally(
+                                        shrinkTowards = Alignment.End,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMedium,
+                                        ),
+                                    ) + fadeOut(),
+                                    modifier = Modifier.weight(1f, fill = false),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(start = 2.dp, end = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenGroupJam()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (activeJamSession != null) {
+                                                        Color(0xFF8B5CF6).copy(alpha = 0.90f)
+                                                    } else if (availableFriendJamsCount > 0) {
+                                                        Color(0xFF7C3AED).copy(alpha = 0.72f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                )
+                                                .testTag("home_group_jam_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Groups,
+                                                contentDescription = stringResource(R.string.jam_title),
+                                                tint = if (jamHighlight) Color.White else Color(0xFFD8B4FE),
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenDualEarbud()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isDualEarbudPlaying) {
+                                                        Color(0xFF38BDF8).copy(alpha = 0.90f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                )
+                                                .testTag("home_dual_earbud_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Headphones,
+                                                contentDescription = stringResource(R.string.dual_earbud_title),
+                                                tint = if (isDualEarbudPlaying) Color(0xFF06101B) else Color(0xFF38BDF8),
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenWrapped()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("home_wrapped_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.BarChart,
+                                                contentDescription = stringResource(R.string.jh_wrapped_title),
+                                                tint = Color(0xFF86EFAC),
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenCommuteAlarm()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (commuteAlarmState.isActive) {
+                                                        EmeraldSuccess.copy(alpha = 0.85f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                )
+                                                .testTag("home_commute_alarm_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DirectionsBus,
+                                                contentDescription = stringResource(R.string.commute_title),
+                                                tint = if (commuteAlarmState.isActive) Color.Black else Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onRefresh()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("home_refresh_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = stringResource(R.string.home_refresh),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                isHeaderToolsExpanded = false
+                                                onOpenSettings()
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("home_settings_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Settings,
+                                                contentDescription = stringResource(R.string.settings_title),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(contentAlignment = Alignment.Center) {
+                                    IconButton(
+                                        onClick = { isHeaderToolsExpanded = !isHeaderToolsExpanded },
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .testTag("home_quick_tools_toggle"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isHeaderToolsExpanded) Icons.Rounded.Close else Icons.Rounded.Apps,
+                                            contentDescription = stringResource(
+                                                if (isHeaderToolsExpanded) {
+                                                    R.string.home_quick_tools_close
+                                                } else {
+                                                    R.string.home_quick_tools_open
+                                                },
+                                            ),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    if (!isHeaderToolsExpanded && hasAnyActiveFeature) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 7.dp, end = 7.dp)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        activeJamSession != null -> Color(0xFFA78BFA)
+                                                        isDualEarbudPlaying -> Color(0xFF38BDF8)
+                                                        else -> EmeraldSuccess
+                                                    },
+                                                ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -512,8 +659,17 @@ fun HomeScreen(
             item(key = "update_available_banner") {
                 Surface(
                     onClick = onOpenUpdateBanner,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
+                            ),
+                        ),
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -525,27 +681,56 @@ fun HomeScreen(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.tertiary,
+                                        ),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "JH Music v${updateState.info.latestVersionName} available",
+                                text = "JH Music v${updateState.info.latestVersionName} Ready",
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Tap to view what's new and download",
+                                text = "Tap to see what's new & update",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Text(
+                                text = "NEW",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
@@ -671,6 +856,32 @@ fun HomeScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+
+        // Auto-Generated Vibe Playlists built from the user's listening vibes & previously played songs
+        if (autoVibePlaylists.isNotEmpty()) {
+            item(key = "vibe_mixes_header") {
+                SectionHeader(
+                    title = stringResource(R.string.vibe_mixes_title),
+                    subtitle = stringResource(R.string.vibe_mixes_subtitle),
+                )
+            }
+            item(key = "vibe_mixes_carousel") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.testTag("home_vibe_mixes_row"),
+                ) {
+                    items(autoVibePlaylists, key = { "vibe_card_${it.id}" }) { vibeMix ->
+                        VibeMixCarouselCard(
+                            vibeMix = vibeMix,
+                            onClick = { onOpenVibeMix(vibeMix) },
+                            onQuickPlay = { onPlayVibeMix(vibeMix) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
 

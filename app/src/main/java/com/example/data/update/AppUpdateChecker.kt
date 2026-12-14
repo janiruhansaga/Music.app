@@ -52,9 +52,10 @@ class AppUpdateChecker @Inject constructor(
     fun evaluateCloudRelease(cloudRelease: CloudAppRelease?): AppUpdateInfo? {
         if (cloudRelease == null) return null
         val versionName = cloudRelease.latestVersionName.trim()
-        val downloadUrl = cloudRelease.downloadUrl.trim().ifBlank { DEFAULT_APK_DOWNLOAD_URL }
+        val rawUrl = cloudRelease.downloadUrl.trim().ifBlank { OFFICIAL_UPDATE_URL }
         if (versionName.isBlank() && cloudRelease.latestVersionCode <= 0) return null
-        if (!SecureEndpointVault.isSafeHttpsUrl(downloadUrl)) return null
+        if (!SecureEndpointVault.isSafeHttpsUrl(rawUrl)) return null
+        val downloadUrl = normalizeDestinationUrl(rawUrl)
 
         val isNewer = cloudRelease.latestVersionCode > BuildConfig.VERSION_CODE ||
             (versionName.isNotBlank() && compareSemVer(versionName, BuildConfig.VERSION_NAME) > 0)
@@ -189,12 +190,11 @@ class AppUpdateChecker @Inject constructor(
             val isNewer = latestCode > BuildConfig.VERSION_CODE ||
                 compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
 
-            // Enforce HTTPS-only direct download links; upgrade GitHub release webpage URLs
-            // to direct .apk asset URLs so users start downloading immediately instead of landing on GitHub.
+            // Enforce HTTPS-only update destination URLs and never redirect users to GitHub.
             val resolvedUrl = if (!isNewer) {
                 ""
             } else {
-                resolveDirectDownloadUrlBlocking(rawDownloadUrl)
+                normalizeDestinationUrl(rawDownloadUrl)
             }
 
             return AppUpdateInfo(
@@ -208,60 +208,32 @@ class AppUpdateChecker @Inject constructor(
     }
 
     suspend fun resolveDirectDownloadUrl(rawUrl: String): String = withContext(Dispatchers.IO) {
-        resolveDirectDownloadUrlBlocking(rawUrl)
+        normalizeDestinationUrl(rawUrl)
     }
 
     private fun resolveDirectDownloadUrlBlocking(rawUrl: String): String {
+        return normalizeDestinationUrl(rawUrl)
+    }
+
+    private fun normalizeDestinationUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank() || !SecureEndpointVault.isSafeHttpsUrl(trimmed)) {
-            return DEFAULT_APK_DOWNLOAD_URL
+            return OFFICIAL_UPDATE_URL
         }
-
-        if (isGitHubReleasePageUrl(trimmed)) {
-            val repo = extractGitHubRepo(trimmed) ?: ("janiruhansaga" to "Music.app")
-            val releaseApk = runCatching {
-                fetchFromGitHubReleases(repo.first, repo.second).downloadUrl
-            }.getOrNull()
-            if (!releaseApk.isNullOrBlank() &&
-                SecureEndpointVault.isSafeHttpsUrl(releaseApk) &&
-                !isGitHubReleasePageUrl(releaseApk)
-            ) {
-                return releaseApk
-            }
-            val latestAlias =
-                "https://github.com/${repo.first}/${repo.second}/releases/latest/download/JH-Music-latest.apk"
-            if (isUrlReachable(latestAlias)) {
-                return latestAlias
-            }
-            return trimmed
+        // Prevent redirecting end-users to GitHub pages/releases; route them to the official website.
+        if (isGitHubHostUrl(trimmed)) {
+            return OFFICIAL_UPDATE_URL
         }
-
-        if (trimmed.endsWith(".apk", ignoreCase = true)) {
-            if (isUrlReachable(trimmed)) {
-                return trimmed
-            }
-            val repo = extractGitHubRepo(trimmed) ?: ("janiruhansaga" to "Music.app")
-            val releaseApk = runCatching {
-                fetchFromGitHubReleases(repo.first, repo.second).downloadUrl
-            }.getOrNull()
-            if (!releaseApk.isNullOrBlank() &&
-                SecureEndpointVault.isSafeHttpsUrl(releaseApk) &&
-                !isGitHubReleasePageUrl(releaseApk)
-            ) {
-                return releaseApk
-            }
-            return trimmed
-        }
-
         return trimmed
     }
 
-    private fun isGitHubReleasePageUrl(url: String): Boolean {
+    private fun isGitHubHostUrl(url: String): Boolean {
         val lower = url.lowercase()
-        if (!lower.contains("github.com/")) return false
-        if (lower.contains("/releases/download/") || lower.contains("/releases/latest/download/")) return false
-        if (lower.endsWith(".apk")) return false
-        return lower.contains("/releases")
+        return lower.contains("://github.com/") ||
+            lower.contains("://www.github.com/") ||
+            lower.contains("://raw.githubusercontent.com/") ||
+            lower.contains("://objects.githubusercontent.com/") ||
+            lower.contains("://api.github.com/")
     }
 
     private fun isUrlReachable(url: String): Boolean {
@@ -306,25 +278,8 @@ class AppUpdateChecker @Inject constructor(
                 .ifBlank { BuildConfig.VERSION_NAME }
             val notes = json.optString("body").ifBlank { "New JH Music release available." }
 
-            // Prefer fixed JH-Music-latest.apk or any direct .apk asset download URL
-            var downloadUrl = ""
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name")
-                    val browserUrl = asset.optString("browser_download_url")
-                    if (name.endsWith(".apk", ignoreCase = true) && browserUrl.isNotBlank()) {
-                        downloadUrl = browserUrl
-                        if (name.equals("JH-Music-latest.apk", ignoreCase = true)) {
-                            break
-                        }
-                    }
-                }
-            }
-            if (downloadUrl.isBlank()) {
-                downloadUrl = DEFAULT_APK_DOWNLOAD_URL
-            }
+            // Always route update action to the official website instead of GitHub Releases
+            val downloadUrl = OFFICIAL_UPDATE_URL
 
             val isNewer = compareSemVer(tagName, BuildConfig.VERSION_NAME) > 0
             return AppUpdateInfo(
@@ -363,15 +318,15 @@ class AppUpdateChecker @Inject constructor(
     }
 
     companion object {
-        const val DEFAULT_APK_DOWNLOAD_URL =
-            "https://github.com/janiruhansaga/Music.app/releases/latest/download/JH-Music-latest.apk"
+        const val OFFICIAL_UPDATE_URL = "https://janiruhansaga.com"
+        const val DEFAULT_APK_DOWNLOAD_URL = OFFICIAL_UPDATE_URL
         private val DEFAULT_FALLBACK_SOURCES = listOf(
+            "https://janiruhansaga.com/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
             "janiruhansaga/Music.app",
             "https://raw.githubusercontent.com/janiruhansaga/Musuc/main/update/version.json",
             "janiruhansaga/Musuc",
-            "https://janiruhansaga.com/version.json",
         )
     }
 }

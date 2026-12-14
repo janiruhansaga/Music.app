@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,7 +30,9 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,9 +46,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -83,6 +89,25 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val resultsListState = rememberLazyListState()
+    val dismissKeyboardAndFocus: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    // Dismiss floating text selection/cursor handle when scrolling results or leaving SearchScreen
+    LaunchedEffect(resultsListState.isScrollInProgress) {
+        if (resultsListState.isScrollInProgress) {
+            dismissKeyboardAndFocus()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -135,7 +160,7 @@ fun SearchScreen(
                     }
                     IconButton(
                         onClick = {
-                            keyboardController?.hide()
+                            dismissKeyboardAndFocus()
                             onOpenSongFinder()
                         },
                         modifier = Modifier
@@ -155,7 +180,7 @@ fun SearchScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
                 onSearch = {
-                    keyboardController?.hide()
+                    dismissKeyboardAndFocus()
                     onSubmitSearch()
                 },
             ),
@@ -196,7 +221,10 @@ fun SearchScreen(
                 val selected = searchState.filter == filter
                 FilterChip(
                     selected = selected,
-                    onClick = { onFilterSelected(filter) },
+                    onClick = {
+                        dismissKeyboardAndFocus()
+                        onFilterSelected(filter)
+                    },
                     label = { Text(filter.label, maxLines = 1) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -248,7 +276,7 @@ fun SearchScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        keyboardController?.hide()
+                                        dismissKeyboardAndFocus()
                                         onSelectSuggestionOrHistory(term)
                                     }
                                     .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -304,6 +332,22 @@ fun SearchScreen(
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                dismissKeyboardAndFocus()
+                                onSubmitSearch()
+                            },
+                            modifier = Modifier.testTag("search_retry_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.search_try_again))
+                        }
                     }
                 }
 
@@ -344,7 +388,7 @@ fun SearchScreen(
                         Spacer(modifier = Modifier.height(20.dp))
                         Surface(
                             onClick = {
-                                keyboardController?.hide()
+                                dismissKeyboardAndFocus()
                                 onOpenSongFinder()
                             },
                             shape = RoundedCornerShape(18.dp),
@@ -389,6 +433,7 @@ fun SearchScreen(
                 else -> {
                     val bottomDockClearance = LocalBottomDockClearance.current
                     LazyColumn(
+                        state = resultsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 8.dp,
@@ -416,7 +461,7 @@ fun SearchScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            keyboardController?.hide()
+                                            dismissKeyboardAndFocus()
                                             onSelectSuggestionOrHistory(suggestion)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -478,7 +523,7 @@ fun SearchScreen(
                                 ArtistRowItem(
                                     artist = artist,
                                     onClick = {
-                                        keyboardController?.hide()
+                                        dismissKeyboardAndFocus()
                                         onArtistClick(artist)
                                     },
                                 )
@@ -512,8 +557,14 @@ fun SearchScreen(
                                 isPlaying = track.id == currentPlayingId,
                                 isFavorite = favoriteIds.contains(track.id),
                                 isDownloaded = downloadedIds.contains(track.id),
-                                onClick = { onTrackClick(track, listOf(track)) },
-                                onMoreClick = { onTrackMoreClick(track) },
+                                onClick = {
+                                    dismissKeyboardAndFocus()
+                                    onTrackClick(track, listOf(track))
+                                },
+                                onMoreClick = {
+                                    dismissKeyboardAndFocus()
+                                    onTrackMoreClick(track)
+                                },
                             )
                         }
                     }

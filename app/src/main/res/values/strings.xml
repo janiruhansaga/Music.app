@@ -15,11 +15,21 @@
     <string name="home_recently_played">Recently Played</string>
     <string name="home_retry">Retry</string>
     <string name="home_refresh">Refresh recommendations</string>
+    <string name="home_quick_tools_open">Show quick tools</string>
+    <string name="home_quick_tools_close">Collapse quick tools</string>
     <string name="home_empty_hint">Pull to refresh or search YouTube Music to start listening.</string>
     <string name="live_users_online_suffix">online</string>
     <string name="live_users_online_cd">%1$d people using JH Music right now</string>
     <string name="live_users_sign_in_short">Live</string>
     <string name="live_users_sign_in_cd">Sign in to see live online users</string>
+    <string name="vibe_mixes_title">Your Vibe Mixes</string>
+    <string name="vibe_mixes_subtitle">Auto-built from your listening vibes • Includes songs you\'ve played before</string>
+    <string name="vibe_mix_play">Play Mix</string>
+    <string name="vibe_mix_shuffle">Shuffle</string>
+    <string name="vibe_mix_save">Save Playlist</string>
+    <string name="vibe_mix_blend_fresh">Blend Fresh</string>
+    <string name="vibe_mix_heard_before">Heard before</string>
+    <string name="vibe_mix_fresh_match">Fresh match</string>
     <string name="settings_color_palette_title">Color Palette</string>
     <string name="settings_color_palette_subtitle">Customize accent and theme colors across JH Music</string>
 
@@ -33,6 +43,7 @@
     <string name="search_empty_title">Discover anything</string>
     <string name="search_empty_subtitle">Stream directly from YouTube Music with zero ads, or tap any track to save offline.</string>
     <string name="search_no_results">No tracks matched your query.</string>
+    <string name="search_try_again">Try Again</string>
 
     <!-- Library -->
     <string name="library_title">Your Library</string>
@@ -143,8 +154,13 @@
     <string name="settings_update_feed_placeholder">owner/repo or https://yoursite.com/version.json</string>
     <string name="settings_check_updates">Check for Updates</string>
     <string name="update_available_title">Update Available</string>
-    <string name="update_download_action">Download Update</string>
-    <string name="update_later_action">Later</string>
+    <string name="update_popup_headline">New Update Ready</string>
+    <string name="update_popup_whats_new">WHAT\'S NEW</string>
+    <string name="update_popup_new_tag">NEW</string>
+    <string name="update_popup_official_source">Official site • %1$s</string>
+    <string name="update_popup_close_desc">Close update dialog</string>
+    <string name="update_download_action">Update Now</string>
+    <string name="update_later_action">Maybe Later</string>
 
     <!-- Navigation Settings Tab, Apple Liquid Glass UI, YouTube Music Import -->
     <string name="nav_settings">Settings</string>

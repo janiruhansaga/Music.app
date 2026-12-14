@@ -1614,13 +1614,11 @@ private fun DeveloperUpdateBroadcastPanel(
     }
     var downloadUrlText by remember(latestCloudRelease?.downloadUrl) {
         val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
-        val isGitHubReleasePage = savedUrl.contains("github.com/", ignoreCase = true) &&
-            savedUrl.contains("/releases", ignoreCase = true) &&
-            !savedUrl.contains("/download/", ignoreCase = true) &&
-            !savedUrl.endsWith(".apk", ignoreCase = true)
+        val isGitHubUrl = savedUrl.contains("github.com/", ignoreCase = true) ||
+            savedUrl.contains("githubusercontent.com/", ignoreCase = true)
         mutableStateOf(
-            if (savedUrl.isBlank() || isGitHubReleasePage) {
-                com.example.data.update.AppUpdateChecker.DEFAULT_APK_DOWNLOAD_URL
+            if (savedUrl.isBlank() || isGitHubUrl) {
+                com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
             } else {
                 savedUrl
             },

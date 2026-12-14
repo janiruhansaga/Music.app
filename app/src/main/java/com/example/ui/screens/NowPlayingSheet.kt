@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -167,6 +168,7 @@ fun NowPlayingSheet(
     onToggleAutoplay: (Boolean) -> Unit,
     isGroupJamActive: Boolean = false,
     onOpenGroupJam: () -> Unit = {},
+    onOpenStoryStudio: (Track) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = playbackState.currentTrack ?: return
@@ -338,6 +340,7 @@ fun NowPlayingSheet(
                         onToggleAudio8d = onToggleAudio8d,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = { onShareTrack(track) },
+                        onOpenStoryStudio = { onOpenStoryStudio(track) },
                         onArtistClick = { onArtistClick(track) },
                     )
 
@@ -395,6 +398,7 @@ private fun PlayerMainBody(
     onToggleAudio8d: (Boolean) -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
+    onOpenStoryStudio: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
@@ -477,6 +481,7 @@ private fun PlayerMainBody(
                         onToggleAudio8d = onToggleAudio8d,
                         onOpenCommuteAlarm = onOpenCommuteAlarm,
                         onShareTrack = onShareTrack,
+                        onOpenStoryStudio = onOpenStoryStudio,
                         onArtistClick = onArtistClick,
                     )
                 }
@@ -538,6 +543,7 @@ private fun PlayerMainBody(
                     onToggleAudio8d = onToggleAudio8d,
                     onOpenCommuteAlarm = onOpenCommuteAlarm,
                     onShareTrack = onShareTrack,
+                    onOpenStoryStudio = onOpenStoryStudio,
                     onArtistClick = onArtistClick,
                 )
             }
@@ -572,6 +578,7 @@ private fun PlayerControlsStack(
     onToggleAudio8d: (Boolean) -> Unit,
     onOpenCommuteAlarm: () -> Unit,
     onShareTrack: () -> Unit,
+    onOpenStoryStudio: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -872,6 +879,50 @@ private fun PlayerControlsStack(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (audio8dActive) FontWeight.Bold else FontWeight.Medium,
                         color = if (audio8dActive) Color.White else Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            val storyPink = Color(0xFFEC4899)
+            Surface(
+                onClick = onOpenStoryStudio,
+                shape = pillShape,
+                color = if (glassEnabled) {
+                    Color.Transparent
+                } else {
+                    storyPink.copy(alpha = 0.26f)
+                },
+                modifier = Modifier
+                    .then(
+                        if (glassEnabled) {
+                            Modifier.liquidGlass(
+                                shape = pillShape,
+                                strong = true,
+                                accentTint = storyPink,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .testTag("player_story_studio_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CameraAlt,
+                        contentDescription = "Create Instagram Story or WhatsApp Status",
+                        tint = Color(0xFFFBCFE8),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "Story",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1,
                     )
                 }

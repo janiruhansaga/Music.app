@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
@@ -540,6 +541,7 @@ fun TrackOptionsBottomSheet(
     onPlayInLeftEarbud: (() -> Unit)? = null,
     onPlayInRightEarbud: (() -> Unit)? = null,
     onAddToGroupJam: (() -> Unit)? = null,
+    onCreateStoryStatus: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -675,6 +677,17 @@ fun TrackOptionsBottomSheet(
                     onClick = {
                         onPlayInRightEarbud()
                         onDismiss()
+                    },
+                )
+            }
+            if (onCreateStoryStatus != null) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.CameraAlt,
+                    label = "Create IG Story / WA Status",
+                    tint = Color(0xFFF472B6),
+                    onClick = {
+                        onDismiss()
+                        onCreateStoryStatus()
                     },
                 )
             }
