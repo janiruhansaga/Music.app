@@ -124,6 +124,8 @@ class StoryVideoExporter @Inject constructor(
         lyricAnimation: StoryLyricAnimation,
         lyricLines: List<StoryTimedLine>,
         customBackgroundUri: String?,
+        photoEffect: StoryPhotoEffect = StoryPhotoEffect.ORIGINAL,
+        photoEffectIntensity: Float = 0.85f,
         exportMode: StoryExportMode = StoryExportMode.FULL_STORY,
         cardOnlyBackdrop: CardOnlyBackdrop = CardOnlyBackdrop.PURE_BLACK,
         cleanAudioOnlyCanvas: Boolean = false,
@@ -238,7 +240,7 @@ class StoryVideoExporter @Inject constructor(
                 StoryCanvasRenderer.VIDEO_WIDTH to StoryCanvasRenderer.VIDEO_HEIGHT
             }
             val backdropBmp = if (isCardOnly) {
-                StoryCanvasRenderer.createSolidBackdropBitmap(frameW, frameH, cardOnlyBackdrop.argb)
+                StoryCanvasRenderer.createSolidBackdropBitmap(1, 1, cardOnlyBackdrop.argb)
             } else {
                 StoryCanvasRenderer.createBackdropBitmap(
                     width = frameW,
@@ -246,6 +248,9 @@ class StoryVideoExporter @Inject constructor(
                     backdropTheme = backdropTheme,
                     blurredArtworkBitmap = blurredArtworkBitmap,
                     customBackgroundBitmap = customBgBitmap,
+                    photoTransform = transform,
+                    photoEffect = photoEffect,
+                    photoEffectIntensity = photoEffectIntensity,
                 )
             }
             val renderSession = StoryCanvasRenderer.RenderSession(

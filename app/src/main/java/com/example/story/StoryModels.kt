@@ -47,6 +47,25 @@ enum class CardOnlyBackdrop(
     GREEN_SCREEN("Green Screen", 0xFF00B140.toInt()),
 }
 
+/**
+ * Instagram-inspired photo filters & lighting effects for Story background photos.
+ */
+enum class StoryPhotoEffect(
+    val displayName: String,
+    val previewAccentArgb: Int,
+) {
+    ORIGINAL("Normal", 0xFF94A3B8.toInt()),
+    PARIS("Paris", 0xFFFBCFE8.toInt()),
+    LOS_ANGELES("LA Sun", 0xFFFBBF24.toInt()),
+    TOKYO("Tokyo", 0xFFE2E8F0.toInt()),
+    RIO("Rio", 0xFFFB7185.toInt()),
+    MELBOURNE("Melbourne", 0xFF7DD3FC.toInt()),
+    VINTAGE_90S("90s Film", 0xFFD97706.toInt()),
+    CINEMA("Cinema", 0xFF2DD4BF.toInt()),
+    NEON("Neon", 0xFFE879F9.toInt()),
+    DREAM_BLUR("Dream Blur", 0xFFA78BFA.toInt()),
+}
+
 enum class StoryBackdropTheme(
     val displayName: String,
     val startArgb: Int,
@@ -119,6 +138,9 @@ data class StoryTransform(
     val lyricsX: Float = 0.50f,
     val lyricsY: Float = 0.44f,
     val lyricsScale: Float = 1.0f,
+    val photoScale: Float = 1.0f,
+    val photoOffsetX: Float = 0.0f,
+    val photoOffsetY: Float = 0.0f,
 )
 
 @Immutable
@@ -131,6 +153,8 @@ data class StoryStudioUiState(
     val clipStartMs: Long = 0L,
     val clipDurationSec: Int = 15,
     val customBackgroundUri: String? = null,
+    val photoEffect: StoryPhotoEffect = StoryPhotoEffect.ORIGINAL,
+    val photoEffectIntensity: Float = 0.85f,
     val exportMode: StoryExportMode = StoryExportMode.FULL_STORY,
     val cardOnlyBackdrop: CardOnlyBackdrop = CardOnlyBackdrop.PURE_BLACK,
     val backdropTheme: StoryBackdropTheme = StoryBackdropTheme.ALBUM_GLOW,

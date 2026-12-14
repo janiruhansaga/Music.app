@@ -314,9 +314,74 @@ class StoryStudioViewModel @Inject constructor(
     }
 
     fun setCustomBackgroundUri(uriString: String?) {
+        _uiState.update { current ->
+            current.copy(
+                customBackgroundUri = uriString,
+                transform = current.transform.copy(
+                    photoScale = 1.0f,
+                    photoOffsetX = 0.0f,
+                    photoOffsetY = 0.0f,
+                ),
+                photoEffect = if (uriString == null) StoryPhotoEffect.ORIGINAL else current.photoEffect,
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun updatePhotoTransform(deltaXFrac: Float, deltaYFrac: Float, zoomMultiplier: Float) {
+        _uiState.update { current ->
+            val t = current.transform
+            val nextScale = (t.photoScale * zoomMultiplier).coerceIn(0.55f, 2.60f)
+            val nextX = (t.photoOffsetX + deltaXFrac).coerceIn(-0.75f, 0.75f)
+            val nextY = (t.photoOffsetY + deltaYFrac).coerceIn(-0.75f, 0.75f)
+            current.copy(
+                transform = t.copy(
+                    photoScale = nextScale,
+                    photoOffsetX = nextX,
+                    photoOffsetY = nextY,
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun setPhotoScale(scale: Float) {
+        _uiState.update { current ->
+            current.copy(
+                transform = current.transform.copy(
+                    photoScale = scale.coerceIn(0.55f, 2.60f),
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun resetPhotoTransform() {
+        _uiState.update { current ->
+            current.copy(
+                transform = current.transform.copy(
+                    photoScale = 1.0f,
+                    photoOffsetX = 0.0f,
+                    photoOffsetY = 0.0f,
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun setPhotoEffect(effect: StoryPhotoEffect) {
         _uiState.update {
             it.copy(
-                customBackgroundUri = uriString,
+                photoEffect = effect,
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun setPhotoEffectIntensity(intensity: Float) {
+        _uiState.update {
+            it.copy(
+                photoEffectIntensity = intensity.coerceIn(0f, 1f),
                 lastExportedFilePath = null,
             )
         }
@@ -643,6 +708,8 @@ class StoryStudioViewModel @Inject constructor(
                         lyricAnimation = state.lyricAnimation,
                         lyricLines = state.lyricLines,
                         customBackgroundUri = state.customBackgroundUri,
+                        photoEffect = state.photoEffect,
+                        photoEffectIntensity = state.photoEffectIntensity,
                         exportMode = state.exportMode,
                         cardOnlyBackdrop = state.cardOnlyBackdrop,
                         cleanAudioOnlyCanvas = cleanIgAudioMode,

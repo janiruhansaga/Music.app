@@ -3,6 +3,8 @@ package com.example.story
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -32,11 +34,12 @@ object StoryCanvasRenderer {
     const val VIDEO_WIDTH = 540
     const val VIDEO_HEIGHT = 960
 
-    // Tight Song Card Only video dimensions (multiples of 16 for universal H.264 MediaCodec support)
+    // Tight edge-to-edge Song Card Only dimensions (multiples of 16 for universal H.264 MediaCodec support,
+    // ZERO extra outer background around the card!)
     const val CARD_HORIZONTAL_WIDTH = 544
-    const val CARD_HORIZONTAL_HEIGHT = 208
-    const val CARD_SQUARE_WIDTH = 480
-    const val CARD_SQUARE_HEIGHT = 560
+    const val CARD_HORIZONTAL_HEIGHT = 144
+    const val CARD_SQUARE_WIDTH = 448
+    const val CARD_SQUARE_HEIGHT = 544
 
     fun cardOnlyDimensionsFor(cardStyle: StoryCardStyle): Pair<Int, Int> {
         return if (cardStyle == StoryCardStyle.IG_ALBUM_CARD) {
@@ -50,6 +53,86 @@ object StoryCanvasRenderer {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         Canvas(bmp).drawColor(argb)
         return bmp
+    }
+
+    /**
+     * Builds a 4x5 (20-float) color matrix for [effect] blended smoothly by [intensity] (0f..1f).
+     * Shared between Jetpack Compose live preview and Canvas MP4 export for 1:1 WYSIWYG accuracy.
+     */
+    fun buildPhotoEffectColorMatrix(
+        effect: StoryPhotoEffect,
+        intensity: Float,
+    ): FloatArray {
+        val t = intensity.coerceIn(0f, 1f)
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        if (effect == StoryPhotoEffect.ORIGINAL || t <= 0.01f) return identity
+
+        val target: FloatArray = when (effect) {
+            StoryPhotoEffect.ORIGINAL -> identity
+            StoryPhotoEffect.PARIS -> floatArrayOf(
+                1.08f, 0.04f, 0.02f, 0f, 14f,
+                0.02f, 1.05f, 0.03f, 0f, 12f,
+                0.02f, 0.04f, 1.04f, 0f, 16f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.LOS_ANGELES -> floatArrayOf(
+                1.18f, 0.08f, 0.00f, 0f, 10f,
+                0.03f, 1.06f, 0.00f, 0f, 4f,
+                0.00f, 0.00f, 0.86f, 0f, -6f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.TOKYO -> floatArrayOf(
+                0.39f, 0.72f, 0.14f, 0f, -18f,
+                0.39f, 0.72f, 0.14f, 0f, -18f,
+                0.39f, 0.72f, 0.14f, 0f, -16f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.RIO -> floatArrayOf(
+                1.28f, -0.09f, -0.06f, 0f, 6f,
+                -0.06f, 1.18f, -0.06f, 0f, 2f,
+                -0.05f, -0.06f, 1.16f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.MELBOURNE -> floatArrayOf(
+                0.94f, 0.02f, 0.06f, 0f, 16f,
+                0.02f, 0.99f, 0.05f, 0f, 16f,
+                0.04f, 0.06f, 1.08f, 0f, 22f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.VINTAGE_90S -> floatArrayOf(
+                1.05f, 0.18f, 0.06f, 0f, 12f,
+                0.08f, 0.95f, 0.06f, 0f, 8f,
+                0.02f, 0.08f, 0.78f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.CINEMA -> floatArrayOf(
+                1.14f, 0.04f, -0.04f, 0f, -4f,
+                -0.02f, 1.04f, 0.04f, 0f, -2f,
+                -0.04f, 0.08f, 1.12f, 0f, 4f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.NEON -> floatArrayOf(
+                1.20f, -0.04f, 0.14f, 0f, 4f,
+                -0.06f, 0.96f, 0.12f, 0f, -6f,
+                0.10f, 0.08f, 1.28f, 0f, 12f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+            StoryPhotoEffect.DREAM_BLUR -> floatArrayOf(
+                1.04f, 0.02f, 0.02f, 0f, 8f,
+                0.02f, 1.03f, 0.02f, 0f, 8f,
+                0.02f, 0.02f, 1.06f, 0f, 10f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        }
+
+        return FloatArray(20) { idx ->
+            identity[idx] + (target[idx] - identity[idx]) * t
+        }
     }
 
     class RenderSession(
@@ -89,7 +172,7 @@ object StoryCanvasRenderer {
 
     /**
      * Renders the static backdrop ONCE before the encoding loop starts.
-     * When the user selects their own photo, keeps it bright, clean, and unobstructed!
+     * Supports user photo resize/pan ([photoTransform]) AND Instagram-style photo effects ([photoEffect]).
      */
     fun createBackdropBitmap(
         width: Int,
@@ -97,6 +180,9 @@ object StoryCanvasRenderer {
         backdropTheme: StoryBackdropTheme,
         blurredArtworkBitmap: Bitmap?,
         customBackgroundBitmap: Bitmap?,
+        photoTransform: StoryTransform = StoryTransform(),
+        photoEffect: StoryPhotoEffect = StoryPhotoEffect.ORIGINAL,
+        photoEffectIntensity: Float = 0.85f,
     ): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -104,17 +190,51 @@ object StoryCanvasRenderer {
         val h = height.toFloat()
 
         if (customBackgroundBitmap != null && !customBackgroundBitmap.isRecycled) {
-            // Crisp, full-brightness user photo (center-crop 9:16, no heavy dark veil!)
-            val bmpW = customBackgroundBitmap.width.toFloat().coerceAtLeast(1f)
-            val bmpH = customBackgroundBitmap.height.toFloat().coerceAtLeast(1f)
-            val scale = max(w / bmpW, h / bmpH)
-            val dx = (w - bmpW * scale) * 0.5f
-            val dy = (h - bmpH * scale) * 0.5f
+            // Soft ambient gradient underneath so if user zooms photo OUT (<1.0x), edges look IG-clean!
+            val ambientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    h,
+                    intArrayOf(backdropTheme.startArgb, backdropTheme.midArgb, backdropTheme.endArgb),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, w, h, ambientPaint)
+
+            // Apply soft blur source if Dream Blur effect is selected
+            val sourceBitmap = if (photoEffect == StoryPhotoEffect.DREAM_BLUR && photoEffectIntensity > 0.05f) {
+                createSoftBlurBitmap(customBackgroundBitmap, photoEffectIntensity)
+            } else {
+                customBackgroundBitmap
+            }
+
+            val bmpW = sourceBitmap.width.toFloat().coerceAtLeast(1f)
+            val bmpH = sourceBitmap.height.toFloat().coerceAtLeast(1f)
+            val baseScale = max(w / bmpW, h / bmpH)
+            val userScale = photoTransform.photoScale.coerceIn(0.55f, 2.60f)
+            val finalScale = baseScale * userScale
+            val dx = (w - bmpW * finalScale) * 0.5f + (photoTransform.photoOffsetX * w)
+            val dy = (h - bmpH * finalScale) * 0.5f + (photoTransform.photoOffsetY * h)
             val matrix = Matrix().apply {
-                postScale(scale, scale)
+                postScale(finalScale, finalScale)
                 postTranslate(dx, dy)
             }
-            canvas.drawBitmap(customBackgroundBitmap, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+            val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            if (photoEffect != StoryPhotoEffect.ORIGINAL && photoEffectIntensity > 0.01f) {
+                val cm = ColorMatrix(buildPhotoEffectColorMatrix(photoEffect, photoEffectIntensity))
+                photoPaint.colorFilter = ColorMatrixColorFilter(cm)
+            }
+            canvas.drawBitmap(sourceBitmap, matrix, photoPaint)
+            if (sourceBitmap !== customBackgroundBitmap) {
+                runCatching { sourceBitmap.recycle() }
+            }
+
+            // Authentic IG lighting / glow / vignette / grain overlay
+            drawPhotoEffectOverlay(canvas, w, h, photoEffect, photoEffectIntensity)
 
             // Subtle top/bottom edge vignette only so user's photo stays vivid and clear
             val lightVignette = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -124,10 +244,10 @@ object StoryCanvasRenderer {
                     0f,
                     h,
                     intArrayOf(
-                        Color.argb(50, 0, 0, 0),
+                        Color.argb(42, 0, 0, 0),
                         Color.TRANSPARENT,
                         Color.TRANSPARENT,
-                        Color.argb(72, 0, 0, 0),
+                        Color.argb(64, 0, 0, 0),
                     ),
                     floatArrayOf(0f, 0.18f, 0.80f, 1f),
                     Shader.TileMode.CLAMP,
@@ -255,9 +375,191 @@ object StoryCanvasRenderer {
         }
     }
 
+    private fun createSoftBlurBitmap(source: Bitmap, intensity: Float): Bitmap {
+        val divisor = (4f + intensity.coerceIn(0f, 1f) * 14f).toInt().coerceIn(4, 18)
+        val smallW = (source.width / divisor).coerceAtLeast(24)
+        val smallH = (source.height / divisor).coerceAtLeast(24)
+        val tiny = Bitmap.createScaledBitmap(source, smallW, smallH, true)
+        val blurred = Bitmap.createScaledBitmap(tiny, source.width.coerceAtLeast(1), source.height.coerceAtLeast(1), true)
+        if (tiny !== blurred && tiny !== source) {
+            runCatching { tiny.recycle() }
+        }
+        return blurred
+    }
+
+    private fun drawPhotoEffectOverlay(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        effect: StoryPhotoEffect,
+        intensity: Float,
+    ) {
+        val t = intensity.coerceIn(0f, 1f)
+        if (effect == StoryPhotoEffect.ORIGINAL || t <= 0.01f) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        when (effect) {
+            StoryPhotoEffect.PARIS -> {
+                paint.shader = RadialGradient(
+                    w * 0.50f,
+                    h * 0.25f,
+                    w * 0.95f,
+                    intArrayOf(Color.argb((54 * t).toInt(), 255, 232, 245), Color.TRANSPARENT),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.LOS_ANGELES -> {
+                paint.shader = RadialGradient(
+                    w * 0.14f,
+                    h * 0.12f,
+                    w * 1.15f,
+                    intArrayOf(
+                        Color.argb((98 * t).toInt(), 255, 198, 92),
+                        Color.argb((26 * t).toInt(), 255, 140, 60),
+                        Color.TRANSPARENT,
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.TOKYO -> {
+                paint.shader = RadialGradient(
+                    w * 0.50f,
+                    h * 0.48f,
+                    max(w, h) * 0.68f,
+                    intArrayOf(Color.TRANSPARENT, Color.argb((120 * t).toInt(), 0, 0, 0)),
+                    floatArrayOf(0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.RIO -> {
+                paint.shader = LinearGradient(
+                    0f,
+                    0f,
+                    w,
+                    h,
+                    intArrayOf(
+                        Color.argb((38 * t).toInt(), 255, 92, 138),
+                        Color.TRANSPARENT,
+                        Color.argb((42 * t).toInt(), 255, 184, 72),
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.MELBOURNE -> {
+                paint.shader = LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    h,
+                    intArrayOf(
+                        Color.argb((44 * t).toInt(), 186, 230, 253),
+                        Color.argb((24 * t).toInt(), 233, 213, 255),
+                        Color.TRANSPARENT,
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.VINTAGE_90S -> {
+                // Warm retro vignette + subtle corner light leak
+                paint.shader = RadialGradient(
+                    w * 0.50f,
+                    h * 0.50f,
+                    max(w, h) * 0.72f,
+                    intArrayOf(Color.TRANSPARENT, Color.argb((95 * t).toInt(), 46, 24, 10)),
+                    floatArrayOf(0.50f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+
+                val leak = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        w * 0.42f,
+                        h * 0.35f,
+                        intArrayOf(Color.argb((84 * t).toInt(), 255, 138, 66), Color.TRANSPARENT),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, leak)
+            }
+
+            StoryPhotoEffect.CINEMA -> {
+                paint.shader = LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    h,
+                    intArrayOf(
+                        Color.argb((44 * t).toInt(), 251, 146, 60),
+                        Color.TRANSPARENT,
+                        Color.argb((66 * t).toInt(), 13, 148, 136),
+                    ),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.NEON -> {
+                val mag = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.15f,
+                        h * 0.18f,
+                        w * 0.92f,
+                        intArrayOf(Color.argb((82 * t).toInt(), 232, 121, 249), Color.TRANSPARENT),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, mag)
+                val cyan = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.88f,
+                        h * 0.82f,
+                        w * 0.92f,
+                        intArrayOf(Color.argb((82 * t).toInt(), 34, 211, 238), Color.TRANSPARENT),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, cyan)
+            }
+
+            StoryPhotoEffect.DREAM_BLUR -> {
+                paint.shader = RadialGradient(
+                    w * 0.50f,
+                    h * 0.45f,
+                    max(w, h) * 0.72f,
+                    intArrayOf(Color.argb((26 * t).toInt(), 255, 255, 255), Color.argb((68 * t).toInt(), 10, 8, 22)),
+                    floatArrayOf(0.35f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+
+            StoryPhotoEffect.ORIGINAL -> Unit
+        }
+    }
+
     /**
-     * Renders ONLY the tight, centered Instagram-style Song Card on the clean solid backdrop
-     * (Pure Black / Studio Dark / Green Screen) for Card + Audio Only MP4 export.
+     * Renders ONLY the Song Card filling 100% edge-to-edge of the video frame with ZERO outer
+     * background around the card!
      */
     fun renderCardOnlyFrame(
         canvas: Canvas,
@@ -267,30 +569,20 @@ object StoryCanvasRenderer {
     ) {
         val w = session.width.toFloat()
         val h = session.height.toFloat()
-
-        canvas.drawBitmap(session.backdropBitmap, 0f, 0f, session.bitmapPaint)
-
-        val scale = when (cardStyle) {
-            StoryCardStyle.IG_ALBUM_CARD -> 1.62f
-            StoryCardStyle.IG_GLASS_MINI -> 1.56f
-            else -> 1.42f
-        }
-        canvas.save()
-        canvas.translate(w * 0.5f, h * 0.5f)
-        canvas.scale(scale, scale)
-        drawUnifiedMusicSticker(
+        drawEdgeToEdgeSongCard(
             canvas = canvas,
             session = session,
-            canvasWidth = VIDEO_WIDTH.toFloat(),
+            width = w,
+            height = h,
             elapsedMs = elapsedMs,
             cardStyle = cardStyle,
+            roundedCorners = false,
         )
-        canvas.restore()
     }
 
     /**
-     * Renders a crisp 2x high-resolution Song Card PNG with a fully transparent background
-     * so creators can drop ONLY the Song Card onto any photo/video in Instagram, WhatsApp, or CapCut.
+     * Renders a crisp 2x high-resolution Song Card PNG tightly cropped to ONLY the card itself
+     * (ZERO extra outer background or empty margin) with transparent rounded corners.
      */
     fun renderTransparentCardPngBitmap(
         artworkBitmap: Bitmap?,
@@ -316,27 +608,162 @@ object StoryCanvasRenderer {
         try {
             val canvas = Canvas(outBitmap)
             canvas.drawColor(Color.TRANSPARENT)
-            val cardScale = when (cardStyle) {
-                StoryCardStyle.IG_ALBUM_CARD -> 1.62f
-                StoryCardStyle.IG_GLASS_MINI -> 1.56f
-                else -> 1.42f
-            }
             canvas.save()
             canvas.scale(2f, 2f)
-            canvas.translate(baseW * 0.5f, baseH * 0.5f)
-            canvas.scale(cardScale, cardScale)
-            drawUnifiedMusicSticker(
+            drawEdgeToEdgeSongCard(
                 canvas = canvas,
                 session = session,
-                canvasWidth = VIDEO_WIDTH.toFloat(),
+                width = baseW.toFloat(),
+                height = baseH.toFloat(),
                 elapsedMs = 450L,
                 cardStyle = cardStyle,
+                roundedCorners = true,
             )
             canvas.restore()
         } finally {
             session.recycle()
         }
         return outBitmap
+    }
+
+    private fun drawEdgeToEdgeSongCard(
+        canvas: Canvas,
+        session: RenderSession,
+        width: Float,
+        height: Float,
+        elapsedMs: Long,
+        cardStyle: StoryCardStyle,
+        roundedCorners: Boolean,
+    ) {
+        val isSquare = cardStyle == StoryCardStyle.IG_ALBUM_CARD
+        if (isSquare) {
+            val corner = if (roundedCorners) 28f else 0f
+            val rect = session.tempRect.apply { set(0f, 0f, width, height) }
+            session.fillPaint.color = 0xFF14161E.toInt()
+            if (roundedCorners) {
+                canvas.drawRoundRect(rect, corner, corner, session.fillPaint)
+                session.strokePaint.strokeWidth = 2f
+                session.strokePaint.color = Color.argb(64, 255, 255, 255)
+                canvas.drawRoundRect(1f, 1f, width - 1f, height - 1f, corner, corner, session.strokePaint)
+            } else {
+                canvas.drawRect(rect, session.fillPaint)
+                session.strokePaint.strokeWidth = 2f
+                session.strokePaint.color = Color.argb(48, 255, 255, 255)
+                canvas.drawRect(1f, 1f, width - 1f, height - 1f, session.strokePaint)
+            }
+
+            val pad = 18f
+            val artSize = width - pad * 2f
+            drawRoundedBitmap(
+                canvas,
+                session,
+                session.artworkBitmap,
+                pad,
+                pad,
+                pad + artSize,
+                pad + artSize,
+                18f,
+            )
+
+            val textLeft = pad + 4f
+            val maxTextW = (artSize - 46f).coerceAtLeast(80f)
+            session.titlePaint.color = Color.WHITE
+            session.titlePaint.textSize = 28f
+            session.titlePaint.textAlign = Paint.Align.LEFT
+            session.artistPaint.color = Color.argb(195, 255, 255, 255)
+            session.artistPaint.textSize = 21f
+            session.artistPaint.textAlign = Paint.Align.LEFT
+
+            val baseY = pad + artSize + 44f
+            canvas.drawText(ellipsize(session.trackTitle, session.titlePaint, maxTextW), textLeft, baseY, session.titlePaint)
+            canvas.drawText(ellipsize(session.trackArtist, session.artistPaint, maxTextW), textLeft, baseY + 32f, session.artistPaint)
+
+            drawAudioWaveformBars(
+                canvas = canvas,
+                session = session,
+                startX = width - pad - 34f,
+                centerY = baseY + 10f,
+                barCount = 3,
+                barWidth = 6f,
+                gap = 5.5f,
+                maxBarHeight = 28f,
+                elapsedMs = elapsedMs,
+            )
+            return
+        }
+
+        // Horizontal Edge-to-Edge Song Card (IG_DARK, IG_LIGHT, IG_GLASS_MINI)
+        val isLight = cardStyle == StoryCardStyle.IG_LIGHT
+        val isMini = cardStyle == StoryCardStyle.IG_GLASS_MINI
+        val bgColor = when (cardStyle) {
+            StoryCardStyle.IG_LIGHT -> 0xFFFFFFFF.toInt()
+            StoryCardStyle.IG_GLASS_MINI -> if (roundedCorners) Color.argb(226, 12, 14, 22) else 0xFF10131D.toInt()
+            else -> 0xFF14161F.toInt()
+        }
+        val borderColor = if (isLight) Color.argb(34, 0, 0, 0) else Color.argb(66, 255, 255, 255)
+        val titleColor = if (isLight) 0xFF111318.toInt() else Color.WHITE
+        val artistColor = if (isLight) 0xFF525866.toInt() else Color.argb(200, 255, 255, 255)
+        val cardCorner = when {
+            !roundedCorners -> 0f
+            isMini -> height * 0.5f
+            else -> 26f
+        }
+        val artCorner = if (isMini) height * 0.5f else 18f
+
+        val rect = session.tempRect.apply { set(0f, 0f, width, height) }
+        session.fillPaint.color = bgColor
+        if (roundedCorners) {
+            canvas.drawRoundRect(rect, cardCorner, cardCorner, session.fillPaint)
+            session.strokePaint.strokeWidth = 2f
+            session.strokePaint.color = borderColor
+            canvas.drawRoundRect(1f, 1f, width - 1f, height - 1f, cardCorner, cardCorner, session.strokePaint)
+        } else {
+            canvas.drawRect(rect, session.fillPaint)
+            session.strokePaint.strokeWidth = 2f
+            session.strokePaint.color = borderColor
+            canvas.drawRect(1f, 1f, width - 1f, height - 1f, session.strokePaint)
+        }
+
+        val pad = 16f
+        val artSize = height - pad * 2f
+        drawRoundedBitmap(
+            canvas,
+            session,
+            session.artworkBitmap,
+            pad,
+            pad,
+            pad + artSize,
+            pad + artSize,
+            artCorner,
+        )
+
+        val textLeft = pad + artSize + 18f
+        val eqReserve = 52f
+        val maxTextW = (width - pad - eqReserve - textLeft).coerceAtLeast(80f)
+
+        session.titlePaint.color = titleColor
+        session.titlePaint.textSize = 28f
+        session.titlePaint.textAlign = Paint.Align.LEFT
+        session.artistPaint.color = artistColor
+        session.artistPaint.textSize = 21f
+        session.artistPaint.textAlign = Paint.Align.LEFT
+
+        val titleY = height * 0.44f
+        val artistY = height * 0.72f
+        canvas.drawText(ellipsize(session.trackTitle, session.titlePaint, maxTextW), textLeft, titleY, session.titlePaint)
+        canvas.drawText(ellipsize(session.trackArtist, session.artistPaint, maxTextW), textLeft, artistY, session.artistPaint)
+
+        drawAudioWaveformBars(
+            canvas = canvas,
+            session = session,
+            startX = width - pad - 36f,
+            centerY = height * 0.5f,
+            barCount = 3,
+            barWidth = 6.5f,
+            gap = 6f,
+            maxBarHeight = 34f,
+            elapsedMs = elapsedMs,
+        )
     }
 
     /**

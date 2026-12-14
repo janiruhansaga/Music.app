@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -89,6 +90,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -96,6 +98,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,9 +126,11 @@ import com.example.domain.model.Track
 import com.example.story.CardOnlyBackdrop
 import com.example.story.StoryAiLanguage
 import com.example.story.StoryBackdropTheme
+import com.example.story.StoryCanvasRenderer
 import com.example.story.StoryCardStyle
 import com.example.story.StoryExportMode
 import com.example.story.StoryLyricAnimation
+import com.example.story.StoryPhotoEffect
 import com.example.story.StoryShareTarget
 import com.example.story.StoryStudioTab
 import com.example.story.StoryStudioUiState
@@ -141,6 +147,7 @@ import kotlin.math.sin
 private enum class StoryGestureLayer {
     STICKER,
     LYRICS,
+    PHOTO,
 }
 
 @Composable
@@ -151,6 +158,11 @@ fun StoryStudioOverlay(
     onNudgeClipStart: (Long) -> Unit,
     onClipDurationChange: (Int) -> Unit,
     onCustomBackgroundPicked: (String?) -> Unit,
+    onDragOrScalePhoto: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
+    onSetPhotoScale: (Float) -> Unit,
+    onResetPhotoTransform: () -> Unit,
+    onPhotoEffectSelected: (StoryPhotoEffect) -> Unit,
+    onPhotoEffectIntensityChange: (Float) -> Unit,
     onExportModeSelected: (StoryExportMode) -> Unit,
     onCardOnlyBackdropSelected: (CardOnlyBackdrop) -> Unit,
     onSaveCardPngAndAudio: () -> Unit,
@@ -267,8 +279,9 @@ fun StoryStudioOverlay(
                         text = when {
                             track == null -> "Search songs & copy isrc: code for Instagram"
                             activeTab == StoryStudioTab.ISRC -> "Copy isrc: code → paste in IG Music sticker"
-                            state.exportMode == StoryExportMode.CARD_AUDIO_ONLY -> "Tight Song Card + real song audio only"
-                            else -> "Drag & pinch sticker anywhere on photo"
+                            state.exportMode == StoryExportMode.CARD_AUDIO_ONLY -> "Song Card only (no outer background) + song audio"
+                            !state.customBackgroundUri.isNullOrBlank() -> "Pinch/drag photo or sticker • Apply IG effects"
+                            else -> "Drag & pinch sticker anywhere on story"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.65f),
@@ -362,6 +375,7 @@ fun StoryStudioOverlay(
                                 elapsedMs = previewElapsedMs,
                                 onDragOrScaleSticker = onDragOrScaleSticker,
                                 onDragOrScaleLyrics = onDragOrScaleLyrics,
+                                onDragOrScalePhoto = onDragOrScalePhoto,
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .aspectRatio(9f / 16f)
@@ -398,6 +412,10 @@ fun StoryStudioOverlay(
                                 onExportModeSelected = onExportModeSelected,
                                 onCardOnlyBackdropSelected = onCardOnlyBackdropSelected,
                                 onSaveCardPngAndAudio = onSaveCardPngAndAudio,
+                                onSetPhotoScale = onSetPhotoScale,
+                                onResetPhotoTransform = onResetPhotoTransform,
+                                onPhotoEffectSelected = onPhotoEffectSelected,
+                                onPhotoEffectIntensityChange = onPhotoEffectIntensityChange,
                                 onPickPhoto = {
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -444,15 +462,15 @@ fun StoryStudioOverlay(
                 if (showStage) {
                     if (state.exportMode == StoryExportMode.CARD_AUDIO_ONLY) {
                         val cardStageHeight = if (state.cardStyle == StoryCardStyle.IG_ALBUM_CARD) {
-                            (availableHeight * 0.27f).coerceIn(170.dp, 224.dp)
+                            (availableHeight * 0.25f).coerceIn(160.dp, 212.dp)
                         } else {
-                            (availableHeight * 0.19f).coerceIn(126.dp, 162.dp)
+                            (availableHeight * 0.14f).coerceIn(96.dp, 120.dp)
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(cardStageHeight)
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                                .padding(horizontal = 18.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             CardOnlyLivePreview(
@@ -483,6 +501,7 @@ fun StoryStudioOverlay(
                                 elapsedMs = previewElapsedMs,
                                 onDragOrScaleSticker = onDragOrScaleSticker,
                                 onDragOrScaleLyrics = onDragOrScaleLyrics,
+                                onDragOrScalePhoto = onDragOrScalePhoto,
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .aspectRatio(9f / 16f)
@@ -559,6 +578,10 @@ fun StoryStudioOverlay(
                         onExportModeSelected = onExportModeSelected,
                         onCardOnlyBackdropSelected = onCardOnlyBackdropSelected,
                         onSaveCardPngAndAudio = onSaveCardPngAndAudio,
+                        onSetPhotoScale = onSetPhotoScale,
+                        onResetPhotoTransform = onResetPhotoTransform,
+                        onPhotoEffectSelected = onPhotoEffectSelected,
+                        onPhotoEffectIntensityChange = onPhotoEffectIntensityChange,
                         onPickPhoto = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -725,6 +748,10 @@ private fun StoryStudioTabContent(
     onExportModeSelected: (StoryExportMode) -> Unit,
     onCardOnlyBackdropSelected: (CardOnlyBackdrop) -> Unit,
     onSaveCardPngAndAudio: () -> Unit,
+    onSetPhotoScale: (Float) -> Unit,
+    onResetPhotoTransform: () -> Unit,
+    onPhotoEffectSelected: (StoryPhotoEffect) -> Unit,
+    onPhotoEffectIntensityChange: (Float) -> Unit,
     onPickPhoto: () -> Unit,
     onClearPhoto: () -> Unit,
     onCardStyleSelected: (StoryCardStyle) -> Unit,
@@ -762,6 +789,10 @@ private fun StoryStudioTabContent(
             onExportModeSelected = onExportModeSelected,
             onCardOnlyBackdropSelected = onCardOnlyBackdropSelected,
             onSaveCardPngAndAudio = onSaveCardPngAndAudio,
+            onSetPhotoScale = onSetPhotoScale,
+            onResetPhotoTransform = onResetPhotoTransform,
+            onPhotoEffectSelected = onPhotoEffectSelected,
+            onPhotoEffectIntensityChange = onPhotoEffectIntensityChange,
             onPickPhoto = onPickPhoto,
             onClearPhoto = onClearPhoto,
             onCardStyleSelected = onCardStyleSelected,
@@ -991,8 +1022,12 @@ private fun StyleAndPhotoControls(
     state: StoryStudioUiState,
     accentColor: Color,
     onExportModeSelected: (StoryExportMode) -> Unit,
-    onCardOnlyBackdropSelected: (CardOnlyBackdrop) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCardOnlyBackdropSelected: (CardOnlyBackdrop) -> Unit,
     onSaveCardPngAndAudio: () -> Unit,
+    onSetPhotoScale: (Float) -> Unit,
+    onResetPhotoTransform: () -> Unit,
+    onPhotoEffectSelected: (StoryPhotoEffect) -> Unit,
+    onPhotoEffectIntensityChange: (Float) -> Unit,
     onPickPhoto: () -> Unit,
     onClearPhoto: () -> Unit,
     onCardStyleSelected: (StoryCardStyle) -> Unit,
@@ -1001,6 +1036,7 @@ private fun StyleAndPhotoControls(
     onBackdropThemeSelected: (StoryBackdropTheme) -> Unit,
 ) {
     val isCardOnly = state.exportMode == StoryExportMode.CARD_AUDIO_ONLY
+    val hasCustomPhoto = !state.customBackgroundUri.isNullOrBlank()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1052,13 +1088,13 @@ private fun StyleAndPhotoControls(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Song Card + Audio Only",
+                        text = "Pure Song Card + Audio (Zero Background)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                     )
                     Text(
-                        text = "Exports ONLY the compact animated Song Card with your trimmed song audio — ready to overlay on Instagram, WhatsApp, or CapCut.",
+                        text = "Exports ONLY the Song Card edge-to-edge with no extra outer background + your trimmed song audio.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.78f),
                     )
@@ -1088,48 +1124,6 @@ private fun StyleAndPhotoControls(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            Text(
-                text = "Card Video Backdrop (for MP4 export)",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.88f),
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(CardOnlyBackdrop.entries) { backdrop ->
-                    val selected = state.cardOnlyBackdrop == backdrop
-                    Surface(
-                        onClick = { onCardOnlyBackdropSelected(backdrop) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f),
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.18f),
-                        ),
-                        modifier = Modifier.testTag("story_card_backdrop_${backdrop.name.lowercase()}"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(13.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(backdrop.argb))
-                                    .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape),
-                            )
-                            Text(
-                                text = backdrop.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
-            }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1150,12 +1144,12 @@ private fun StyleAndPhotoControls(
                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (state.customBackgroundUri != null) "Change Photo" else "Add Story Photo",
+                        text = if (hasCustomPhoto) "Change Photo" else "Add Story Photo",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
                 }
-                if (state.customBackgroundUri != null) {
+                if (hasCustomPhoto) {
                     OutlinedButton(
                         onClick = onClearPhoto,
                         shape = RoundedCornerShape(14.dp),
@@ -1167,6 +1161,244 @@ private fun StyleAndPhotoControls(
                         Icon(Icons.Rounded.Refresh, contentDescription = "Reset background", modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Reset", maxLines = 1)
+                    }
+                }
+            }
+
+            if (hasCustomPhoto) {
+                // Photo Resize & Reposition Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Photo Size (${(state.transform.photoScale * 100).roundToInt()}%)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                            TextButton(
+                                onClick = onResetPhotoTransform,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("story_reset_photo_transform_button"),
+                            ) {
+                                Text("Reset Photo", fontSize = 12.sp, color = accentColor)
+                            }
+                        }
+
+                        Slider(
+                            value = state.transform.photoScale,
+                            onValueChange = onSetPhotoScale,
+                            valueRange = 0.55f..2.60f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                            ),
+                            modifier = Modifier.testTag("story_photo_scale_slider"),
+                        )
+
+                        // Quick 1-tap photo size presets
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                "Fit" to 0.75f,
+                                "Fill" to 1.00f,
+                                "Zoom" to 1.35f,
+                                "Close" to 1.75f,
+                            ).forEach { (label, presetScale) ->
+                                val isClose = kotlin.math.abs(state.transform.photoScale - presetScale) < 0.06f
+                                Surface(
+                                    onClick = { onSetPhotoScale(presetScale) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isClose) accentColor.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isClose) accentColor else Color.White.copy(alpha = 0.14f),
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .testTag("story_photo_preset_${label.lowercase()}"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isClose) FontWeight.Bold else FontWeight.Medium,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Tip: Pinch or drag your photo directly on the preview to resize & frame it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.62f),
+                        )
+                    }
+                }
+
+                // Instagram Story Photo Effects Carousel
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Instagram Photo Effects",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.90f),
+                        )
+                    }
+                    if (state.photoEffect != StoryPhotoEffect.ORIGINAL) {
+                        Text(
+                            text = state.photoEffect.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                        )
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(StoryPhotoEffect.entries) { effect ->
+                        val selected = state.photoEffect == effect
+                        val chipColorFilter = remember(effect) {
+                            if (effect == StoryPhotoEffect.ORIGINAL) {
+                                null
+                            } else {
+                                ColorFilter.colorMatrix(
+                                    ColorMatrix(StoryCanvasRenderer.buildPhotoEffectColorMatrix(effect, 0.90f)),
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { onPhotoEffectSelected(effect) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+                            ),
+                            modifier = Modifier.testTag("story_photo_effect_${effect.name.lowercase()}"),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(effect.previewAccentArgb).copy(alpha = 0.25f)),
+                                ) {
+                                    AsyncImage(
+                                        model = state.customBackgroundUri,
+                                        contentDescription = effect.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = chipColorFilter,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (effect == StoryPhotoEffect.DREAM_BLUR && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    Modifier.blur(4.dp)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    )
+                                }
+                                Text(
+                                    text = effect.displayName,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.photoEffect != StoryPhotoEffect.ORIGINAL) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.05f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${state.photoEffect.displayName} Intensity",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                )
+                                Text(
+                                    text = "${(state.photoEffectIntensity * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                )
+                            }
+                            Slider(
+                                value = state.photoEffectIntensity,
+                                onValueChange = onPhotoEffectIntensityChange,
+                                valueRange = 0.10f..1.00f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = accentColor,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                                ),
+                                modifier = Modifier.testTag("story_photo_effect_intensity_slider"),
+                            )
+                        }
                     }
                 }
             }
@@ -1669,6 +1901,7 @@ private fun LiveStoryPreviewCanvas(
     elapsedMs: Long,
     onDragOrScaleSticker: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
     onDragOrScaleLyrics: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
+    onDragOrScalePhoto: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = state.backdropTheme
@@ -1683,8 +1916,20 @@ private fun LiveStoryPreviewCanvas(
 
     val latestTransform by rememberUpdatedState(state.transform)
     val latestHasLyrics by rememberUpdatedState(hasLyrics)
+    val latestHasPhoto by rememberUpdatedState(hasCustomPhoto)
     val latestOnSticker by rememberUpdatedState(onDragOrScaleSticker)
     val latestOnLyrics by rememberUpdatedState(onDragOrScaleLyrics)
+    val latestOnPhoto by rememberUpdatedState(onDragOrScalePhoto)
+
+    val livePhotoColorFilter = remember(state.photoEffect, state.photoEffectIntensity) {
+        if (state.photoEffect == StoryPhotoEffect.ORIGINAL || state.photoEffectIntensity <= 0.01f) {
+            null
+        } else {
+            ColorFilter.colorMatrix(
+                ColorMatrix(StoryCanvasRenderer.buildPhotoEffectColorMatrix(state.photoEffect, state.photoEffectIntensity)),
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -1703,22 +1948,28 @@ private fun LiveStoryPreviewCanvas(
                     val t = latestTransform
                     val stickerCenter = Offset(t.stickerX * w, t.stickerY * h)
                     val lyricsCenter = Offset(t.lyricsX * w, t.lyricsY * h)
-                    val targetLayer = if (latestHasLyrics) {
-                        val distToSticker = hypot(
-                            firstDown.position.x - stickerCenter.x,
-                            firstDown.position.y - stickerCenter.y,
-                        )
-                        val distToLyrics = hypot(
-                            firstDown.position.x - lyricsCenter.x,
-                            firstDown.position.y - lyricsCenter.y,
-                        )
-                        if (distToLyrics < distToSticker && distToLyrics < h * 0.24f) {
+                    val distToSticker = hypot(
+                        firstDown.position.x - stickerCenter.x,
+                        firstDown.position.y - stickerCenter.y,
+                    )
+                    val distToLyrics = hypot(
+                        firstDown.position.x - lyricsCenter.x,
+                        firstDown.position.y - lyricsCenter.y,
+                    )
+                    val stickerHitRadius = h * 0.14f * t.stickerScale.coerceIn(0.8f, 1.5f)
+                    val lyricsHitRadius = h * 0.14f * t.lyricsScale.coerceIn(0.8f, 1.5f)
+
+                    val targetLayer = when {
+                        latestHasLyrics && distToLyrics < distToSticker && distToLyrics < lyricsHitRadius ->
                             StoryGestureLayer.LYRICS
-                        } else {
+                        distToSticker < stickerHitRadius ->
                             StoryGestureLayer.STICKER
-                        }
-                    } else {
-                        StoryGestureLayer.STICKER
+                        latestHasPhoto ->
+                            StoryGestureLayer.PHOTO
+                        latestHasLyrics && distToLyrics < distToSticker ->
+                            StoryGestureLayer.LYRICS
+                        else ->
+                            StoryGestureLayer.STICKER
                     }
                     activeGestureLayer = targetLayer
 
@@ -1752,6 +2003,7 @@ private fun LiveStoryPreviewCanvas(
                                 when (targetLayer) {
                                     StoryGestureLayer.STICKER -> latestOnSticker(dxFrac, dyFrac, zoomChange)
                                     StoryGestureLayer.LYRICS -> latestOnLyrics(dxFrac, dyFrac, zoomChange)
+                                    StoryGestureLayer.PHOTO -> latestOnPhoto(dxFrac, dyFrac, zoomChange)
                                 }
                                 event.changes.forEach { change ->
                                     if (change.positionChanged()) {
@@ -1767,10 +2019,33 @@ private fun LiveStoryPreviewCanvas(
             },
     ) {
         if (hasCustomPhoto) {
+            val blurModifier = if (
+                state.photoEffect == StoryPhotoEffect.DREAM_BLUR &&
+                state.photoEffectIntensity > 0.05f &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) {
+                Modifier.blur((state.photoEffectIntensity * 12f).dp)
+            } else {
+                Modifier
+            }
             AsyncImage(
                 model = state.customBackgroundUri,
                 contentDescription = "Your story photo",
                 contentScale = ContentScale.Crop,
+                colorFilter = livePhotoColorFilter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = state.transform.photoScale
+                        scaleY = state.transform.photoScale
+                        translationX = state.transform.photoOffsetX * canvasSize.width
+                        translationY = state.transform.photoOffsetY * canvasSize.height
+                    }
+                    .then(blurModifier),
+            )
+            LivePhotoEffectOverlay(
+                effect = state.photoEffect,
+                intensity = state.photoEffectIntensity,
                 modifier = Modifier.fillMaxSize(),
             )
             Box(
@@ -1778,10 +2053,10 @@ private fun LiveStoryPreviewCanvas(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.20f),
+                            0.0f to Color.Black.copy(alpha = 0.18f),
                             0.18f to Color.Transparent,
                             0.80f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.28f),
+                            1.0f to Color.Black.copy(alpha = 0.24f),
                         ),
                     ),
             )
@@ -1803,6 +2078,14 @@ private fun LiveStoryPreviewCanvas(
                             colors = listOf(Color(0x88060810), Color(0x4A080A12), Color(0xAE05060C)),
                         ),
                     ),
+            )
+        }
+
+        if (activeGestureLayer == StoryGestureLayer.PHOTO) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(20.dp)),
             )
         }
 
@@ -1886,6 +2169,135 @@ private fun LiveStoryPreviewCanvas(
 }
 
 @Composable
+private fun LivePhotoEffectOverlay(
+    effect: StoryPhotoEffect,
+    intensity: Float,
+    modifier: Modifier = Modifier,
+) {
+    val t = intensity.coerceIn(0f, 1f)
+    if (effect == StoryPhotoEffect.ORIGINAL || t <= 0.01f) return
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        when (effect) {
+            StoryPhotoEffect.PARIS -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFE8F5).copy(alpha = 0.22f * t), Color.Transparent),
+                        center = Offset(w * 0.50f, h * 0.25f),
+                        radius = w * 0.95f,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.LOS_ANGELES -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFC65C).copy(alpha = 0.38f * t),
+                            Color(0xFFFF8C3C).copy(alpha = 0.12f * t),
+                            Color.Transparent,
+                        ),
+                        center = Offset(w * 0.14f, h * 0.12f),
+                        radius = w * 1.15f,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.TOKYO -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.48f * t),
+                        center = Offset(w * 0.50f, h * 0.48f),
+                        radius = maxOf(w, h) * 0.68f,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.RIO -> {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        0.0f to Color(0xFFFF5C8A).copy(alpha = 0.16f * t),
+                        0.52f to Color.Transparent,
+                        1.0f to Color(0xFFFFB848).copy(alpha = 0.18f * t),
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.MELBOURNE -> {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color(0xFFBAE6FD).copy(alpha = 0.18f * t),
+                        0.50f to Color(0xFFE9D5FF).copy(alpha = 0.10f * t),
+                        1.0f to Color.Transparent,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.VINTAGE_90S -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.50f to Color.Transparent,
+                        1.0f to Color(0xFF2E180A).copy(alpha = 0.38f * t),
+                        center = Offset(w * 0.50f, h * 0.50f),
+                        radius = maxOf(w, h) * 0.72f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFFFF8A42).copy(alpha = 0.32f * t), Color.Transparent),
+                        start = Offset.Zero,
+                        end = Offset(w * 0.42f, h * 0.35f),
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.CINEMA -> {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color(0xFFFB923C).copy(alpha = 0.18f * t),
+                        0.48f to Color.Transparent,
+                        1.0f to Color(0xFF0D9488).copy(alpha = 0.26f * t),
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.NEON -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFE879F9).copy(alpha = 0.32f * t), Color.Transparent),
+                        center = Offset(w * 0.15f, h * 0.18f),
+                        radius = w * 0.92f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF22D3EE).copy(alpha = 0.32f * t), Color.Transparent),
+                        center = Offset(w * 0.88f, h * 0.82f),
+                        radius = w * 0.92f,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.DREAM_BLUR -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.35f to Color.White.copy(alpha = 0.10f * t),
+                        1.0f to Color(0xFF0A0816).copy(alpha = 0.28f * t),
+                        center = Offset(w * 0.50f, h * 0.45f),
+                        radius = maxOf(w, h) * 0.72f,
+                    ),
+                )
+            }
+
+            StoryPhotoEffect.ORIGINAL -> Unit
+        }
+    }
+}
+
+@Composable
 private fun CardOnlyLivePreview(
     track: Track,
     state: StoryStudioUiState,
@@ -1894,128 +2306,56 @@ private fun CardOnlyLivePreview(
     modifier: Modifier = Modifier,
 ) {
     val isSquareCover = state.cardStyle == StoryCardStyle.IG_ALBUM_CARD
-    val aspect = if (isSquareCover) 480f / 560f else 544f / 208f
-    val dimsLabel = if (isSquareCover) "480×560 • Card + Audio" else "544×208 • Card + Audio"
+    val aspect = if (isSquareCover) 448f / 544f else 544f / 144f
 
-    BoxWithConstraints(
-        modifier = modifier
-            .aspectRatio(aspect)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(state.cardOnlyBackdrop.argb))
-            .border(1.5.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(18.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val containerW = maxWidth
-        if (isSquareCover) {
-            val cardW = containerW * 0.80f
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xE414161E),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+    // Edge-to-edge pure Song Card preview — ZERO extra outer background box!
+    if (isSquareCover) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF14161E),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+            modifier = modifier
+                .aspectRatio(aspect)
+                .shadow(12.dp, RoundedCornerShape(16.dp)),
+        ) {
+            Column(
                 modifier = Modifier
-                    .width(cardW)
-                    .shadow(10.dp, RoundedCornerShape(16.dp)),
+                    .fillMaxSize()
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    AsyncImage(
-                        model = track.thumbnailUrl,
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.12f)),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artist,
-                                color = Color.White.copy(alpha = 0.74f),
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        MiniAudioMeter(
-                            accent = accentColor,
-                            elapsedMs = elapsedMs,
-                            modifier = Modifier.size(width = 16.dp, height = 13.dp),
-                        )
-                    }
-                }
-            }
-        } else {
-            val isLight = state.cardStyle == StoryCardStyle.IG_LIGHT
-            val isMini = state.cardStyle == StoryCardStyle.IG_GLASS_MINI
-            val cardBg = when (state.cardStyle) {
-                StoryCardStyle.IG_LIGHT -> Color(0xF5FFFFFF)
-                StoryCardStyle.IG_GLASS_MINI -> Color(0xA80C0E16)
-                else -> Color(0xE012141C)
-            }
-            val borderClr = if (isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.28f)
-            val titleClr = if (isLight) Color(0xFF111318) else Color.White
-            val artistClr = if (isLight) Color(0xFF525866) else Color.White.copy(alpha = 0.76f)
-            val corner = if (isMini) 50.dp else 16.dp
-            val artCorner = if (isMini) 50.dp else 10.dp
-            val artSize = if (isMini) 40.dp else 48.dp
-
-            Surface(
-                shape = RoundedCornerShape(corner),
-                color = cardBg,
-                border = BorderStroke(1.dp, borderClr),
-                modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .shadow(10.dp, RoundedCornerShape(corner)),
-            ) {
+                AsyncImage(
+                    model = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.12f)),
+                )
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    AsyncImage(
-                        model = track.thumbnailUrl,
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(artSize)
-                            .clip(RoundedCornerShape(artCorner))
-                            .background(accentColor.copy(alpha = 0.30f)),
-                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.title,
-                            color = titleClr,
-                            fontSize = 13.sp,
-                            lineHeight = 15.sp,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = track.artist,
-                            color = artistClr,
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
+                            color = Color.White.copy(alpha = 0.76f),
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2023,29 +2363,77 @@ private fun CardOnlyLivePreview(
                     MiniAudioMeter(
                         accent = accentColor,
                         elapsedMs = elapsedMs,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(width = 18.dp, height = 16.dp),
+                        modifier = Modifier.size(width = 16.dp, height = 14.dp),
                     )
                 }
             }
         }
+    } else {
+        val isLight = state.cardStyle == StoryCardStyle.IG_LIGHT
+        val isMini = state.cardStyle == StoryCardStyle.IG_GLASS_MINI
+        val cardBg = when (state.cardStyle) {
+            StoryCardStyle.IG_LIGHT -> Color(0xFFFFFFFF)
+            StoryCardStyle.IG_GLASS_MINI -> Color(0xE210131D)
+            else -> Color(0xFF14161F)
+        }
+        val borderClr = if (isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.28f)
+        val titleClr = if (isLight) Color(0xFF111318) else Color.White
+        val artistClr = if (isLight) Color(0xFF525866) else Color.White.copy(alpha = 0.78f)
+        val corner = if (isMini) 50.dp else 16.dp
+        val artCorner = if (isMini) 50.dp else 10.dp
 
-        // Subtle pill indicating exact compact card output dimensions
         Surface(
-            shape = RoundedCornerShape(50),
-            color = Color.Black.copy(alpha = 0.56f),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 5.dp),
+            shape = RoundedCornerShape(corner),
+            color = cardBg,
+            border = BorderStroke(1.dp, borderClr),
+            modifier = modifier
+                .aspectRatio(aspect)
+                .shadow(12.dp, RoundedCornerShape(corner)),
         ) {
-            Text(
-                text = dimsLabel,
-                color = Color.White.copy(alpha = 0.86f),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AsyncImage(
+                    model = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(artCorner))
+                        .background(accentColor.copy(alpha = 0.30f)),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        color = titleClr,
+                        fontSize = 14.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artist,
+                        color = artistClr,
+                        fontSize = 11.sp,
+                        lineHeight = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                MiniAudioMeter(
+                    accent = accentColor,
+                    elapsedMs = elapsedMs,
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .size(width = 18.dp, height = 16.dp),
+                )
+            }
         }
     }
 }
