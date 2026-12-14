@@ -124,6 +124,8 @@ class StoryVideoExporter @Inject constructor(
         lyricAnimation: StoryLyricAnimation,
         lyricLines: List<StoryTimedLine>,
         customBackgroundUri: String?,
+        exportMode: StoryExportMode = StoryExportMode.FULL_STORY,
+        cardOnlyBackdrop: CardOnlyBackdrop = CardOnlyBackdrop.PURE_BLACK,
         cleanAudioOnlyCanvas: Boolean = false,
         onProgress: (progress: Float, stageLabel: String) -> Unit,
     ): File = withContext(Dispatchers.IO) {
@@ -222,19 +224,33 @@ class StoryVideoExporter @Inject constructor(
             onProgress(0.46f, "Rendering Story video…")
 
             val safeName = track.title.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "story" }
-            val outFile = File(storiesDir, "JH_Story_${safeName}_${System.currentTimeMillis()}.mp4")
+            val isCardOnly = exportMode == StoryExportMode.CARD_AUDIO_ONLY
+            val outFile = File(
+                storiesDir,
+                if (isCardOnly) "JH_Story_Card_${safeName}_${System.currentTimeMillis()}.mp4"
+                else "JH_Story_${safeName}_${System.currentTimeMillis()}.mp4",
+            )
             if (outFile.exists()) outFile.delete()
 
-            val backdropBmp = StoryCanvasRenderer.createBackdropBitmap(
-                width = StoryCanvasRenderer.VIDEO_WIDTH,
-                height = StoryCanvasRenderer.VIDEO_HEIGHT,
-                backdropTheme = backdropTheme,
-                blurredArtworkBitmap = blurredArtworkBitmap,
-                customBackgroundBitmap = customBgBitmap,
-            )
+            val (frameW, frameH) = if (isCardOnly) {
+                StoryCanvasRenderer.cardOnlyDimensionsFor(cardStyle)
+            } else {
+                StoryCanvasRenderer.VIDEO_WIDTH to StoryCanvasRenderer.VIDEO_HEIGHT
+            }
+            val backdropBmp = if (isCardOnly) {
+                StoryCanvasRenderer.createSolidBackdropBitmap(frameW, frameH, cardOnlyBackdrop.argb)
+            } else {
+                StoryCanvasRenderer.createBackdropBitmap(
+                    width = frameW,
+                    height = frameH,
+                    backdropTheme = backdropTheme,
+                    blurredArtworkBitmap = blurredArtworkBitmap,
+                    customBackgroundBitmap = customBgBitmap,
+                )
+            }
             val renderSession = StoryCanvasRenderer.RenderSession(
-                width = StoryCanvasRenderer.VIDEO_WIDTH,
-                height = StoryCanvasRenderer.VIDEO_HEIGHT,
+                width = frameW,
+                height = frameH,
                 backdropBitmap = backdropBmp,
                 artworkBitmap = artworkBitmap,
                 accentColor = backdropTheme.accentArgb,
@@ -251,12 +267,17 @@ class StoryVideoExporter @Inject constructor(
                     audioStartUs = audioStartUsForMux,
                     cardStyle = cardStyle,
                     transform = transform,
-                    showLyrics = if (cleanAudioOnlyCanvas) false else showLyrics,
+                    cardOnlyMode = isCardOnly,
+                    showLyrics = if (isCardOnly || cleanAudioOnlyCanvas) false else showLyrics,
                     lyricAnimation = lyricAnimation,
                     lyricLines = lyricLines,
                     onFrameProgress = { frac ->
                         val scaled = 0.46f + frac * 0.50f
-                        onProgress(scaled.coerceIn(0.46f, 0.96f), "Rendering Story (${(frac * 100).toInt()}%)…")
+                        onProgress(
+                            scaled.coerceIn(0.46f, 0.96f),
+                            if (isCardOnly) "Rendering Song Card (${(frac * 100).toInt()}%)…"
+                            else "Rendering Story (${(frac * 100).toInt()}%)…",
+                        )
                     },
                 )
 
@@ -289,12 +310,13 @@ class StoryVideoExporter @Inject constructor(
                         audioStartUs = 0L,
                         cardStyle = cardStyle,
                         transform = transform,
-                        showLyrics = if (cleanAudioOnlyCanvas) false else showLyrics,
+                        cardOnlyMode = isCardOnly,
+                        showLyrics = if (isCardOnly || cleanAudioOnlyCanvas) false else showLyrics,
                         lyricAnimation = lyricAnimation,
                         lyricLines = lyricLines,
                         onFrameProgress = { frac ->
                             val scaled = 0.60f + frac * 0.36f
-                            onProgress(scaled.coerceIn(0.60f, 0.96f), "Finalizing Story (${(frac * 100).toInt()}%)…")
+                            onProgress(scaled.coerceIn(0.60f, 0.96f), "Finalizing (${(frac * 100).toInt()}%)…")
                         },
                     )
                     if (retryCount < 5) {
@@ -325,6 +347,97 @@ class StoryVideoExporter @Inject constructor(
     }
 
     /**
+     * Exports a crystal-clear **Transparent Song Card PNG** (Pictures/JH Music Cards) AND the
+     * exact **trimmed AAC audio clip (.m4a)** (Music/JH Music Clips) so creators can drop ONLY
+     * the song card + audio onto any photo or video in Instagram, WhatsApp, or CapCut!
+     */
+    suspend fun exportTransparentCardPngAndAudio(
+        track: Track,
+        clipStartMs: Long,
+        clipDurationSec: Int,
+        backdropTheme: StoryBackdropTheme,
+        cardStyle: StoryCardStyle,
+        onProgress: (progress: Float, stageLabel: String) -> Unit,
+    ): Pair<Boolean, Boolean> = withContext(Dispatchers.IO) {
+        val storiesDir = File(appContext.cacheDir, "stories").apply { mkdirs() }
+        var tempLocalCopy: File? = null
+        var tempAudioOut: File? = null
+        var artworkBitmap: Bitmap? = null
+        var cardPngBitmap: Bitmap? = null
+
+        try {
+            onProgress(0.10f, "Creating transparent Song Card PNG…")
+            artworkBitmap = loadArtworkBitmap(track.thumbnailUrl)
+            val renderedPng = StoryCanvasRenderer.renderTransparentCardPngBitmap(
+                artworkBitmap = artworkBitmap,
+                accentColor = backdropTheme.accentArgb,
+                trackTitle = track.title,
+                trackArtist = track.artist,
+                cardStyle = cardStyle,
+            )
+            cardPngBitmap = renderedPng
+            val pngSaved = savePngBitmapToGallery(appContext, renderedPng, track.title)
+
+            coroutineContext.ensureActive()
+            onProgress(0.35f, "Fetching song audio clip…")
+            val sourceAudioFile: File = if (track.isLocal && !track.localUri.isNullOrBlank()) {
+                copyContentUriToTemp(Uri.parse(track.localUri), storiesDir)?.also { tempLocalCopy = it }
+                    ?: throw IllegalStateException("Could not read local audio file.")
+            } else {
+                downloadOrReuseOnlineAudio(
+                    videoId = track.id,
+                    dir = storiesDir,
+                    onDownloadFraction = { f ->
+                        onProgress((0.35f + f * 0.30f).coerceIn(0.35f, 0.65f), "Fetching song audio (${(f * 100).toInt()}%)…")
+                    },
+                ) ?: throw IllegalStateException("Could not download song audio.")
+            }
+
+            coroutineContext.ensureActive()
+            onProgress(0.70f, "Trimming AAC audio clip…")
+            val clipDurationMs = clipDurationSec * 1000L
+            val realDurMs = readAudioDurationMs(sourceAudioFile)
+            val safeStartMs = if (realDurMs > 0L) {
+                clipStartMs.coerceIn(0L, (realDurMs - clipDurationMs).coerceAtLeast(0L))
+            } else {
+                clipStartMs.coerceAtLeast(0L)
+            }
+            val actualClipMs = if (realDurMs in 1_500L until clipDurationMs) realDurMs else clipDurationMs
+
+            val trimmedAudio = transcodeAudioSliceToAacM4a(
+                inputFile = sourceAudioFile,
+                startUs = safeStartMs * 1000L,
+                durationUs = actualClipMs * 1000L,
+                outputDir = storiesDir,
+            ) ?: if (safeStartMs > 0L) {
+                transcodeAudioSliceToAacM4a(
+                    inputFile = sourceAudioFile,
+                    startUs = 0L,
+                    durationUs = actualClipMs * 1000L,
+                    outputDir = storiesDir,
+                )
+            } else {
+                null
+            }
+            tempAudioOut = trimmedAudio
+
+            onProgress(0.90f, "Saving audio clip to Music…")
+            val audioSaved = if (trimmedAudio != null && trimmedAudio.exists()) {
+                saveAudioClipToMusic(appContext, trimmedAudio, track.title)
+            } else {
+                false
+            }
+            onProgress(1f, "Saved!")
+            pngSaved to audioSaved
+        } finally {
+            runCatching { tempLocalCopy?.delete() }
+            runCatching { tempAudioOut?.delete() }
+            runCatching { cardPngBitmap?.recycle() }
+            runCatching { artworkBitmap?.recycle() }
+        }
+    }
+
+    /**
      * Encodes H.264 video AND interleaves AAC audio samples in lockstep with video timestamps.
      * Interleaved video+audio with strictly monotonic PTS and sanitized flags guarantees full
      * compatibility with WhatsApp Status and Instagram Stories (never "No audio available").
@@ -339,6 +452,7 @@ class StoryVideoExporter @Inject constructor(
         audioStartUs: Long,
         cardStyle: StoryCardStyle,
         transform: StoryTransform,
+        cardOnlyMode: Boolean,
         showLyrics: Boolean,
         lyricAnimation: StoryLyricAnimation,
         lyricLines: List<StoryTimedLine>,
@@ -516,17 +630,26 @@ class StoryVideoExporter @Inject constructor(
                     inputSurface.lockCanvas(null)
                 }
                 try {
-                    StoryCanvasRenderer.renderFrame(
-                        canvas = canvas,
-                        session = renderSession,
-                        elapsedMs = elapsedMs,
-                        clipDurationMs = clipDurationMs,
-                        cardStyle = cardStyle,
-                        transform = transform,
-                        showLyrics = showLyrics,
-                        lyricAnimation = lyricAnimation,
-                        lyricLines = lyricLines,
-                    )
+                    if (cardOnlyMode) {
+                        StoryCanvasRenderer.renderCardOnlyFrame(
+                            canvas = canvas,
+                            session = renderSession,
+                            elapsedMs = elapsedMs,
+                            cardStyle = cardStyle,
+                        )
+                    } else {
+                        StoryCanvasRenderer.renderFrame(
+                            canvas = canvas,
+                            session = renderSession,
+                            elapsedMs = elapsedMs,
+                            clipDurationMs = clipDurationMs,
+                            cardStyle = cardStyle,
+                            transform = transform,
+                            showLyrics = showLyrics,
+                            lyricAnimation = lyricAnimation,
+                            lyricLines = lyricLines,
+                        )
+                    }
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -1239,6 +1362,62 @@ class StoryVideoExporter @Inject constructor(
                         val doneValues = ContentValues().apply {
                             put(MediaStore.Video.Media.IS_PENDING, 0)
                         }
+                        resolver.update(uri, doneValues, null, null)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+
+        suspend fun savePngBitmapToGallery(context: Context, bitmap: Bitmap, trackTitle: String): Boolean =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val safeName = trackTitle.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "Card" }
+                    val fileName = "JH_Card_${safeName}_${System.currentTimeMillis()}.png"
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/JH Music Cards")
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: return@runCatching false
+                    resolver.openOutputStream(uri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    } ?: return@runCatching false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val doneValues = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                        resolver.update(uri, doneValues, null, null)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+
+        suspend fun saveAudioClipToMusic(context: Context, audioFile: File, trackTitle: String): Boolean =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val safeName = trackTitle.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "Clip" }
+                    val fileName = "JH_Clip_${safeName}_${System.currentTimeMillis()}.m4a"
+                    val values = ContentValues().apply {
+                        put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/JH Music Clips")
+                            put(MediaStore.Audio.Media.IS_PENDING, 1)
+                        }
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: return@runCatching false
+                    resolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(audioFile).use { input ->
+                            input.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                    } ?: return@runCatching false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val doneValues = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
                         resolver.update(uri, doneValues, null, null)
                     }
                     true

@@ -1550,6 +1550,11 @@ fun JHMusicRootScreen(
                         onNudgeClipStart = storyViewModel::nudgeClipStartMs,
                         onClipDurationChange = storyViewModel::setClipDurationSec,
                         onCustomBackgroundPicked = storyViewModel::setCustomBackgroundUri,
+                        onExportModeSelected = storyViewModel::setExportMode,
+                        onCardOnlyBackdropSelected = storyViewModel::setCardOnlyBackdrop,
+                        onSaveCardPngAndAudio = {
+                            storyViewModel.saveCardPngAndAudioClip(viewModel::showUserMessage)
+                        },
                         onBackdropThemeSelected = storyViewModel::setBackdropTheme,
                         onCardStyleSelected = storyViewModel::setCardStyle,
                         onDragOrScaleSticker = storyViewModel::updateStickerTransform,

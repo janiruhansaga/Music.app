@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 37,
-  "latestVersionName": "1.9.2",
-  "releaseNotes": "JH Music v1.9.2 — NEW Instagram ISRC Finder: search any song, copy its official isrc: code in 1 tap & paste straight into Instagram Story's Music sticker • Fixed WhatsApp Status 'No audio available' with interleaved AAC-LC audio • Fixed song trimming on all tracks with auto duration detection & -5s/+5s steppers • Full mobile-responsive Story Studio layout!",
+  "latestVersionCode": 38,
+  "latestVersionName": "1.9.3",
+  "releaseNotes": "JH Music v1.9.3 — NEW Card + Audio Only Mode: export ONLY the animated Song Card with your trimmed song audio (Pure Black, Studio Dark, or Green Screen) for Instagram, WhatsApp & CapCut • 1-Tap Transparent Card PNG + Trimmed Audio (.m4a) export directly to Gallery & Music!",
   "downloadUrl": "https://janiruhansaga.com"
 }

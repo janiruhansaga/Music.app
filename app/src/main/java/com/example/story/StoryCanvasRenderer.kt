@@ -32,6 +32,26 @@ object StoryCanvasRenderer {
     const val VIDEO_WIDTH = 540
     const val VIDEO_HEIGHT = 960
 
+    // Tight Song Card Only video dimensions (multiples of 16 for universal H.264 MediaCodec support)
+    const val CARD_HORIZONTAL_WIDTH = 544
+    const val CARD_HORIZONTAL_HEIGHT = 208
+    const val CARD_SQUARE_WIDTH = 480
+    const val CARD_SQUARE_HEIGHT = 560
+
+    fun cardOnlyDimensionsFor(cardStyle: StoryCardStyle): Pair<Int, Int> {
+        return if (cardStyle == StoryCardStyle.IG_ALBUM_CARD) {
+            CARD_SQUARE_WIDTH to CARD_SQUARE_HEIGHT
+        } else {
+            CARD_HORIZONTAL_WIDTH to CARD_HORIZONTAL_HEIGHT
+        }
+    }
+
+    fun createSolidBackdropBitmap(width: Int, height: Int, argb: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(argb)
+        return bmp
+    }
+
     class RenderSession(
         val width: Int,
         val height: Int,
@@ -233,6 +253,90 @@ object StoryCanvasRenderer {
             )
             canvas.restore()
         }
+    }
+
+    /**
+     * Renders ONLY the tight, centered Instagram-style Song Card on the clean solid backdrop
+     * (Pure Black / Studio Dark / Green Screen) for Card + Audio Only MP4 export.
+     */
+    fun renderCardOnlyFrame(
+        canvas: Canvas,
+        session: RenderSession,
+        elapsedMs: Long,
+        cardStyle: StoryCardStyle,
+    ) {
+        val w = session.width.toFloat()
+        val h = session.height.toFloat()
+
+        canvas.drawBitmap(session.backdropBitmap, 0f, 0f, session.bitmapPaint)
+
+        val scale = when (cardStyle) {
+            StoryCardStyle.IG_ALBUM_CARD -> 1.62f
+            StoryCardStyle.IG_GLASS_MINI -> 1.56f
+            else -> 1.42f
+        }
+        canvas.save()
+        canvas.translate(w * 0.5f, h * 0.5f)
+        canvas.scale(scale, scale)
+        drawUnifiedMusicSticker(
+            canvas = canvas,
+            session = session,
+            canvasWidth = VIDEO_WIDTH.toFloat(),
+            elapsedMs = elapsedMs,
+            cardStyle = cardStyle,
+        )
+        canvas.restore()
+    }
+
+    /**
+     * Renders a crisp 2x high-resolution Song Card PNG with a fully transparent background
+     * so creators can drop ONLY the Song Card onto any photo/video in Instagram, WhatsApp, or CapCut.
+     */
+    fun renderTransparentCardPngBitmap(
+        artworkBitmap: Bitmap?,
+        accentColor: Int,
+        trackTitle: String,
+        trackArtist: String,
+        cardStyle: StoryCardStyle,
+    ): Bitmap {
+        val (baseW, baseH) = cardOnlyDimensionsFor(cardStyle)
+        val outW = baseW * 2
+        val outH = baseH * 2
+        val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val dummyBackdrop = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val session = RenderSession(
+            width = baseW,
+            height = baseH,
+            backdropBitmap = dummyBackdrop,
+            artworkBitmap = artworkBitmap,
+            accentColor = accentColor,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
+        )
+        try {
+            val canvas = Canvas(outBitmap)
+            canvas.drawColor(Color.TRANSPARENT)
+            val cardScale = when (cardStyle) {
+                StoryCardStyle.IG_ALBUM_CARD -> 1.62f
+                StoryCardStyle.IG_GLASS_MINI -> 1.56f
+                else -> 1.42f
+            }
+            canvas.save()
+            canvas.scale(2f, 2f)
+            canvas.translate(baseW * 0.5f, baseH * 0.5f)
+            canvas.scale(cardScale, cardScale)
+            drawUnifiedMusicSticker(
+                canvas = canvas,
+                session = session,
+                canvasWidth = VIDEO_WIDTH.toFloat(),
+                elapsedMs = 450L,
+                cardStyle = cardStyle,
+            )
+            canvas.restore()
+        } finally {
+            session.recycle()
+        }
+        return outBitmap
     }
 
     /**

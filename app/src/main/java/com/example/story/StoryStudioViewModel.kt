@@ -340,6 +340,24 @@ class StoryStudioViewModel @Inject constructor(
         }
     }
 
+    fun setExportMode(mode: StoryExportMode) {
+        _uiState.update {
+            it.copy(
+                exportMode = mode,
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun setCardOnlyBackdrop(backdrop: CardOnlyBackdrop) {
+        _uiState.update {
+            it.copy(
+                cardOnlyBackdrop = backdrop,
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
     fun updateStickerTransform(deltaXFrac: Float, deltaYFrac: Float, zoomMultiplier: Float) {
         _uiState.update { current ->
             val t = current.transform
@@ -585,9 +603,9 @@ class StoryStudioViewModel @Inject constructor(
         stopAudioPreview()
         exportJob?.cancel()
 
-        // For Instagram Story: send clean song clip (no baked extra layers unless user added photo/lyrics)
-        // so users can add their own text, stickers, filters normally inside Instagram's native Story editor!
-        val cleanIgAudioMode = target == StoryShareTarget.INSTAGRAM_STORY &&
+        // For Instagram Story in Full Story mode without custom photo/lyrics, keep canvas clean
+        val cleanIgAudioMode = state.exportMode == StoryExportMode.FULL_STORY &&
+            target == StoryShareTarget.INSTAGRAM_STORY &&
             state.customBackgroundUri.isNullOrBlank() &&
             !state.showLyrics
 
@@ -596,7 +614,11 @@ class StoryStudioViewModel @Inject constructor(
                 it.copy(
                     isExporting = true,
                     exportProgress = 0.03f,
-                    exportStageLabel = "Starting Story Studio export…",
+                    exportStageLabel = if (state.exportMode == StoryExportMode.CARD_AUDIO_ONLY) {
+                        "Preparing Song Card + Audio…"
+                    } else {
+                        "Starting Story Studio export…"
+                    },
                     exportErrorMessage = null,
                     activeShareTarget = target,
                 )
@@ -621,6 +643,8 @@ class StoryStudioViewModel @Inject constructor(
                         lyricAnimation = state.lyricAnimation,
                         lyricLines = state.lyricLines,
                         customBackgroundUri = state.customBackgroundUri,
+                        exportMode = state.exportMode,
+                        cardOnlyBackdrop = state.cardOnlyBackdrop,
                         cleanAudioOnlyCanvas = cleanIgAudioMode,
                         onProgress = { progress, stage ->
                             _uiState.update {
@@ -678,6 +702,66 @@ class StoryStudioViewModel @Inject constructor(
                         exportStageLabel = "",
                         exportErrorMessage = msg,
                         activeShareTarget = null,
+                    )
+                }
+                onMessage(msg)
+            }
+        }
+    }
+
+    fun saveCardPngAndAudioClip(onMessage: (String) -> Unit) {
+        val state = _uiState.value
+        val track = state.track ?: return
+        if (state.isExporting) return
+
+        stopAudioPreview()
+        exportJob?.cancel()
+
+        exportJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    exportProgress = 0.05f,
+                    exportStageLabel = "Preparing Transparent Card PNG + Audio…",
+                    exportErrorMessage = null,
+                )
+            }
+            try {
+                val (pngSaved, audioSaved) = storyVideoExporter.exportTransparentCardPngAndAudio(
+                    track = track,
+                    clipStartMs = state.clipStartMs,
+                    clipDurationSec = state.clipDurationSec,
+                    backdropTheme = state.backdropTheme,
+                    cardStyle = state.cardStyle,
+                    onProgress = { p, label ->
+                        _uiState.update { it.copy(exportProgress = p, exportStageLabel = label) }
+                    },
+                )
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        exportProgress = 1f,
+                        exportStageLabel = "",
+                    )
+                }
+                val msg = when {
+                    pngSaved && audioSaved -> "Saved Transparent Card PNG (Pictures) + Audio Clip (Music)!"
+                    pngSaved -> "Saved Transparent Card PNG to Pictures/JH Music Cards!"
+                    audioSaved -> "Saved Trimmed Audio Clip to Music/JH Music Clips!"
+                    else -> "Could not save Card PNG & Audio clip"
+                }
+                onMessage(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Transparent Card PNG + Audio export failed", e)
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Could not save Card PNG & Audio"
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        exportProgress = 0f,
+                        exportStageLabel = "",
+                        exportErrorMessage = msg,
                     )
                 }
                 onMessage(msg)

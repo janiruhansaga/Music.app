@@ -33,6 +33,20 @@ enum class StoryCardStyle(
     IG_GLASS_MINI("Glass Mini"),
 }
 
+enum class StoryExportMode(val label: String) {
+    FULL_STORY("Full 9:16 Story"),
+    CARD_AUDIO_ONLY("Card + Audio Only"),
+}
+
+enum class CardOnlyBackdrop(
+    val label: String,
+    val argb: Int,
+) {
+    PURE_BLACK("Pure Black", 0xFF000000.toInt()),
+    SOFT_DARK("Studio Dark", 0xFF10131C.toInt()),
+    GREEN_SCREEN("Green Screen", 0xFF00B140.toInt()),
+}
+
 enum class StoryBackdropTheme(
     val displayName: String,
     val startArgb: Int,
@@ -117,6 +131,8 @@ data class StoryStudioUiState(
     val clipStartMs: Long = 0L,
     val clipDurationSec: Int = 15,
     val customBackgroundUri: String? = null,
+    val exportMode: StoryExportMode = StoryExportMode.FULL_STORY,
+    val cardOnlyBackdrop: CardOnlyBackdrop = CardOnlyBackdrop.PURE_BLACK,
     val backdropTheme: StoryBackdropTheme = StoryBackdropTheme.ALBUM_GLOW,
     val cardStyle: StoryCardStyle = StoryCardStyle.IG_DARK,
     val transform: StoryTransform = StoryTransform(),
