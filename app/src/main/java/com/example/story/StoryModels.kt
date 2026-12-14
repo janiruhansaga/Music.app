@@ -14,13 +14,16 @@ enum class StoryLyricAnimation(
     MINIMAL_FADE("Editorial", "Clean cinematic fade"),
 }
 
+/**
+ * Unified single-piece Instagram-style Music Stickers (artwork + title + artist together in ONE card).
+ */
 enum class StoryCardStyle(
     val displayName: String,
 ) {
-    GLASS_CARD("Glass Card"),
-    VINYL_DISC("Vinyl Spin"),
-    LYRICS_FOCUS("Lyrics Hero"),
-    MINIMAL_PILL("Minimal Pill"),
+    IG_DARK("IG Dark"),
+    IG_LIGHT("IG White"),
+    IG_ALBUM_CARD("IG Cover"),
+    IG_GLASS_MINI("Glass Mini"),
 }
 
 enum class StoryBackdropTheme(
@@ -88,14 +91,25 @@ data class StoryTimedLine(
 )
 
 @Immutable
+data class StoryTransform(
+    val stickerX: Float = 0.50f,
+    val stickerY: Float = 0.76f,
+    val stickerScale: Float = 1.0f,
+    val lyricsX: Float = 0.50f,
+    val lyricsY: Float = 0.44f,
+    val lyricsScale: Float = 1.0f,
+)
+
+@Immutable
 data class StoryStudioUiState(
     val track: Track? = null,
     val clipStartMs: Long = 0L,
     val clipDurationSec: Int = 15,
     val customBackgroundUri: String? = null,
     val backdropTheme: StoryBackdropTheme = StoryBackdropTheme.ALBUM_GLOW,
-    val cardStyle: StoryCardStyle = StoryCardStyle.GLASS_CARD,
-    val showLyrics: Boolean = true,
+    val cardStyle: StoryCardStyle = StoryCardStyle.IG_DARK,
+    val transform: StoryTransform = StoryTransform(),
+    val showLyrics: Boolean = false,
     val lyricAnimation: StoryLyricAnimation = StoryLyricAnimation.KARAOKE_GLOW,
     val lyricLines: List<StoryTimedLine> = emptyList(),
     val rawSyncedLyricsAvailable: Boolean = false,

@@ -208,6 +208,60 @@ class StoryStudioViewModel @Inject constructor(
         }
     }
 
+    fun updateStickerTransform(deltaXFrac: Float, deltaYFrac: Float, zoomMultiplier: Float) {
+        _uiState.update { current ->
+            val t = current.transform
+            val nextScale = (t.stickerScale * zoomMultiplier).coerceIn(0.55f, 1.65f)
+            val nextX = (t.stickerX + deltaXFrac).coerceIn(0.12f, 0.88f)
+            val nextY = (t.stickerY + deltaYFrac).coerceIn(0.08f, 0.92f)
+            current.copy(
+                transform = t.copy(
+                    stickerX = nextX,
+                    stickerY = nextY,
+                    stickerScale = nextScale,
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun setStickerScale(scale: Float) {
+        _uiState.update { current ->
+            current.copy(
+                transform = current.transform.copy(
+                    stickerScale = scale.coerceIn(0.55f, 1.65f),
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun updateLyricsTransform(deltaXFrac: Float, deltaYFrac: Float, zoomMultiplier: Float) {
+        _uiState.update { current ->
+            val t = current.transform
+            val nextScale = (t.lyricsScale * zoomMultiplier).coerceIn(0.60f, 1.60f)
+            val nextX = (t.lyricsX + deltaXFrac).coerceIn(0.14f, 0.86f)
+            val nextY = (t.lyricsY + deltaYFrac).coerceIn(0.10f, 0.90f)
+            current.copy(
+                transform = t.copy(
+                    lyricsX = nextX,
+                    lyricsY = nextY,
+                    lyricsScale = nextScale,
+                ),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
+    fun resetPlacement() {
+        _uiState.update { current ->
+            current.copy(
+                transform = StoryTransform(),
+                lastExportedFilePath = null,
+            )
+        }
+    }
+
     fun setShowLyrics(show: Boolean) {
         _uiState.update {
             it.copy(
@@ -411,6 +465,7 @@ class StoryStudioViewModel @Inject constructor(
                         clipDurationSec = state.clipDurationSec,
                         backdropTheme = state.backdropTheme,
                         cardStyle = state.cardStyle,
+                        transform = state.transform,
                         showLyrics = state.showLyrics,
                         lyricAnimation = state.lyricAnimation,
                         lyricLines = state.lyricLines,

@@ -35,21 +35,24 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.ArrayDeque
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
 private const val TAG = "StoryVideoExporter"
-private const val VIDEO_FPS = 24
-private const val VIDEO_BITRATE = 3_200_000
+private const val VIDEO_FPS = 18
+private const val VIDEO_BITRATE = 2_400_000
 private const val AUDIO_AAC_BITRATE = 128_000
+private const val RANGE_CHUNK_BYTES = 1_048_576L // 1 MB YouTube-unthrottled Range chunks
+private const val MAX_AUDIO_DOWNLOAD_BYTES = 18L * 1024L * 1024L
 private val YOUTUBE_POST_BODY = byteArrayOf(0x78, 0x00)
 
 /**
- * Exports a real 9:16 vertical MP4 (`720x1280` H.264 + real trimmed song audio in AAC)
- * with baked-in animated lyrics, music sticker card, and optional custom user background photo.
- * Ready for direct import into Instagram Stories, WhatsApp Status, or device Gallery.
+ * Fast, deadlock-free 9:16 vertical MP4 exporter (`540x960` H.264 + real trimmed song audio in AAC)
+ * for Instagram Stories, WhatsApp Status, and Gallery saving.
  */
 @Singleton
 class StoryVideoExporter @Inject constructor(
@@ -58,12 +61,23 @@ class StoryVideoExporter @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
 
+    private val fastDownloadClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     suspend fun exportStoryMp4(
         track: Track,
         clipStartMs: Long,
         clipDurationSec: Int,
         backdropTheme: StoryBackdropTheme,
         cardStyle: StoryCardStyle,
+        transform: StoryTransform,
         showLyrics: Boolean,
         lyricAnimation: StoryLyricAnimation,
         lyricLines: List<StoryTimedLine>,
@@ -71,50 +85,53 @@ class StoryVideoExporter @Inject constructor(
         onProgress: (progress: Float, stageLabel: String) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val storiesDir = File(appContext.cacheDir, "stories").apply { mkdirs() }
-        // Clean up old temporary story exports to keep app cache lightweight
-        storiesDir.listFiles()
+        // Keep only the 3 newest rendered MP4s and 2 cached audio sources
+        storiesDir.listFiles { f -> f.name.startsWith("JH_Story_") }
             ?.sortedByDescending { it.lastModified() }
-            ?.drop(4)
+            ?.drop(3)
             ?.forEach { runCatching { it.delete() } }
 
-        onProgress(0.05f, "Loading artwork & backdrop…")
+        onProgress(0.05f, "Loading artwork…")
         val artworkBitmap = loadArtworkBitmap(track.thumbnailUrl)
         val blurredArtworkBitmap = artworkBitmap?.let { createFastSoftBlur(it) }
         val customBgBitmap = customBackgroundUri?.let { loadUserBackgroundBitmap(it) }
 
-        var tempDownloadedAudio: File? = null
+        var tempLocalCopy: File? = null
         var tempTranscodedAac: File? = null
 
         try {
             coroutineContext.ensureActive()
-            onProgress(0.14f, "Preparing song audio clip…")
+            onProgress(0.12f, "Fetching song audio…")
 
-            val sourceAudioPath: String? = if (track.isLocal && !track.localUri.isNullOrBlank()) {
+            val sourceAudioFile: File? = if (track.isLocal && !track.localUri.isNullOrBlank()) {
                 copyContentUriToTemp(Uri.parse(track.localUri), storiesDir)?.also {
-                    tempDownloadedAudio = it
-                }?.absolutePath
+                    tempLocalCopy = it
+                }
             } else {
-                downloadOnlineTrackAudio(track.id, storiesDir)?.also {
-                    tempDownloadedAudio = it
-                }?.absolutePath
+                downloadOrReuseOnlineAudio(
+                    videoId = track.id,
+                    dir = storiesDir,
+                    onDownloadFraction = { dlFrac ->
+                        val p = 0.12f + dlFrac * 0.22f
+                        onProgress(p.coerceIn(0.12f, 0.34f), "Fetching song audio (${(dlFrac * 100).toInt()}%)…")
+                    },
+                )
             }
 
             coroutineContext.ensureActive()
-            onProgress(0.28f, "Syncing audio track…")
+            onProgress(0.36f, "Preparing audio clip…")
 
             val clipDurationMs = clipDurationSec * 1000L
             val clipStartUs = clipStartMs.coerceAtLeast(0L) * 1000L
             val clipDurationUs = clipDurationMs * 1000L
 
-            // Ensure audio is MP4-muxer compatible AAC (direct remux if already AAC, transcode if WebM/Opus/MP3)
-            val readyAudioFile: File? = if (sourceAudioPath != null) {
-                val srcFile = File(sourceAudioPath)
-                if (isDirectlyMuxableAac(srcFile)) {
-                    srcFile
+            val readyAudioFile: File? = if (sourceAudioFile != null && sourceAudioFile.exists()) {
+                if (isDirectlyMuxableAac(sourceAudioFile)) {
+                    sourceAudioFile
                 } else {
-                    onProgress(0.32f, "Converting audio to Story AAC…")
+                    onProgress(0.40f, "Converting audio clip…")
                     transcodeAudioSliceToAacM4a(
-                        inputFile = srcFile,
+                        inputFile = sourceAudioFile,
                         startUs = clipStartUs,
                         durationUs = clipDurationUs,
                         outputDir = storiesDir,
@@ -127,38 +144,60 @@ class StoryVideoExporter @Inject constructor(
             val audioSliceAlreadyTrimmed = readyAudioFile != null && readyAudioFile == tempTranscodedAac
 
             coroutineContext.ensureActive()
-            onProgress(0.38f, "Rendering animated lyrics video…")
+            onProgress(0.46f, "Rendering Story video…")
 
             val safeName = track.title.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "story" }
             val outFile = File(storiesDir, "JH_Story_${safeName}_${System.currentTimeMillis()}.mp4")
             if (outFile.exists()) outFile.delete()
 
-            encodeVideoAndMuxAudio(
-                outFile = outFile,
-                track = track,
-                clipDurationMs = clipDurationMs,
-                audioFile = readyAudioFile,
-                audioStartUs = if (audioSliceAlreadyTrimmed) 0L else clipStartUs,
+            val backdropBmp = StoryCanvasRenderer.createBackdropBitmap(
+                width = StoryCanvasRenderer.VIDEO_WIDTH,
+                height = StoryCanvasRenderer.VIDEO_HEIGHT,
                 backdropTheme = backdropTheme,
-                cardStyle = cardStyle,
-                showLyrics = showLyrics,
-                lyricAnimation = lyricAnimation,
-                lyricLines = lyricLines,
-                artworkBitmap = artworkBitmap,
                 blurredArtworkBitmap = blurredArtworkBitmap,
                 customBackgroundBitmap = customBgBitmap,
-                onFrameProgress = { frac ->
-                    val scaled = 0.38f + frac * 0.58f
-                    onProgress(scaled.coerceIn(0.38f, 0.96f), "Rendering Story (${(frac * 100).toInt()}%)…")
-                },
             )
+            val renderSession = StoryCanvasRenderer.RenderSession(
+                width = StoryCanvasRenderer.VIDEO_WIDTH,
+                height = StoryCanvasRenderer.VIDEO_HEIGHT,
+                backdropBitmap = backdropBmp,
+                artworkBitmap = artworkBitmap,
+                accentColor = backdropTheme.accentArgb,
+                trackTitle = track.title,
+                trackArtist = track.artist,
+            )
+
+            try {
+                encodeVideoAndMuxAudio(
+                    outFile = outFile,
+                    renderSession = renderSession,
+                    clipDurationMs = clipDurationMs,
+                    audioFile = readyAudioFile,
+                    audioStartUs = if (audioSliceAlreadyTrimmed) 0L else clipStartUs,
+                    cardStyle = cardStyle,
+                    transform = transform,
+                    showLyrics = showLyrics,
+                    lyricAnimation = lyricAnimation,
+                    lyricLines = lyricLines,
+                    onFrameProgress = { frac ->
+                        val scaled = 0.46f + frac * 0.50f
+                        onProgress(scaled.coerceIn(0.46f, 0.96f), "Rendering Story (${(frac * 100).toInt()}%)…")
+                    },
+                )
+            } finally {
+                renderSession.recycle()
+            }
+
+            if (!outFile.exists() || outFile.length() < 8_192L) {
+                throw IllegalStateException("Story video encoding failed. Please try again.")
+            }
 
             onProgress(1f, "Story ready!")
             outFile
         } catch (e: CancellationException) {
             throw e
         } finally {
-            runCatching { tempDownloadedAudio?.delete() }
+            runCatching { tempLocalCopy?.delete() }
             runCatching { tempTranscodedAac?.delete() }
             runCatching { blurredArtworkBitmap?.recycle() }
             runCatching { customBgBitmap?.recycle() }
@@ -168,27 +207,23 @@ class StoryVideoExporter @Inject constructor(
 
     private suspend fun encodeVideoAndMuxAudio(
         outFile: File,
-        track: Track,
+        renderSession: StoryCanvasRenderer.RenderSession,
         clipDurationMs: Long,
         audioFile: File?,
         audioStartUs: Long,
-        backdropTheme: StoryBackdropTheme,
         cardStyle: StoryCardStyle,
+        transform: StoryTransform,
         showLyrics: Boolean,
         lyricAnimation: StoryLyricAnimation,
         lyricLines: List<StoryTimedLine>,
-        artworkBitmap: Bitmap?,
-        blurredArtworkBitmap: Bitmap?,
-        customBackgroundBitmap: Bitmap?,
         onFrameProgress: (Float) -> Unit,
     ) {
-        val width = StoryCanvasRenderer.VIDEO_WIDTH
-        val height = StoryCanvasRenderer.VIDEO_HEIGHT
+        val width = renderSession.width
+        val height = renderSession.height
         val totalFrames = ((clipDurationMs / 1000.0) * VIDEO_FPS).toInt().coerceAtLeast(VIDEO_FPS)
         val frameDurationUs = 1_000_000L / VIDEO_FPS
         val clipDurationUs = clipDurationMs * 1000L
 
-        // Prepare audio extractor if we have a muxable AAC track
         var audioExtractor: MediaExtractor? = null
         var audioFormat: MediaFormat? = null
         if (audioFile != null && audioFile.exists() && audioFile.length() > 0L) {
@@ -250,13 +285,21 @@ class StoryVideoExporter @Inject constructor(
                 if (endOfStream) {
                     encoder.signalEndOfInputStream()
                 }
+                var tryAgainCount = 0
                 while (true) {
-                    val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
+                    val outputIndex = encoder.dequeueOutputBuffer(
+                        bufferInfo,
+                        if (endOfStream) 10_000L else 0L,
+                    )
                     when {
                         outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                             if (!endOfStream) break
+                            tryAgainCount++
+                            // Safety guard: never hang forever waiting for EOS on quirky OEM encoders
+                            if (tryAgainCount > 80) break
                         }
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            tryAgainCount = 0
                             if (!muxerStarted) {
                                 videoTrackIndex = muxer.addTrack(encoder.outputFormat)
                                 if (audioFormat != null) {
@@ -267,6 +310,7 @@ class StoryVideoExporter @Inject constructor(
                             }
                         }
                         outputIndex >= 0 -> {
+                            tryAgainCount = 0
                             val encodedData = encoder.getOutputBuffer(outputIndex)
                             if (encodedData != null) {
                                 if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
@@ -275,7 +319,6 @@ class StoryVideoExporter @Inject constructor(
                                 if (bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0) {
                                     encodedData.position(bufferInfo.offset)
                                     encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                    // Assign deterministic 24fps presentation timestamps so encoding runs faster than real-time
                                     bufferInfo.presentationTimeUs = encodedVideoFrames * frameDurationUs
                                     encodedVideoFrames++
                                     muxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
@@ -290,7 +333,6 @@ class StoryVideoExporter @Inject constructor(
                 }
             }
 
-            // Render every animation frame onto the hardware encoder surface
             for (frameIdx in 0 until totalFrames) {
                 coroutineContext.ensureActive()
                 val elapsedMs = (frameIdx * 1000L) / VIDEO_FPS
@@ -303,31 +345,28 @@ class StoryVideoExporter @Inject constructor(
                 try {
                     StoryCanvasRenderer.renderFrame(
                         canvas = canvas,
-                        track = track,
+                        session = renderSession,
                         elapsedMs = elapsedMs,
                         clipDurationMs = clipDurationMs,
-                        backdropTheme = backdropTheme,
                         cardStyle = cardStyle,
+                        transform = transform,
                         showLyrics = showLyrics,
                         lyricAnimation = lyricAnimation,
                         lyricLines = lyricLines,
-                        artworkBitmap = artworkBitmap,
-                        blurredArtworkBitmap = blurredArtworkBitmap,
-                        customBackgroundBitmap = customBackgroundBitmap,
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
 
                 drainEncoder(endOfStream = false)
-                if (frameIdx % 4 == 0 || frameIdx == totalFrames - 1) {
+                if (frameIdx % 6 == 0 || frameIdx == totalFrames - 1) {
                     onFrameProgress((frameIdx + 1).toFloat() / totalFrames.toFloat())
                 }
             }
 
             drainEncoder(endOfStream = true)
 
-            // Mux the trimmed audio clip alongside the rendered video track
+            // Mux the trimmed real song audio track alongside video
             if (muxerStarted && audioTrackIndex >= 0 && audioExtractor != null) {
                 val sampleBuf = ByteBuffer.allocate(256 * 1024)
                 val audioInfo = MediaCodec.BufferInfo()
@@ -339,9 +378,7 @@ class StoryVideoExporter @Inject constructor(
                     val sampleTimeUs = audioExtractor.sampleTime
                     if (sampleTimeUs < 0L) break
 
-                    if (firstAudioPtsUs < 0L) {
-                        firstAudioPtsUs = sampleTimeUs
-                    }
+                    if (firstAudioPtsUs < 0L) firstAudioPtsUs = sampleTimeUs
                     val shiftedPtsUs = sampleTimeUs - firstAudioPtsUs
                     if (shiftedPtsUs > clipDurationUs) break
 
@@ -384,10 +421,11 @@ class StoryVideoExporter @Inject constructor(
     }
 
     /**
-     * Decodes a slice of any non-AAC audio format (WebM/Opus, MP3, FLAC, OGG) into PCM and
-     * encodes it cleanly into a lightweight AAC `.m4a` file that MediaMuxer can embed in MP4.
+     * Deadlock-free state-machine audio transcoder for non-AAC sources (WebM/Opus, MP3, FLAC).
+     * Uses an intermediate PCM queue and drains encoder output on EVERY loop step so the
+     * MediaCodec pipeline can NEVER deadlock, plus enforces a hard wall-clock safety limit.
      */
-    private fun transcodeAudioSliceToAacM4a(
+    private suspend fun transcodeAudioSliceToAacM4a(
         inputFile: File,
         startUs: Long,
         durationUs: Long,
@@ -450,16 +488,28 @@ class StoryVideoExporter @Inject constructor(
 
             val decInfo = MediaCodec.BufferInfo()
             val encInfo = MediaCodec.BufferInfo()
+            val pcmQueue = ArrayDeque<ByteArray>()
+            var currentPcmChunk: ByteArray? = null
+            var currentPcmOffset = 0
+
             var inputDone = false
             var decoderDone = false
+            var encoderEosSent = false
             var encoderDone = false
             var firstInputPtsUs = -1L
             var totalPcmSamplesPerChannel = 0L
+            val deadlineMs = System.currentTimeMillis() + 18_000L
 
             while (!encoderDone) {
-                // Feed extractor -> decoder
-                if (!inputDone) {
-                    val inIdx = decoder.dequeueInputBuffer(5_000L)
+                coroutineContext.ensureActive()
+                if (System.currentTimeMillis() > deadlineMs) {
+                    Log.w(TAG, "Audio AAC transcode hit safety timeout; using partial clip")
+                    break
+                }
+
+                // 1) Feed extractor -> decoder (only if queue isn't bloated)
+                if (!inputDone && pcmQueue.size < 8) {
+                    val inIdx = decoder.dequeueInputBuffer(2_000L)
                     if (inIdx >= 0) {
                         val inBuf = decoder.getInputBuffer(inIdx)!!
                         val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -481,53 +531,68 @@ class StoryVideoExporter @Inject constructor(
                     }
                 }
 
-                // Drain decoder PCM -> feed encoder
-                if (!decoderDone) {
-                    val outIdx = decoder.dequeueOutputBuffer(decInfo, 5_000L)
+                // 2) Drain decoder PCM -> non-blocking pcmQueue
+                if (!decoderDone && pcmQueue.size < 12) {
+                    val outIdx = decoder.dequeueOutputBuffer(decInfo, 2_000L)
                     if (outIdx >= 0) {
                         val pcmBuf = decoder.getOutputBuffer(outIdx)
-                        val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         if (pcmBuf != null && decInfo.size > 0) {
                             pcmBuf.position(decInfo.offset)
                             pcmBuf.limit(decInfo.offset + decInfo.size)
-                            val remainingBytes = ByteArray(decInfo.size)
-                            pcmBuf.get(remainingBytes)
-                            var offset = 0
-                            while (offset < remainingBytes.size) {
-                                val encInIdx = encoder.dequeueInputBuffer(10_000L)
-                                if (encInIdx >= 0) {
-                                    val encBuf = encoder.getInputBuffer(encInIdx)!!
-                                    encBuf.clear()
-                                    val chunkLen = min(encBuf.remaining(), remainingBytes.size - offset)
-                                    encBuf.put(remainingBytes, offset, chunkLen)
-                                    val ptsUs = (totalPcmSamplesPerChannel * 1_000_000L) / sampleRate
-                                    val samplesInChunk = chunkLen / (2 * channelCount)
-                                    totalPcmSamplesPerChannel += samplesInChunk
-                                    encoder.queueInputBuffer(encInIdx, 0, chunkLen, ptsUs, 0)
-                                    offset += chunkLen
-                                }
-                            }
+                            val copy = ByteArray(decInfo.size)
+                            pcmBuf.get(copy)
+                            pcmQueue.addLast(copy)
                         }
                         decoder.releaseOutputBuffer(outIdx, false)
-                        if (isEos) {
+                        if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             decoderDone = true
-                            val encInIdx = encoder.dequeueInputBuffer(10_000L)
-                            if (encInIdx >= 0) {
-                                encoder.queueInputBuffer(
-                                    encInIdx,
-                                    0,
-                                    0,
-                                    (totalPcmSamplesPerChannel * 1_000_000L) / sampleRate,
-                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                                )
-                            }
                         }
                     }
                 }
 
-                // Drain encoder AAC -> muxer
-                while (true) {
-                    val encOutIdx = encoder.dequeueOutputBuffer(encInfo, 5_000L)
+                // 3) Feed pcmQueue -> encoder (at most 1 buffer per tick, never blocking!)
+                if (!encoderEosSent) {
+                    if (currentPcmChunk == null && pcmQueue.isNotEmpty()) {
+                        currentPcmChunk = pcmQueue.removeFirst()
+                        currentPcmOffset = 0
+                    }
+                    val activeChunk = currentPcmChunk
+                    if (activeChunk != null) {
+                        val encInIdx = encoder.dequeueInputBuffer(2_000L)
+                        if (encInIdx >= 0) {
+                            val encBuf = encoder.getInputBuffer(encInIdx)!!
+                            encBuf.clear()
+                            val chunkLen = min(encBuf.remaining(), activeChunk.size - currentPcmOffset)
+                            encBuf.put(activeChunk, currentPcmOffset, chunkLen)
+                            val ptsUs = (totalPcmSamplesPerChannel * 1_000_000L) / sampleRate
+                            totalPcmSamplesPerChannel += chunkLen / (2 * channelCount)
+                            encoder.queueInputBuffer(encInIdx, 0, chunkLen, ptsUs, 0)
+                            currentPcmOffset += chunkLen
+                            if (currentPcmOffset >= activeChunk.size) {
+                                currentPcmChunk = null
+                                currentPcmOffset = 0
+                            }
+                        }
+                    } else if (decoderDone) {
+                        val encInIdx = encoder.dequeueInputBuffer(2_000L)
+                        if (encInIdx >= 0) {
+                            encoder.queueInputBuffer(
+                                encInIdx,
+                                0,
+                                0,
+                                (totalPcmSamplesPerChannel * 1_000_000L) / sampleRate,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                            )
+                            encoderEosSent = true
+                        }
+                    }
+                }
+
+                // 4) ALWAYS drain encoder AAC -> muxer on every single loop tick!
+                var drainCount = 0
+                while (drainCount < 16) {
+                    drainCount++
+                    val encOutIdx = encoder.dequeueOutputBuffer(encInfo, 2_000L)
                     when {
                         encOutIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                         encOutIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -557,7 +622,10 @@ class StoryVideoExporter @Inject constructor(
                 }
             }
 
-            if (outFile.exists() && outFile.length() > 0L) outFile else null
+            if (outFile.exists() && outFile.length() > 1024L) outFile else null
+        } catch (e: CancellationException) {
+            runCatching { outFile.delete() }
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Audio AAC transcode failed: ${e.message}", e)
             runCatching { outFile.delete() }
@@ -571,40 +639,134 @@ class StoryVideoExporter @Inject constructor(
         }
     }
 
-    private suspend fun downloadOnlineTrackAudio(videoId: String, dir: File): File? {
+    /**
+     * Downloads the online audio stream using fast 1 MB YouTube `Range` chunks (bypasses YouTube's
+     * single-request bandwidth throttle!) and caches it per `videoId` so re-exporting with a
+     * different lyric animation or photo is almost instant.
+     */
+    private suspend fun downloadOrReuseOnlineAudio(
+        videoId: String,
+        dir: File,
+        onDownloadFraction: (Float) -> Unit,
+    ): File? {
+        val safeId = videoId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+        // Reuse cached audio if already downloaded for this track
+        dir.listFiles { f -> f.name.startsWith("audio_cache_${safeId}.") && f.length() > 16_384L }
+            ?.firstOrNull()
+            ?.let { cached ->
+                onDownloadFraction(1f)
+                return cached
+            }
+
+        // Keep at most 2 cached track audio files
+        dir.listFiles { f -> f.name.startsWith("audio_cache_") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(1)
+            ?.forEach { runCatching { it.delete() } }
+
         return runCatching {
             val stream = streamExtractor.extractBestAudioStream(videoId)
             val ext = if (stream.mimeType.contains("webm", ignoreCase = true)) "webm" else "m4a"
-            val target = File(dir, "tmp_src_${videoId}_${System.currentTimeMillis()}.$ext")
+            val tempFile = File(dir, "audio_dl_${safeId}_${System.currentTimeMillis()}.$ext")
+            val finalFile = File(dir, "audio_cache_${safeId}.$ext")
 
-            val reqBuilder = Request.Builder()
-                .url(stream.audioUrl)
-                .header("Accept", "*/*")
-                .header("Accept-Encoding", "identity")
-            if (!stream.userAgent.isNullOrBlank()) {
-                reqBuilder.header("User-Agent", stream.userAgent)
-            }
-            stream.extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-            if (stream.usePostMethod) {
-                reqBuilder.post(YOUTUBE_POST_BODY.toRequestBody(null))
-            } else {
-                reqBuilder.get()
-            }
+            val isVideoPlayback = runCatching {
+                Uri.parse(stream.audioUrl).path?.startsWith("/videoplayback") == true
+            }.getOrDefault(false)
 
-            okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Audio stream HTTP ${response.code}")
-                }
-                val body = response.body ?: throw IllegalStateException("Empty audio response")
-                FileOutputStream(target).use { out ->
-                    body.byteStream().use { input ->
-                        input.copyTo(out, bufferSize = 32 * 1024)
+            var totalBytesExpected = stream.contentLength.takeIf { it > 0L } ?: -1L
+            var downloaded = 0L
+            var requestIndex = 0
+
+            FileOutputStream(tempFile).use { out ->
+                while (downloaded < MAX_AUDIO_DOWNLOAD_BYTES) {
+                    coroutineContext.ensureActive()
+                    val chunkEnd = if (totalBytesExpected > 0L) {
+                        min(downloaded + RANGE_CHUNK_BYTES - 1L, totalBytesExpected - 1L)
+                    } else {
+                        downloaded + RANGE_CHUNK_BYTES - 1L
                     }
+                    if (totalBytesExpected > 0L && downloaded >= totalBytesExpected) break
+
+                    val chunkUrl = if (isVideoPlayback && !stream.audioUrl.contains("&rn=")) {
+                        "${stream.audioUrl}&rn=${requestIndex++}"
+                    } else {
+                        stream.audioUrl
+                    }
+
+                    val reqBuilder = Request.Builder()
+                        .url(chunkUrl)
+                        .header("Accept", "*/*")
+                        .header("Accept-Encoding", "identity")
+                        .header("Range", "bytes=$downloaded-$chunkEnd")
+                        .header("TE", "trailers")
+                    if (!stream.userAgent.isNullOrBlank()) {
+                        reqBuilder.header("User-Agent", stream.userAgent)
+                    }
+                    stream.extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                    if (stream.usePostMethod) {
+                        reqBuilder.post(YOUTUBE_POST_BODY.toRequestBody(null))
+                    } else {
+                        reqBuilder.get()
+                    }
+
+                    var chunkBytesRead = 0L
+                    var serverSentFullFile = false
+
+                    fastDownloadClient.newCall(reqBuilder.build()).execute().use { response ->
+                        if (response.code == 416) {
+                            // End of file reached cleanly
+                            chunkBytesRead = 0L
+                            return@use
+                        }
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Audio stream HTTP ${response.code}")
+                        }
+                        // Parse total length from Content-Range: bytes 0-1048575/3456789
+                        val contentRange = response.header("Content-Range")
+                        if (!contentRange.isNullOrBlank() && contentRange.contains("/")) {
+                            val totalStr = contentRange.substringAfter("/").trim()
+                            totalStr.toLongOrNull()?.let { if (it > 0L) totalBytesExpected = it }
+                        } else if (response.code == 200) {
+                            serverSentFullFile = true
+                            response.header("Content-Length")?.toLongOrNull()?.let {
+                                if (it > 0L) totalBytesExpected = it
+                            }
+                        }
+
+                        val body = response.body ?: throw IllegalStateException("Empty audio chunk")
+                        val buf = ByteArray(32 * 1024)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                chunkBytesRead += n
+                                downloaded += n
+                                if (totalBytesExpected > 0L) {
+                                    onDownloadFraction((downloaded.toFloat() / totalBytesExpected.toFloat()).coerceIn(0f, 1f))
+                                }
+                                if (downloaded >= MAX_AUDIO_DOWNLOAD_BYTES) break
+                            }
+                        }
+                    }
+
+                    if (serverSentFullFile || chunkBytesRead == 0L) break
+                    if (totalBytesExpected > 0L && downloaded >= totalBytesExpected) break
+                    if (totalBytesExpected <= 0L && chunkBytesRead < RANGE_CHUNK_BYTES) break
                 }
             }
-            if (target.exists() && target.length() > 4096L) target else null
+
+            if (tempFile.exists() && tempFile.length() > 8_192L) {
+                if (finalFile.exists()) finalFile.delete()
+                if (tempFile.renameTo(finalFile)) finalFile else tempFile
+            } else {
+                runCatching { tempFile.delete() }
+                null
+            }
         }.onFailure { err ->
-            Log.w(TAG, "Could not download online audio for story ($videoId): ${err.message}")
+            Log.w(TAG, "Fast audio download failed for $videoId: ${err.message}")
         }.getOrNull()
     }
 
@@ -643,7 +805,7 @@ class StoryVideoExporter @Inject constructor(
                 BitmapFactory.decodeStream(it, null, bounds)
             }
             var sampleSize = 1
-            while (bounds.outWidth / sampleSize > 1080 || bounds.outHeight / sampleSize > 1920) {
+            while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 1280) {
                 sampleSize *= 2
             }
             val opts = BitmapFactory.Options().apply {
@@ -657,9 +819,8 @@ class StoryVideoExporter @Inject constructor(
     }
 
     private fun createFastSoftBlur(src: Bitmap): Bitmap {
-        // Downscale sharply then upscale for a smooth, buttery, zero-RenderScript ambient blur
-        val tiny = Bitmap.createScaledBitmap(src, 24, 24, true)
-        val soft = Bitmap.createScaledBitmap(tiny, 180, 180, true)
+        val tiny = Bitmap.createScaledBitmap(src, 22, 22, true)
+        val soft = Bitmap.createScaledBitmap(tiny, 160, 160, true)
         if (tiny !== soft) tiny.recycle()
         return soft
     }
@@ -674,10 +835,6 @@ class StoryVideoExporter @Inject constructor(
             )
         }
 
-        /**
-         * Launches Instagram Stories directly with the exported 9:16 MP4 video (`ADD_TO_STORY`).
-         * Falls back gracefully to the system video share sheet if Instagram is not installed.
-         */
         fun shareToInstagramStory(context: Context, videoFile: File): String {
             val contentUri = getShareUri(context, videoFile)
             val igPackage = "com.instagram.android"
@@ -698,10 +855,6 @@ class StoryVideoExporter @Inject constructor(
             }
         }
 
-        /**
-         * Launches WhatsApp (or WhatsApp Business) directly so the user can tap "My Status"
-         * to post the exported 9:16 video with song audio & animated lyrics.
-         */
         fun shareToWhatsAppStatus(context: Context, videoFile: File, trackTitle: String): String {
             val contentUri = getShareUri(context, videoFile)
             val candidates = listOf("com.whatsapp", "com.whatsapp.w4b")
@@ -736,10 +889,6 @@ class StoryVideoExporter @Inject constructor(
             context.startActivity(chooser)
         }
 
-        /**
-         * Saves the exported Story MP4 into `Movies/JH Music Stories` via MediaStore
-         * (zero storage permissions needed on Android 10+).
-         */
         suspend fun saveToGallery(context: Context, videoFile: File, trackTitle: String): Boolean =
             withContext(Dispatchers.IO) {
                 runCatching {

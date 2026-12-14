@@ -6,17 +6,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +22,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,10 +49,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -80,20 +82,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -103,6 +108,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -117,14 +124,21 @@ import com.example.story.StoryTimedLine
 import com.example.ui.util.formatDuration
 import kotlinx.coroutines.delay
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class StoryControlTab(val label: String) {
-    LYRICS("Lyrics & AI"),
     STYLE("Photo & Style"),
+    LYRICS("Lyrics & AI"),
     CLIP("Clip Trim"),
+}
+
+private enum class StoryGestureLayer {
+    STICKER,
+    LYRICS,
 }
 
 @Composable
@@ -136,6 +150,10 @@ fun StoryStudioOverlay(
     onCustomBackgroundPicked: (String?) -> Unit,
     onBackdropThemeSelected: (StoryBackdropTheme) -> Unit,
     onCardStyleSelected: (StoryCardStyle) -> Unit,
+    onDragOrScaleSticker: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
+    onSetStickerScale: (Float) -> Unit,
+    onDragOrScaleLyrics: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
+    onResetPlacement: () -> Unit,
     onToggleShowLyrics: (Boolean) -> Unit,
     onLyricAnimationSelected: (StoryLyricAnimation) -> Unit,
     onAiLanguageSelected: (StoryAiLanguage) -> Unit,
@@ -148,12 +166,12 @@ fun StoryStudioOverlay(
     modifier: Modifier = Modifier,
 ) {
     val track = state.track ?: return
-    var activeTab by remember { mutableStateOf(StoryControlTab.LYRICS) }
+    var activeTab by remember { mutableStateOf(StoryControlTab.STYLE) }
     var showEditLyricsDialog by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onClose)
 
-    // Zero-permission Android Photo Picker (Google Play policy compliant!)
+    // Zero-permission Android Photo Picker (Google Play policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
@@ -162,11 +180,11 @@ fun StoryStudioOverlay(
         }
     }
 
-    // Live 30fps preview animation clock looping smoothly across clipDurationMs
+    // Live preview animation clock looping smoothly across clipDurationMs
     var previewElapsedMs by remember(track.id, state.clipDurationSec) { mutableLongStateOf(0L) }
     LaunchedEffect(track.id, state.clipDurationMs, state.isExporting) {
         if (state.isExporting) return@LaunchedEffect
-        val stepMs = 40L
+        val stepMs = 45L
         while (true) {
             delay(stepMs)
             previewElapsedMs = (previewElapsedMs + stepMs) % state.clipDurationMs.coerceAtLeast(1000L)
@@ -200,7 +218,7 @@ fun StoryStudioOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -225,7 +243,7 @@ fun StoryStudioOverlay(
                         color = Color.White,
                     )
                     Text(
-                        text = "Instagram Story • WhatsApp Status • 9:16 MP4",
+                        text = "Drag & pinch sticker anywhere",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.65f),
                     )
@@ -258,89 +276,159 @@ fun StoryStudioOverlay(
                 }
             }
 
-            // Scrollable Studio Body (Live 9:16 Preview + Editor Tabs)
-            Column(
+            // FIXED Interactive 9:16 Stage (OUTSIDE verticalScroll so drag & 2-finger pinch never conflict with scrolling!)
+            Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.08f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Live 9:16 Animated Story Preview Card
                 LiveStoryPreviewCanvas(
                     track = track,
                     state = state,
                     elapsedMs = previewElapsedMs,
+                    onDragOrScaleSticker = onDragOrScaleSticker,
+                    onDragOrScaleLyrics = onDragOrScaleLyrics,
                     modifier = Modifier
-                        .height(326.dp)
+                        .fillMaxHeight()
                         .aspectRatio(9f / 16f)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .border(
                             width = 1.5.dp,
-                            color = Color.White.copy(alpha = 0.20f),
-                            shape = RoundedCornerShape(24.dp),
+                            color = Color.White.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(22.dp),
                         )
                         .testTag("story_live_preview"),
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 3 Studio Control Tabs
-                Row(
+                // Quick Photo & Reset floating pills on the right margin of the stage
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.07f))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    StoryControlTab.entries.forEach { tab ->
-                        val selected = activeTab == tab
-                        val icon = when (tab) {
-                            StoryControlTab.LYRICS -> Icons.Rounded.Lyrics
-                            StoryControlTab.STYLE -> Icons.Rounded.Palette
-                            StoryControlTab.CLIP -> Icons.Rounded.ContentCut
+                    Surface(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("story_stage_pick_photo_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = "Pick background photo",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                        Surface(
-                            onClick = { activeTab = tab },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) accentColor.copy(alpha = 0.28f) else Color.Transparent,
-                            border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)) else null,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("story_tab_${tab.name.lowercase()}"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                    }
+
+                    Surface(
+                        onClick = onResetPlacement,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("story_stage_reset_position_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = "Reset sticker position and size",
+                                tint = Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(14.dp))
+            // Tab Strip (Fixed directly below the preview)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StoryControlTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    val icon = when (tab) {
+                        StoryControlTab.STYLE -> Icons.Rounded.Palette
+                        StoryControlTab.LYRICS -> Icons.Rounded.Lyrics
+                        StoryControlTab.CLIP -> Icons.Rounded.ContentCut
+                    }
+                    Surface(
+                        onClick = { activeTab = tab },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) accentColor.copy(alpha = 0.28f) else Color.Transparent,
+                        border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("story_tab_${tab.name.lowercase()}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = tab.label,
+                                tint = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
 
+            // Scrollable Controls Area (independent from preview gestures!)
+            Column(
+                modifier = Modifier
+                    .weight(0.92f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
                 when (activeTab) {
+                    StoryControlTab.STYLE -> StyleAndPhotoControls(
+                        state = state,
+                        accentColor = accentColor,
+                        onPickPhoto = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        onClearPhoto = { onCustomBackgroundPicked(null) },
+                        onCardStyleSelected = onCardStyleSelected,
+                        onSetStickerScale = onSetStickerScale,
+                        onResetPlacement = onResetPlacement,
+                        onBackdropThemeSelected = onBackdropThemeSelected,
+                    )
+
                     StoryControlTab.LYRICS -> LyricsStudioControls(
                         state = state,
                         accentColor = accentColor,
@@ -352,19 +440,6 @@ fun StoryStudioOverlay(
                         onOpenEditDialog = { showEditLyricsDialog = true },
                     )
 
-                    StoryControlTab.STYLE -> StyleAndPhotoControls(
-                        state = state,
-                        accentColor = accentColor,
-                        onPickPhoto = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        onClearPhoto = { onCustomBackgroundPicked(null) },
-                        onCardStyleSelected = onCardStyleSelected,
-                        onBackdropThemeSelected = onBackdropThemeSelected,
-                    )
-
                     StoryControlTab.CLIP -> ClipTrimmerControls(
                         state = state,
                         accentColor = accentColor,
@@ -374,7 +449,7 @@ fun StoryStudioOverlay(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
             // Sticky Bottom Export & Share Dock
@@ -388,8 +463,8 @@ fun StoryStudioOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (state.isExporting) {
                         Row(
@@ -442,7 +517,7 @@ fun StoryStudioOverlay(
                                 color = Color.Transparent,
                                 modifier = Modifier
                                     .weight(1.2f)
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         Brush.horizontalGradient(
@@ -480,7 +555,7 @@ fun StoryStudioOverlay(
                                 color = Color(0xFF1FAF54),
                                 modifier = Modifier
                                     .weight(1.2f)
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .testTag("story_share_whatsapp_button"),
                             ) {
                                 Row(
@@ -511,7 +586,7 @@ fun StoryStudioOverlay(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color.White.copy(alpha = 0.12f),
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(48.dp)
                                     .testTag("story_save_gallery_button"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -530,7 +605,7 @@ fun StoryStudioOverlay(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color.White.copy(alpha = 0.12f),
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(48.dp)
                                     .testTag("story_share_more_button"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -603,6 +678,181 @@ fun StoryStudioOverlay(
 }
 
 @Composable
+private fun StyleAndPhotoControls(
+    state: StoryStudioUiState,
+    accentColor: Color,
+    onPickPhoto: () -> Unit,
+    onClearPhoto: () -> Unit,
+    onCardStyleSelected: (StoryCardStyle) -> Unit,
+    onSetStickerScale: (Float) -> Unit,
+    onResetPlacement: () -> Unit,
+    onBackdropThemeSelected: (StoryBackdropTheme) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Custom Background Photo Picker (Zero-permission Android Photo Picker)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onPickPhoto,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("story_pick_photo_button"),
+            ) {
+                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (state.customBackgroundUri != null) "Change My Photo" else "Add My Story Photo",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (state.customBackgroundUri != null) {
+                OutlinedButton(
+                    onClick = onClearPhoto,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("story_clear_photo_button"),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Use Album Art", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Reset Bg")
+                }
+            }
+        }
+
+        // Single-Piece Instagram Music Sticker Style Selector
+        Text(
+            text = "Instagram Music Card Style",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.88f),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(StoryCardStyle.entries) { style ->
+                val selected = state.cardStyle == style
+                FilterChip(
+                    selected = selected,
+                    onClick = { onCardStyleSelected(style) },
+                    label = { Text(style.displayName, fontWeight = FontWeight.SemiBold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = accentColor.copy(alpha = 0.30f),
+                        selectedLabelColor = Color.White,
+                        labelColor = Color.White.copy(alpha = 0.72f),
+                    ),
+                    modifier = Modifier.testTag("story_card_style_${style.name.lowercase()}"),
+                )
+            }
+        }
+
+        // Fine-tune Sticker Scale slider + Reset button (complements 2-finger pinch on preview!)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color.White.copy(alpha = 0.06f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenWith,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Sticker Size (${(state.transform.stickerScale * 100).roundToInt()}%)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                    TextButton(
+                        onClick = onResetPlacement,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("story_reset_transform_button"),
+                    ) {
+                        Text("Reset", fontSize = 12.sp, color = accentColor)
+                    }
+                }
+                Slider(
+                    value = state.transform.stickerScale,
+                    onValueChange = onSetStickerScale,
+                    valueRange = 0.55f..1.65f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                    ),
+                    modifier = Modifier.testTag("story_sticker_scale_slider"),
+                )
+            }
+        }
+
+        // Backdrop Glow Accent Swatches (also controls the 3-bar audio meter accent color)
+        Text(
+            text = if (state.customBackgroundUri != null) "Sticker Meter Accent" else "Backdrop Mood & Accent",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.88f),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(StoryBackdropTheme.entries) { theme ->
+                val selected = state.backdropTheme == theme
+                Surface(
+                    onClick = { onBackdropThemeSelected(theme) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(theme.startArgb),
+                    border = BorderStroke(
+                        width = if (selected) 2.dp else 1.dp,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+                    ),
+                    modifier = Modifier.testTag("story_theme_${theme.name.lowercase()}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(Color(theme.accentArgb)),
+                        )
+                        Text(
+                            text = theme.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LyricsStudioControls(
     state: StoryStudioUiState,
     accentColor: Color,
@@ -617,7 +867,6 @@ private fun LyricsStudioControls(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Show Lyrics switch + status badge
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = Color.White.copy(alpha = 0.06f),
@@ -641,7 +890,7 @@ private fun LyricsStudioControls(
                         text = when {
                             state.isLoadingLyrics -> "Checking synced lyrics…"
                             state.lyricsSourceLabel.isNotBlank() -> "${state.lyricsSourceLabel} (${state.lyricLines.size} lines)"
-                            else -> "Tap Auto-Generate AI Lyrics below!"
+                            else -> "Optional — drag lyrics separately on preview"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.65f),
@@ -714,7 +963,6 @@ private fun LyricsStudioControls(
                     }
                 }
 
-                // AI Language selector chips
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(StoryAiLanguage.entries) { lang ->
                         val selected = state.aiLanguage == lang
@@ -781,7 +1029,6 @@ private fun LyricsStudioControls(
             }
         }
 
-        // Lyric Animation Style Picker
         Text(
             text = "Lyric Animation Style",
             style = MaterialTheme.typography.labelLarge,
@@ -812,126 +1059,6 @@ private fun LyricsStudioControls(
                             text = anim.subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.65f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StyleAndPhotoControls(
-    state: StoryStudioUiState,
-    accentColor: Color,
-    onPickPhoto: () -> Unit,
-    onClearPhoto: () -> Unit,
-    onCardStyleSelected: (StoryCardStyle) -> Unit,
-    onBackdropThemeSelected: (StoryBackdropTheme) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // Custom Background Photo Picker (Zero-permission Photo Picker)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = onPickPhoto,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White.copy(alpha = 0.14f),
-                    contentColor = Color.White,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("story_pick_photo_button"),
-            ) {
-                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (state.customBackgroundUri != null) "Change My Photo" else "Add Background Photo",
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            if (state.customBackgroundUri != null) {
-                OutlinedButton(
-                    onClick = onClearPhoto,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("story_clear_photo_button"),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Use Album Art", modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Album Art")
-                }
-            }
-        }
-
-        // Music Sticker Card Style
-        Text(
-            text = "Music Sticker Layout",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.88f),
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(StoryCardStyle.entries) { style ->
-                val selected = state.cardStyle == style
-                FilterChip(
-                    selected = selected,
-                    onClick = { onCardStyleSelected(style) },
-                    label = { Text(style.displayName, fontWeight = FontWeight.SemiBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accentColor.copy(alpha = 0.30f),
-                        selectedLabelColor = Color.White,
-                        labelColor = Color.White.copy(alpha = 0.72f),
-                    ),
-                    modifier = Modifier.testTag("story_card_style_${style.name.lowercase()}"),
-                )
-            }
-        }
-
-        // Backdrop Glow Theme Swatches
-        Text(
-            text = "Backdrop Mood & Accent",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.88f),
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(StoryBackdropTheme.entries) { theme ->
-                val selected = state.backdropTheme == theme
-                Surface(
-                    onClick = { onBackdropThemeSelected(theme) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(theme.startArgb),
-                    border = BorderStroke(
-                        width = if (selected) 2.dp else 1.dp,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
-                    ),
-                    modifier = Modifier.testTag("story_theme_${theme.name.lowercase()}"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(Color(theme.accentArgb)),
-                        )
-                        Text(
-                            text = theme.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = Color.White,
                         )
                     }
                 }
@@ -1011,15 +1138,12 @@ private fun ClipTrimmerControls(
                 value = startMs.toFloat().coerceIn(0f, maxStart.toFloat()),
                 onValueChange = { onClipStartChange(it.toLong()) },
                 valueRange = 0f..maxStart.toFloat(),
-                enabled = state.maxClipStartMs > 0L,
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = accentColor,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                    inactiveTrackColor = Color.White.copy(alpha = 0.20f),
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("story_clip_start_slider"),
+                modifier = Modifier.testTag("story_clip_start_slider"),
             )
 
             OutlinedButton(
@@ -1027,16 +1151,17 @@ private fun ClipTrimmerControls(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .height(46.dp)
+                    .testTag("story_trim_preview_button"),
             ) {
                 Icon(
                     imageVector = if (state.isPreviewPlayingAudio) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (state.isPreviewPlayingAudio) "Stop Audio Preview" else "Preview Selected ${state.clipDurationSec}s Clip",
+                    text = if (state.isPreviewPlayingAudio) "Stop Audio Preview" else "Preview This ${state.clipDurationSec}s Clip",
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -1044,420 +1169,580 @@ private fun ClipTrimmerControls(
     }
 }
 
+/**
+ * Interactive 9:16 Live Story Preview matching [com.example.story.StoryCanvasRenderer] 1:1.
+ *
+ * - Keeps the user's background photo bright, clean, and unobstructed (no big dark veil).
+ * - Renders ONE unified compact Instagram-style Music Sticker (artwork + title + artist in ONE piece).
+ * - Supports smooth 1-finger drag-anywhere and 2-finger pinch-to-scale directly on the canvas!
+ * - Independently drags/scales optional Animated Lyrics when Lyrics are toggled ON.
+ */
 @Composable
 private fun LiveStoryPreviewCanvas(
     track: Track,
     state: StoryStudioUiState,
     elapsedMs: Long,
+    onDragOrScaleSticker: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
+    onDragOrScaleLyrics: (dxFrac: Float, dyFrac: Float, zoom: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = Color(state.backdropTheme.accentArgb)
-    val clipDurationMs = state.clipDurationMs.coerceAtLeast(1000L)
-    val clipProgress = (elapsedMs.toFloat() / clipDurationMs.toFloat()).coerceIn(0f, 1f)
+    val theme = state.backdropTheme
+    val accent = Color(theme.accentArgb)
+    val hasCustomPhoto = !state.customBackgroundUri.isNullOrBlank()
+    val hasLyrics = state.showLyrics && state.lyricLines.isNotEmpty()
 
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
-    val vinylRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "vinyl_deg",
-    )
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var stickerSize by remember { mutableStateOf(IntSize.Zero) }
+    var lyricsSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeGestureLayer by remember { mutableStateOf<StoryGestureLayer?>(null) }
+
+    val latestTransform by rememberUpdatedState(state.transform)
+    val latestHasLyrics by rememberUpdatedState(hasLyrics)
+    val latestOnSticker by rememberUpdatedState(onDragOrScaleSticker)
+    val latestOnLyrics by rememberUpdatedState(onDragOrScaleLyrics)
 
     Box(
-        modifier = modifier.background(
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(state.backdropTheme.startArgb),
-                    Color(state.backdropTheme.midArgb),
-                    Color(state.backdropTheme.endArgb),
+        modifier = modifier
+            .onSizeChanged { canvasSize = it }
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(theme.startArgb), Color(theme.midArgb), Color(theme.endArgb)),
                 ),
-            ),
-        ),
+            )
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+
+                    // Decide whether the user grabbed the Lyrics layer or the Music Sticker layer
+                    val t = latestTransform
+                    val stickerCenter = Offset(t.stickerX * w, t.stickerY * h)
+                    val lyricsCenter = Offset(t.lyricsX * w, t.lyricsY * h)
+                    val targetLayer = if (latestHasLyrics) {
+                        val distToSticker = hypot(
+                            firstDown.position.x - stickerCenter.x,
+                            firstDown.position.y - stickerCenter.y,
+                        )
+                        val distToLyrics = hypot(
+                            firstDown.position.x - lyricsCenter.x,
+                            firstDown.position.y - lyricsCenter.y,
+                        )
+                        if (distToLyrics < distToSticker && distToLyrics < h * 0.24f) {
+                            StoryGestureLayer.LYRICS
+                        } else {
+                            StoryGestureLayer.STICKER
+                        }
+                    } else {
+                        StoryGestureLayer.STICKER
+                    }
+                    activeGestureLayer = targetLayer
+
+                    var pastTouchSlop = false
+                    var accumulatedPan = Offset.Zero
+                    var accumulatedZoom = 1f
+                    val touchSlop = viewConfiguration.touchSlop
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val canceled = event.changes.any { it.isConsumed }
+                        if (!canceled) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = false)
+
+                            if (!pastTouchSlop) {
+                                accumulatedZoom *= zoomChange
+                                accumulatedPan += panChange
+                                val centroidSize = if (centroid != Offset.Unspecified) 1f else 0f
+                                val zoomMotion = kotlin.math.abs(1f - accumulatedZoom) * (w * 0.25f) * centroidSize
+                                val panMotion = accumulatedPan.getDistance()
+                                if (zoomMotion > touchSlop * 0.5f || panMotion > touchSlop * 0.4f || event.changes.size > 1) {
+                                    pastTouchSlop = true
+                                }
+                            }
+
+                            if (pastTouchSlop && (panChange != Offset.Zero || zoomChange != 1f)) {
+                                val dxFrac = panChange.x / w
+                                val dyFrac = panChange.y / h
+                                when (targetLayer) {
+                                    StoryGestureLayer.STICKER -> latestOnSticker(dxFrac, dyFrac, zoomChange)
+                                    StoryGestureLayer.LYRICS -> latestOnLyrics(dxFrac, dyFrac, zoomChange)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } while (!canceled && event.changes.any { it.pressed })
+
+                    activeGestureLayer = null
+                }
+            },
     ) {
-        // Background photo or blurred album glow
-        val bgUrl: Any? = state.customBackgroundUri
-            ?: if (state.backdropTheme == StoryBackdropTheme.ALBUM_GLOW) track.thumbnailUrl else null
-        if (bgUrl != null) {
+        // 1. Background layer
+        if (hasCustomPhoto) {
+            // Crisp, full-brightness user photo (no heavy dark layer!)
             AsyncImage(
-                model = bgUrl,
-                contentDescription = null,
+                model = state.customBackgroundUri,
+                contentDescription = "Your story photo",
                 contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Gentle edge vignette only so photo stays vivid and clear
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .scale(1.04f + clipProgress * 0.05f),
-                alpha = if (state.customBackgroundUri != null) 0.92f else 0.42f,
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.20f),
+                            0.18f to Color.Transparent,
+                            0.80f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.28f),
+                        ),
+                    ),
             )
+        } else {
+            if (theme == StoryBackdropTheme.ALBUM_GLOW && !track.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = track.thumbnailUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.42f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.56f),
-                                Color.Black.copy(alpha = 0.28f),
-                                Color.Black.copy(alpha = 0.72f),
+                                Color(0x88060810),
+                                Color(0x4A080A12),
+                                Color(0xAE05060C),
                             ),
                         ),
                     ),
             )
         }
 
-        // Music Sticker Card Preview
-        when (state.cardStyle) {
-            StoryCardStyle.GLASS_CARD -> {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0E101C).copy(alpha = 0.65f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.26f)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 24.dp, start = 14.dp, end = 14.dp)
-                        .fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AlbumArtwork(
-                                url = track.thumbnailUrl,
-                                contentDescription = track.title,
-                                modifier = Modifier.size(38.dp),
-                                cornerRadius = 8.dp,
-                                maxDimension = 160,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = track.artist,
-                                    color = Color.White.copy(alpha = 0.75f),
-                                    fontSize = 8.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                PreviewWaveformBars(elapsedMs = elapsedMs, color = accent)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.20f)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(clipProgress)
-                                    .height(2.dp)
-                                    .background(accent),
-                            )
-                        }
+        // 2. Single Compact Unified Instagram Music Sticker at exact (stickerX, stickerY, stickerScale)
+        if (canvasSize.width > 0 && canvasSize.height > 0) {
+            val stickerCx = state.transform.stickerX * canvasSize.width
+            val stickerCy = state.transform.stickerY * canvasSize.height
+            val isEditingSticker = activeGestureLayer == StoryGestureLayer.STICKER
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .onSizeChanged { stickerSize = it }
+                    .offset {
+                        IntOffset(
+                            x = (stickerCx - stickerSize.width / 2f).roundToInt(),
+                            y = (stickerCy - stickerSize.height / 2f).roundToInt(),
+                        )
                     }
-                }
+                    .graphicsLayer {
+                        scaleX = state.transform.stickerScale
+                        scaleY = state.transform.stickerScale
+                    }
+                    .then(
+                        if (isEditingSticker) {
+                            Modifier.border(
+                                width = 1.5.dp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                UnifiedInstagramMusicStickerPreview(
+                    track = track,
+                    cardStyle = state.cardStyle,
+                    accent = accent,
+                    elapsedMs = elapsedMs,
+                    previewWidthPx = canvasSize.width,
+                )
             }
 
-            StoryCardStyle.VINYL_DISC -> {
+            // 3. Optional Independently Draggable/Scalable Animated Lyrics Layer
+            if (hasLyrics) {
+                val lyricsCx = state.transform.lyricsX * canvasSize.width
+                val lyricsCy = state.transform.lyricsY * canvasSize.height
+                val isEditingLyrics = activeGestureLayer == StoryGestureLayer.LYRICS
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth(0.84f)
+                        .onSizeChanged { lyricsSize = it }
+                        .offset {
+                            IntOffset(
+                                x = (lyricsCx - lyricsSize.width / 2f).roundToInt(),
+                                y = (lyricsCy - lyricsSize.height / 2f).roundToInt(),
+                            )
+                        }
+                        .graphicsLayer {
+                            scaleX = state.transform.lyricsScale
+                            scaleY = state.transform.lyricsScale
+                        }
+                        .then(
+                            if (isEditingLyrics) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = accent.copy(alpha = 0.90f),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LiveAnimatedLyricsPreview(
+                        lines = state.lyricLines,
+                        animation = state.lyricAnimation,
+                        elapsedMs = elapsedMs,
+                        clipDurationMs = state.clipDurationMs,
+                        accent = accent,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified ONE-PIECE Instagram Story Music Sticker (artwork + song title + artist + 3-bar meter all inside ONE compact card).
+ * Matches [com.example.story.StoryCanvasRenderer.drawUnifiedMusicSticker] proportionally 1:1.
+ */
+@Composable
+private fun UnifiedInstagramMusicStickerPreview(
+    track: Track,
+    cardStyle: StoryCardStyle,
+    accent: Color,
+    elapsedMs: Long,
+    previewWidthPx: Int,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val previewWidthDp = with(density) { previewWidthPx.toDp() }
+
+    when (cardStyle) {
+        StoryCardStyle.IG_DARK -> {
+            val cardWidth = previewWidthDp * 0.64f
+            InstagramHorizontalStickerCard(
+                track = track,
+                cardWidth = cardWidth,
+                bgColor = Color(0xDA12141C),
+                borderColor = Color.White.copy(alpha = 0.23f),
+                titleColor = Color.White,
+                artistColor = Color.White.copy(alpha = 0.75f),
+                cornerRadius = 9.dp,
+                artCornerRadius = 5.dp,
+                artSize = 26.dp,
+                isMini = false,
+                accent = accent,
+                elapsedMs = elapsedMs,
+            )
+        }
+
+        StoryCardStyle.IG_LIGHT -> {
+            val cardWidth = previewWidthDp * 0.64f
+            InstagramHorizontalStickerCard(
+                track = track,
+                cardWidth = cardWidth,
+                bgColor = Color(0xF2FFFFFF),
+                borderColor = Color.Black.copy(alpha = 0.10f),
+                titleColor = Color(0xFF111318),
+                artistColor = Color(0xFF525866),
+                cornerRadius = 9.dp,
+                artCornerRadius = 5.dp,
+                artSize = 26.dp,
+                isMini = false,
+                accent = accent,
+                elapsedMs = elapsedMs,
+            )
+        }
+
+        StoryCardStyle.IG_ALBUM_CARD -> {
+            val cardWidth = previewWidthDp * 0.44f
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xE414161E),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+                modifier = Modifier
+                    .width(cardWidth)
+                    .shadow(6.dp, RoundedCornerShape(10.dp)),
+            ) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 22.dp, start = 14.dp, end = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Box(
+                    AsyncImage(
+                        model = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(72.dp)
-                            .rotate(vinylRotation)
-                            .clip(CircleShape)
-                            .background(Color(0xFF10121A))
-                            .border(2.dp, Color.White.copy(alpha = 0.20f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AlbumArtwork(
-                            url = track.thumbnailUrl,
-                            contentDescription = track.title,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape),
-                            cornerRadius = 19.dp,
-                            maxDimension = 128,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF0A0B10)),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.55f),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = track.title,
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artist,
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 7.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            StoryCardStyle.LYRICS_FOCUS -> {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.50f),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 18.dp, start = 16.dp, end = 16.dp),
-                ) {
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    )
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        AlbumArtwork(
-                            url = track.thumbnailUrl,
-                            contentDescription = track.title,
-                            modifier = Modifier.size(22.dp),
-                            cornerRadius = 11.dp,
-                            maxDimension = 96,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = track.title,
-                                color = Color.White,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artist,
-                                color = Color.White.copy(alpha = 0.70f),
-                                fontSize = 7.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            StoryCardStyle.MINIMAL_PILL -> {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.65f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 32.dp, start = 14.dp, end = 14.dp)
-                        .fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AlbumArtwork(
-                            url = track.thumbnailUrl,
-                            contentDescription = track.title,
-                            modifier = Modifier.size(24.dp),
-                            cornerRadius = 6.dp,
-                            maxDimension = 96,
-                        )
-                        Spacer(modifier = Modifier.width(7.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track.title,
                                 color = Color.White,
-                                fontSize = 8.5.sp,
+                                fontSize = 8.sp,
+                                lineHeight = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = track.artist,
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 7.sp,
+                                color = Color.White.copy(alpha = 0.74f),
+                                fontSize = 6.5.sp,
+                                lineHeight = 8.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        PreviewWaveformBars(elapsedMs = elapsedMs, color = accent, barCount = 4)
+                        MiniAudioMeter(
+                            accent = accent,
+                            elapsedMs = elapsedMs,
+                            modifier = Modifier.size(width = 11.dp, height = 9.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Live Animated Lyrics Preview Layer
-        if (state.showLyrics) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(
-                        top = when (state.cardStyle) {
-                            StoryCardStyle.GLASS_CARD -> 44.dp
-                            StoryCardStyle.VINYL_DISC -> 74.dp
-                            else -> 0.dp
-                        },
-                        start = 14.dp,
-                        end = 14.dp,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.lyricLines.isEmpty()) {
-                    Text(
-                        text = if (state.isGeneratingAiLyrics) "✨ Writing AI Lyrics…" else "Tap Auto-Generate AI Lyrics",
-                        color = Color.White.copy(alpha = 0.55f),
-                        fontSize = 10.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                } else {
-                    PreviewAnimatedLyricText(
-                        lines = state.lyricLines,
-                        elapsedMs = elapsedMs,
-                        clipDurationMs = clipDurationMs,
-                        animation = state.lyricAnimation,
-                        accentColor = accent,
-                    )
-                }
-            }
-        }
-
-        // Subtle JH Music Story watermark
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = Color.Black.copy(alpha = 0.45f),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp),
-        ) {
-            Text(
-                text = "♪ JH Music Story",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        StoryCardStyle.IG_GLASS_MINI -> {
+            val cardWidth = previewWidthDp * 0.56f
+            InstagramHorizontalStickerCard(
+                track = track,
+                cardWidth = cardWidth,
+                bgColor = Color(0x9E0C0E16),
+                borderColor = Color.White.copy(alpha = 0.34f),
+                titleColor = Color.White,
+                artistColor = Color.White.copy(alpha = 0.78f),
+                cornerRadius = 50.dp,
+                artCornerRadius = 50.dp,
+                artSize = 21.dp,
+                isMini = true,
+                accent = accent,
+                elapsedMs = elapsedMs,
             )
         }
     }
 }
 
 @Composable
-private fun PreviewAnimatedLyricText(
+private fun InstagramHorizontalStickerCard(
+    track: Track,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    bgColor: Color,
+    borderColor: Color,
+    titleColor: Color,
+    artistColor: Color,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    artCornerRadius: androidx.compose.ui.unit.Dp,
+    artSize: androidx.compose.ui.unit.Dp,
+    isMini: Boolean,
+    accent: Color,
+    elapsedMs: Long,
+) {
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = bgColor,
+        border = BorderStroke(0.75.dp, borderColor),
+        modifier = Modifier
+            .width(cardWidth)
+            .shadow(6.dp, RoundedCornerShape(cornerRadius)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (isMini) 5.dp else 6.dp, vertical = if (isMini) 4.dp else 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AsyncImage(
+                model = track.thumbnailUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(artSize)
+                    .clip(RoundedCornerShape(artCornerRadius))
+                    .background(accent.copy(alpha = 0.30f)),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    color = titleColor,
+                    fontSize = if (isMini) 7.5.sp else 8.5.sp,
+                    lineHeight = if (isMini) 9.sp else 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    color = artistColor,
+                    fontSize = if (isMini) 6.sp else 6.8.sp,
+                    lineHeight = if (isMini) 7.5.sp else 8.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            MiniAudioMeter(
+                accent = accent,
+                elapsedMs = elapsedMs,
+                modifier = Modifier
+                    .padding(end = 2.dp)
+                    .size(width = 11.dp, height = if (isMini) 8.dp else 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniAudioMeter(
+    accent: Color,
+    elapsedMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val barCount = 3
+        val gap = size.width * 0.14f
+        val barW = (size.width - gap * (barCount - 1)) / barCount
+        val phase = elapsedMs / 155f
+        for (i in 0 until barCount) {
+            val wave = (sin(phase + i * 0.95f) * 0.5f + 0.5f) * 0.72f +
+                (cos(phase * 1.4f - i * 0.55f) * 0.5f + 0.5f) * 0.28f
+            val h = (size.height * (0.30f + wave * 0.70f)).coerceAtLeast(2f)
+            val x = i * (barW + gap)
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(x, (size.height - h) * 0.5f),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveAnimatedLyricsPreview(
     lines: List<StoryTimedLine>,
+    animation: StoryLyricAnimation,
     elapsedMs: Long,
     clipDurationMs: Long,
-    animation: StoryLyricAnimation,
-    accentColor: Color,
+    accent: Color,
 ) {
     var activeIdx = 0
     for (i in lines.indices) {
         if (lines[i].offsetMs <= elapsedMs) activeIdx = i else break
     }
-    val active = lines[activeIdx]
-    val next = lines.getOrNull(activeIdx + 1)
-    val startMs = active.offsetMs
-    val endMs = (next?.offsetMs ?: clipDurationMs).coerceAtLeast(startMs + 1200L)
-    val lineProgress = ((elapsedMs - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 1f)
+    val activeLine = lines[activeIdx]
+    val lineStart = activeLine.offsetMs
+    val lineEnd = (lines.getOrNull(activeIdx + 1)?.offsetMs ?: clipDurationMs)
+        .coerceAtLeast(lineStart + 1200L)
+    val progress = ((elapsedMs - lineStart).toFloat() / (lineEnd - lineStart).toFloat()).coerceIn(0f, 1f)
 
     when (animation) {
         StoryLyricAnimation.KARAOKE_GLOW -> {
-            val words = active.text.split(Regex("\\s+")).filter { it.isNotBlank() }
-            val litCount = (words.size * (lineProgress * 1.15f)).toInt().coerceIn(1, words.size.coerceAtLeast(1))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val words = activeLine.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val litCount = (words.size * (progress * 1.15f)).toInt().coerceIn(1, words.size.coerceAtLeast(1))
+            val annotated = buildAnnotatedString {
+                words.forEachIndexed { idx, w ->
+                    withStyle(
+                        SpanStyle(
+                            color = if (idx < litCount) Color.White else Color.White.copy(alpha = 0.50f),
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                    ) {
+                        append(w)
+                    }
+                    if (idx < words.lastIndex) append(" ")
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = buildAnnotatedString {
-                        words.forEachIndexed { idx, w ->
-                            if (idx > 0) append(" ")
-                            withStyle(
-                                SpanStyle(
-                                    color = if (idx < litCount) Color.White else Color.White.copy(alpha = 0.42f),
-                                    shadow = if (idx < litCount) Shadow(accentColor, Offset.Zero, 14f) else null,
-                                ),
-                            ) {
-                                append(w)
-                            }
-                        }
-                    },
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = annotated,
                     textAlign = TextAlign.Center,
-                    lineHeight = 18.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 2f), 6f)),
+                    maxLines = 3,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .width(72.dp)
+                        .width(62.dp)
                         .height(2.5.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.25f)),
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(lineProgress)
+                            .fillMaxWidth(progress)
                             .height(2.5.dp)
-                            .background(accentColor),
+                            .background(accent),
+                    )
+                }
+                lines.getOrNull(activeIdx + 1)?.let { next ->
+                    Text(
+                        text = next.text,
+                        textAlign = TextAlign.Center,
+                        fontSize = 8.sp,
+                        color = Color.White.copy(alpha = 0.50f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
         StoryLyricAnimation.KINETIC_SLIDE -> {
-            val ease = 1f - (1f - min(1f, lineProgress * 3.8f)).pow(3)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
+            val ease = 1f - (1f - min(1f, progress * 3.8f)).pow(3)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 lines.getOrNull(activeIdx - 1)?.let { prev ->
                     Text(
                         text = prev.text,
-                        color = Color.White.copy(alpha = 0.34f),
-                        fontSize = 9.sp,
                         textAlign = TextAlign.Center,
+                        fontSize = 8.sp,
+                        color = Color.White.copy(alpha = 0.45f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
-                    text = active.text,
-                    color = Color.White.copy(alpha = ease.coerceIn(0.2f, 1f)),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = activeLine.text,
                     textAlign = TextAlign.Center,
-                    lineHeight = 18.sp,
-                    style = TextStyle(shadow = Shadow(accentColor.copy(alpha = 0.6f), Offset(0f, 2f), 10f)),
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White.copy(alpha = ease.coerceIn(0.25f, 1f)),
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 2f), 5f)),
+                    maxLines = 3,
                 )
-                next?.let { nxt ->
+                lines.getOrNull(activeIdx + 1)?.let { next ->
                     Text(
-                        text = nxt.text,
-                        color = Color.White.copy(alpha = 0.38f),
-                        fontSize = 9.sp,
+                        text = next.text,
                         textAlign = TextAlign.Center,
+                        fontSize = 8.sp,
+                        color = Color.White.copy(alpha = 0.48f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1466,97 +1751,65 @@ private fun PreviewAnimatedLyricText(
         }
 
         StoryLyricAnimation.TYPEWRITER -> {
-            val reveal = (lineProgress / 0.68f).coerceIn(0f, 1f)
-            val count = (active.text.length * reveal).toInt().coerceIn(1, active.text.length.coerceAtLeast(1))
-            val cursor = if ((elapsedMs / 360L) % 2L == 0L) "▍" else ""
+            val revealFrac = (progress / 0.68f).coerceIn(0f, 1f)
+            val chars = (activeLine.text.length * revealFrac).toInt().coerceIn(1, activeLine.text.length.coerceAtLeast(1))
+            val cursor = if (((elapsedMs / 360L) % 2L) == 0L) "▍" else ""
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.55f),
-                border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(9.dp),
+                color = Color(0x96080A12),
+                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.65f)),
             ) {
                 Text(
-                    text = active.text.take(count) + cursor,
-                    color = Color.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = activeLine.text.take(chars) + cursor,
                     textAlign = TextAlign.Center,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    maxLines = 3,
                 )
             }
         }
 
         StoryLyricAnimation.NEON_POP -> {
-            val t = min(1f, lineProgress * 4.5f)
+            val t = min(1f, progress * 4.5f)
             val popScale = if (t < 0.65f) 0.80f + (t / 0.65f) * 0.28f else 1.08f - ((t - 0.65f) / 0.35f) * 0.08f
             Text(
-                text = active.text,
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Black,
+                text = activeLine.text,
                 textAlign = TextAlign.Center,
-                lineHeight = 19.sp,
-                style = TextStyle(shadow = Shadow(accentColor, Offset.Zero, 18f)),
-                modifier = Modifier.scale(popScale),
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                style = TextStyle(shadow = Shadow(accent, Offset(0f, 0f), 14f)),
+                maxLines = 3,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = popScale
+                    scaleY = popScale
+                },
             )
         }
 
         StoryLyricAnimation.MINIMAL_FADE -> {
-            val alpha = min(1f, lineProgress * 3.5f)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .height(1.5.dp)
-                        .background(accentColor.copy(alpha = alpha)),
-                )
+            val fadeIn = min(1f, progress * 3.5f)
+            val fadeOut = if (progress > 0.85f) (1f - (progress - 0.85f) / 0.15f).coerceIn(0f, 1f) else 1f
+            val alpha = (fadeIn * fadeOut).coerceIn(0.1f, 1f)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(modifier = Modifier.width(24.dp).height(1.2.dp).background(accent.copy(alpha = alpha)))
                 Text(
-                    text = active.text,
-                    color = Color.White.copy(alpha = alpha),
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 12.5.sp,
+                    text = activeLine.text,
                     textAlign = TextAlign.Center,
-                    lineHeight = 17.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.5.sp,
+                    color = Color.White.copy(alpha = alpha),
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 1f), 4f)),
+                    maxLines = 3,
                 )
-                Box(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .height(1.5.dp)
-                        .background(accentColor.copy(alpha = alpha)),
-                )
+                Box(modifier = Modifier.width(24.dp).height(1.2.dp).background(accent.copy(alpha = alpha)))
             }
-        }
-    }
-}
-
-@Composable
-private fun PreviewWaveformBars(
-    elapsedMs: Long,
-    color: Color,
-    barCount: Int = 8,
-) {
-    Canvas(
-        modifier = Modifier
-            .width((barCount * 5).dp)
-            .height(10.dp),
-    ) {
-        val phase = elapsedMs / 160f
-        val barW = size.width / (barCount * 1.8f)
-        val step = size.width / barCount
-        for (i in 0 until barCount) {
-            val wave = (sin(phase + i * 0.85f) * 0.5f + 0.5f) * 0.72f +
-                (cos(phase * 1.4f - i * 0.5f) * 0.5f + 0.5f) * 0.28f
-            val h = (size.height * (0.28f + wave * 0.72f)).coerceAtLeast(2f)
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(i * step, (size.height - h) * 0.5f),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
-            )
         }
     }
 }
