@@ -400,4 +400,11 @@
     <string name="jam_home_banner_live_host">HOSTING JAM • %1$s (%2$d listening)</string>
     <string name="jam_home_banner_live_guest">IN GROUP JAM • %1$s (%2$d listening)</string>
     <string name="jam_home_banner_tap_open">Tap to open party room, add group songs &amp; react live</string>
+    <string name="queue_now_playing_label">NOW PLAYING</string>
+    <string name="queue_up_next_count_format">UP NEXT • %1$d SONGS</string>
+    <string name="queue_up_next_label">UP NEXT</string>
+    <string name="queue_finding_similar">Finding similar songs for Up Next…</string>
+    <string name="queue_no_up_next_yet">No upcoming songs loaded yet</string>
+    <string name="queue_load_similar_action">Load Similar Songs</string>
+    <string name="queue_refresh_up_next_desc">Refresh Up Next songs</string>
 </resources>

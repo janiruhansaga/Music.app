@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 39,
-  "latestVersionName": "1.9.4",
-  "releaseNotes": "JH Music v1.9.4 — Pure Edge-to-Edge Song Card + Audio (zero extra outer background!) • Resize & reframe your Story Photo with pinch/drag gestures, slider & Fit/Fill/Zoom presets • 9 NEW Instagram-style Photo Effects (Paris, LA Sun, Tokyo, Rio, Melbourne, 90s Film, Cinema, Neon & Dream Blur) with live intensity control!",
+  "latestVersionCode": 40,
+  "latestVersionName": "1.9.5",
+  "releaseNotes": "JH Music v1.9.5 — Fixed Smart Autoplay & Up Next songs! • New 3-tier Up Next discovery engine works reliably for YouTube Music, Sinhala/indie YouTube uploads & local tracks • Seamless end-of-track Autoplay that keeps similar songs playing non-stop • Upgraded Up Next Queue tab with dedicated UP NEXT list & 1-tap Refresh Similar Songs!",
   "downloadUrl": "https://janiruhansaga.com"
 }

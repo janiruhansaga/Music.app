@@ -243,14 +243,58 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     suspend fun getRelatedTracks(videoId: String): List<Track> = withContext(Dispatchers.IO) {
-        val body = buildBaseContext().apply {
-            put("videoId", videoId)
-            put("playlistId", "RDAMVM$videoId")
-            put("isAudioOnly", true)
+        if (videoId.isBlank()) return@withContext emptyList()
+        val merged = LinkedHashMap<String, Track>()
+
+        // Tier 1: YouTube Music Radio Automix (RDAMVM)
+        runCatching {
+            val ytmBody = buildBaseContext().apply {
+                put("videoId", videoId)
+                put("playlistId", "RDAMVM$videoId")
+                put("isAudioOnly", true)
+                put("enablePersistentPlaylistPanel", true)
+                put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+            }
+            val json = postYouTubeMusic("next", ytmBody)
+            parseUpNextTracks(json)
+                .filter { it.id != videoId }
+                .forEach { merged.putIfAbsent(it.id, it) }
+        }.onFailure {
+            Log.w(TAG, "YTM RDAMVM next failed for $videoId: ${it.message}")
         }
-        val json = postYouTubeMusic("next", body)
-        val parsed = parseUpNextTracks(json).filter { it.id != videoId }
-        SongDeduplicator.filterUniqueCandidates(parsed, emptyList())
+
+        // Tier 2: YouTube Web Mix Radio (RD$videoId) — works on regular YouTube music uploads & Sinhala/indie MVs
+        if (merged.size < 6) {
+            runCatching {
+                val webMixBody = buildWebClientContext().apply {
+                    put("videoId", videoId)
+                    put("playlistId", "RD$videoId")
+                }
+                val json = postYouTubeWeb("next", webMixBody)
+                parseUpNextTracks(json)
+                    .filter { it.id != videoId }
+                    .forEach { merged.putIfAbsent(it.id, it) }
+            }.onFailure {
+                Log.w(TAG, "YouTube Web RD mix next failed for $videoId: ${it.message}")
+            }
+        }
+
+        // Tier 3: Standard YouTube Web Watch-Next recommendations (always populated even without a Mix)
+        if (merged.size < 6) {
+            runCatching {
+                val watchNextBody = buildWebClientContext().apply {
+                    put("videoId", videoId)
+                }
+                val json = postYouTubeWeb("next", watchNextBody)
+                parseUpNextTracks(json)
+                    .filter { it.id != videoId }
+                    .forEach { merged.putIfAbsent(it.id, it) }
+            }.onFailure {
+                Log.w(TAG, "YouTube Web watch-next failed for $videoId: ${it.message}")
+            }
+        }
+
+        SongDeduplicator.filterUniqueCandidates(merged.values.toList(), emptyList())
     }
 
     suspend fun getSearchSuggestions(input: String): List<String> = withContext(Dispatchers.IO) {
@@ -639,6 +683,23 @@ class YouTubeMusicClient @Inject constructor(
         }
     }
 
+    private fun buildWebClientContext(gl: String = deviceCountryCode()): JSONObject = JSONObject().apply {
+        put(
+            "context",
+            JSONObject().apply {
+                put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "WEB")
+                        put("clientVersion", WEB_CLIENT_VERSION)
+                        put("hl", "en")
+                        put("gl", gl)
+                    },
+                )
+            },
+        )
+    }
+
     private fun buildBaseContext(gl: String = deviceCountryCode()): JSONObject = JSONObject().apply {
         put(
             "context",
@@ -795,10 +856,11 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     private fun parseUpNextTracks(root: JSONObject): List<Track> {
+        val tracks = LinkedHashMap<String, Track>()
+
+        // 1. Standard YouTube Music & YouTube Mix playlist panel items
         val panelItems = mutableListOf<JSONObject>()
         collectObjectsByKey(root, "playlistPanelVideoRenderer", panelItems)
-
-        val tracks = LinkedHashMap<String, Track>()
         for (item in panelItems) {
             val videoId = item.optString("videoId")
             if (videoId.isBlank()) continue
@@ -807,6 +869,7 @@ class YouTubeMusicClient @Inject constructor(
                 .ifBlank { extractRunsText(item.optJSONObject("longBylineText")) }
                 .ifBlank { "Unknown Artist" }
             val durationMs = parseDurationText(extractRunsText(item.optJSONObject("lengthText")))
+            if (durationMs > 900_000L) continue
             val thumb = extractBestThumbnail(item.optJSONObject("thumbnail"))
                 ?: highResThumbnailUrl(videoId)
 
@@ -817,11 +880,112 @@ class YouTubeMusicClient @Inject constructor(
                     title = title,
                     artist = artist,
                     durationMs = durationMs,
-                    thumbnailUrl = thumb,
+                    thumbnailUrl = upgradeThumbnailResolution(thumb),
                 ),
             )
         }
+
+        // 2. YouTube Web Watch-Next classic sidebar items (compactVideoRenderer)
+        val compactItems = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "compactVideoRenderer", compactItems)
+        for (item in compactItems) {
+            val videoId = item.optString("videoId")
+            if (videoId.isBlank()) continue
+            val title = extractRunsText(item.optJSONObject("title")).ifBlank { continue }
+            val durationMs = parseDurationText(extractRunsText(item.optJSONObject("lengthText")))
+            // Skip livestreams, Shorts (<35s), and long full-hour mixes (>15m)
+            if (durationMs !in 35_000L..900_000L) continue
+            val artist = extractRunsText(item.optJSONObject("shortBylineText"))
+                .ifBlank { extractRunsText(item.optJSONObject("longBylineText")) }
+                .ifBlank { "YouTube" }
+            val thumb = extractBestThumbnail(item.optJSONObject("thumbnail"))
+                ?: highResThumbnailUrl(videoId)
+
+            tracks.putIfAbsent(
+                videoId,
+                Track(
+                    id = videoId,
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs,
+                    thumbnailUrl = upgradeThumbnailResolution(thumb),
+                ),
+            )
+        }
+
+        // 3. Modern YouTube 2025/2026 Watch-Next sidebar items (lockupViewModel)
+        val lockupItems = mutableListOf<JSONObject>()
+        collectObjectsByKey(root, "lockupViewModel", lockupItems)
+        for (lockup in lockupItems) {
+            val contentType = lockup.optString("contentType")
+            if (contentType.isNotBlank() && contentType != "LOCKUP_CONTENT_TYPE_VIDEO") continue
+            val videoId = lockup.optString("contentId")
+            if (videoId.length != 11) continue
+
+            val metaVm = lockup.optJSONObject("metadata")
+                ?.optJSONObject("lockupMetadataViewModel")
+                ?: continue
+            val title = metaVm.optJSONObject("title")?.optString("content")?.trim().orEmpty()
+            if (title.isBlank()) continue
+
+            val artist = metaVm.optJSONObject("metadata")
+                ?.optJSONObject("contentMetadataViewModel")
+                ?.optJSONArray("metadataRows")
+                ?.optJSONObject(0)
+                ?.optJSONArray("metadataParts")
+                ?.optJSONObject(0)
+                ?.optJSONObject("text")
+                ?.optString("content")
+                ?.trim()
+                .orEmpty()
+                .ifBlank { "YouTube" }
+
+            var durationMs = 0L
+            val badgeObjects = mutableListOf<JSONObject>()
+            collectObjectsByKey(lockup, "thumbnailBadgeViewModel", badgeObjects)
+            for (badge in badgeObjects) {
+                val parsed = parseDurationText(badge.optString("text"))
+                if (parsed > 0L) {
+                    durationMs = parsed
+                    break
+                }
+            }
+            if (durationMs > 0L && durationMs !in 35_000L..900_000L) continue
+
+            val thumb = extractLockupThumbnail(lockup) ?: highResThumbnailUrl(videoId)
+            tracks.putIfAbsent(
+                videoId,
+                Track(
+                    id = videoId,
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs,
+                    thumbnailUrl = upgradeThumbnailResolution(thumb),
+                ),
+            )
+        }
+
         return tracks.values.toList()
+    }
+
+    private fun extractLockupThumbnail(lockup: JSONObject): String? {
+        val sources = lockup.optJSONObject("contentImage")
+            ?.optJSONObject("thumbnailViewModel")
+            ?.optJSONObject("image")
+            ?.optJSONArray("sources")
+            ?: return null
+        var bestUrl: String? = null
+        var bestWidth = -1
+        for (i in 0 until sources.length()) {
+            val src = sources.optJSONObject(i) ?: continue
+            val url = src.optString("url")
+            val width = src.optInt("width", 0)
+            if (url.isNotBlank() && width >= bestWidth) {
+                bestWidth = width
+                bestUrl = url
+            }
+        }
+        return bestUrl
     }
 
     private fun parseResponsiveListItem(item: JSONObject): Track? {
@@ -1041,7 +1205,7 @@ class YouTubeMusicClient @Inject constructor(
         private const val TAG = "YouTubeMusicClient"
         private const val BASE_URL = "https://music.youtube.com/youtubei/v1"
         private const val WEB_BASE_URL = "https://www.youtube.com/youtubei/v1"
-        private const val WEB_REMIX_VERSION = "1.20260804.16.00"
+        private const val WEB_REMIX_VERSION = "1.20250501.01.00"
         private const val WEB_CLIENT_VERSION = "2.20250501.00.00"
         private const val WEB_REMIX_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"

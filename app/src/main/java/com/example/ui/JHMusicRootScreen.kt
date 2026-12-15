@@ -1271,6 +1271,7 @@ fun JHMusicRootScreen(
                             viewModel.openArtistByName(track.artist, track.thumbnailUrl)
                         },
                         onToggleAutoplay = viewModel::setAutoplayEnabled,
+                        onRefreshAutoplay = viewModel::refreshAutoplayQueue,
                         isGroupJamActive = groupJamState.activeSession != null,
                         onOpenGroupJam = {
                             isPlayerExpanded = false

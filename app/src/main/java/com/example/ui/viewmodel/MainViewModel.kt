@@ -890,6 +890,10 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setAutoplayEnabled(enabled) }
     }
 
+    fun refreshAutoplayQueue(force: Boolean = false) {
+        playbackController.refreshAutoplayQueue(force)
+    }
+
     fun setCrossfadeSeconds(seconds: Int) {
         viewModelScope.launch {
             preferencesRepository.setCrossfadeSeconds(seconds)
