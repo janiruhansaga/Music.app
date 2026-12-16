@@ -70,7 +70,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     appCheck.installAppCheckProviderFactory(
                         DebugAppCheckProviderFactory.getInstance(),
                     )
-                    appCheck.setTokenAutoRefreshEnabled(true)
                     installedMode = MODE_DEBUG
                     lastAppliedDebugToken = debugToken
                     Log.d(TAG, "App Check debug secret configured and DebugAppCheckProviderFactory installed.")
@@ -86,16 +85,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     appCheck.installAppCheckProviderFactory(
                         DebugAppCheckProviderFactory.getInstance(),
                     )
-                    appCheck.setTokenAutoRefreshEnabled(true)
                     installedMode = MODE_DEBUG
                     Log.d(TAG, "DebugAppCheckProviderFactory installed using persisted harness debug token.")
                 }
                 return
             }
 
-            // No harness debug token was ever injected (e.g., physical device running GitHub
-            // Actions APK built with assembleDebug). Clear any stale unregistered random UUID
-            // from earlier app versions and attest via real reCAPTCHA Enterprise instead!
+            // No harness debug token was ever injected (e.g., physical device running a debug APK).
+            // Clear any stale unregistered random UUID and attest via reCAPTCHA Enterprise instead.
             if (debugPrefs.contains(DEBUG_SECRET_KEY)) {
                 debugPrefs.edit().remove(DEBUG_SECRET_KEY).commit()
             }
@@ -106,7 +103,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance(),
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 installedMode = MODE_DEBUG
                 Log.w(TAG, "recaptcha_site_key unavailable; fell back to DebugAppCheckProviderFactory.")
             }
@@ -146,15 +142,7 @@ private fun installRecaptchaProvider(
     appCheck.installAppCheckProviderFactory(
         RecaptchaAppCheckProviderFactory.getInstance(siteKey),
     )
-    appCheck.setTokenAutoRefreshEnabled(true)
     installedMode = MODE_RECAPTCHA
-
-    // Warm up the App Check token asynchronously so first AI lyrics request is fast & valid
-    appCheck.getAppCheckToken(false)
-        .addOnFailureListener { err ->
-            Log.w(TAG, "Initial App Check token warm-up failed (will retry on demand)", err)
-        }
-
     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
     return true
 }

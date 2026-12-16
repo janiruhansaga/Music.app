@@ -126,30 +126,55 @@ class AiStoryLyricsGenerator @Inject constructor() {
             appendLine("- Never include timestamps or numbering inside the 'text' field.")
         }
 
-        val rawJson = executeWithTokenRefreshAndFailover(prompt)
+        val rawJson = executeWithAppCheckAndFailover(prompt)
         parseTimedLines(rawJson = rawJson, clipDurationSec = clipDurationSec)
     }
 
-    private suspend fun executeWithTokenRefreshAndFailover(prompt: String): String {
-        return try {
-            runPrimaryOrFailover(prompt)
+    private suspend fun executeWithAppCheckAndFailover(prompt: String): String {
+        // Fetch or reuse a cached App Check token once on demand before calling Gemini.
+        // Never call getAppCheckToken(true) immediately after a failure, as Firebase App Check's
+        // RetryManager rejects rapid follow-up attempts with "Too many attempts."
+        ensureAppCheckTokenReady()
+        return runPrimaryOrFailover(prompt)
+    }
+
+    private suspend fun ensureAppCheckTokenReady() {
+        try {
+            val token = withTimeout(TOKEN_REFRESH_TIMEOUT_MS) {
+                suspendCancellableCoroutine<String> { cont ->
+                    FirebaseAppCheck.getInstance()
+                        .getAppCheckToken(false)
+                        .addOnSuccessListener { result ->
+                            if (cont.isActive) {
+                                cont.resume(result.token)
+                            }
+                        }
+                        .addOnFailureListener { err ->
+                            Log.e(TAG, "App Check token request failed", err)
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.failure(err))
+                            }
+                        }
+                }
+            }
+            if (token.isBlank()) {
+                throw IllegalStateException("Firebase App Check returned an empty token.")
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "App Check token request timed out", e)
+            throw IllegalStateException("App verification timed out. Please check your internet connection and try again.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isAppCheckTokenError(e)) {
-                throw e
+            val rawMsg = e.localizedMessage?.trim().orEmpty()
+            val readable = if (rawMsg.contains("too many attempts", ignoreCase = true)) {
+                "Firebase App Check is temporarily cooling down (Too many attempts). Please wait a moment and try again."
+            } else if (rawMsg.isNotBlank()) {
+                "App Check verification failed: $rawMsg"
+            } else {
+                "Firebase App Check verification failed. Please check your internet connection and try again."
             }
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "App Check token error detected (${e.message}); forcing token refresh and retrying once")
-            val (refreshed, refreshError) = forceRefreshAppCheckToken()
-            if (!refreshed) {
-                if (!refreshError.isNullOrBlank()) {
-                    throw IllegalStateException("${e.message ?: "Firebase App Check token is invalid."} ($refreshError)", e)
-                }
-                throw e
-            }
-            currentCoroutineContext().ensureActive()
-            runPrimaryOrFailover(prompt)
+            throw IllegalStateException(readable, e)
         }
     }
 
@@ -173,38 +198,6 @@ class AiStoryLyricsGenerator @Inject constructor() {
                 Log.e(TAG, "Primary AI lyrics generation failed", e)
                 throw e
             }
-        }
-    }
-
-    private suspend fun forceRefreshAppCheckToken(): Pair<Boolean, String?> {
-        return try {
-            withTimeout(TOKEN_REFRESH_TIMEOUT_MS) {
-                suspendCancellableCoroutine { cont ->
-                    FirebaseAppCheck.getInstance()
-                        .getAppCheckToken(true)
-                        .addOnSuccessListener { result ->
-                            if (cont.isActive) {
-                                cont.resume((result.token.isNotBlank()) to null)
-                            }
-                        }
-                        .addOnFailureListener { err ->
-                            Log.w(TAG, "Forced App Check token refresh failed", err)
-                            if (cont.isActive) {
-                                cont.resume(false to err.message?.take(120))
-                            }
-                        }
-                }
-            }
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                Log.w(TAG, "Forced App Check token refresh timed out")
-                false to "App Check timed out"
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Forced App Check token refresh threw exception", e)
-            false to e.message?.take(120)
         }
     }
 
@@ -278,20 +271,6 @@ class AiStoryLyricsGenerator @Inject constructor() {
         } else {
             trimmed
         }
-    }
-
-    private fun isAppCheckTokenError(e: Exception): Boolean {
-        val message = buildString {
-            var cur: Throwable? = e
-            while (cur != null) {
-                append(' ').append(cur.message.orEmpty())
-                cur = cur.cause
-            }
-        }.lowercase()
-        return "app check" in message ||
-            "token is invalid" in message ||
-            "invalid token" in message ||
-            "attestation" in message
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

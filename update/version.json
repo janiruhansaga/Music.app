@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 42,
-  "latestVersionName": "1.9.7",
-  "releaseNotes": "JH Music v1.9.7 — Real-Time Lyrics Sync & AI Lyrics Fix! • Locked Story Studio live preview and exported MP4 lyrics directly to actual song audio timing with exact millisecond clip trimming • Added Sync Lyrics Timing (-0.5s / +0.5s) and Test Sync controls for perfect alignment • Switched to a proper non-debuggable Release APK build so Firebase App Check & AI Lyrics work smoothly on Android devices.",
+  "latestVersionCode": 43,
+  "latestVersionName": "1.9.8",
+  "releaseNotes": "JH Music v1.9.8 — Firebase AI Lyrics & App Check Fix! • Re-provisioned Firebase AI Logic & App Check with verified SHA-256 attestation • Fixed 'Too many attempts' App Check lockout by removing startup token loops and switching to clean on-demand verification • Protected reCAPTCHA Enterprise WebView bridge rules in Release builds.",
   "downloadUrl": "https://janiruhansaga.com"
 }
