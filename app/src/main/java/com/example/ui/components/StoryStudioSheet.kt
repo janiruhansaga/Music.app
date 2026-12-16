@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -153,6 +155,9 @@ private enum class StoryGestureLayer {
 @Composable
 fun StoryStudioOverlay(
     state: StoryStudioUiState,
+    currentTrackId: String? = null,
+    isAudioPlaying: Boolean = false,
+    audioPositionMs: Long = 0L,
     onClose: () -> Unit,
     onClipStartChange: (Long) -> Unit,
     onNudgeClipStart: (Long) -> Unit,
@@ -178,6 +183,8 @@ fun StoryStudioOverlay(
     onGenerateAiLyrics: () -> Unit,
     onRestoreSongLyrics: () -> Unit,
     onSaveManualLyrics: (String) -> Unit,
+    onNudgeLyricSync: (Long) -> Unit = {},
+    onResetLyricSync: () -> Unit = {},
     onToggleAudioPreview: () -> Unit,
     onIsrcQueryChange: (String) -> Unit,
     onSearchIsrc: () -> Unit,
@@ -206,14 +213,51 @@ fun StoryStudioOverlay(
         }
     }
 
-    // Live preview animation clock looping smoothly across clipDurationMs
-    var previewElapsedMs by remember(track?.id, state.clipDurationSec) { mutableLongStateOf(0L) }
+    // Audio-locked live preview clock: stays 1:1 synced with real playback position when
+    // playing/previewing (with 30fps monotonic interpolation), and smoothly loops when paused.
+    val latestAudioPosMs by rememberUpdatedState(audioPositionMs)
+    val latestIsAudioPlaying by rememberUpdatedState(isAudioPlaying)
+    val latestCurrentTrackId by rememberUpdatedState(currentTrackId)
+    val latestClipStartMs by rememberUpdatedState(state.clipStartMs)
+    val latestClipDurationMs by rememberUpdatedState(state.clipDurationMs)
+    val latestIsPreviewPlaying by rememberUpdatedState(state.isPreviewPlayingAudio)
+
+    var previewElapsedMs by remember(track?.id, state.clipStartMs, state.clipDurationSec) {
+        mutableLongStateOf(0L)
+    }
+    var anchorAudioPosMs by remember(track?.id) { mutableLongStateOf(audioPositionMs) }
+    var anchorRealtimeMs by remember(track?.id) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+
+    LaunchedEffect(audioPositionMs, isAudioPlaying, currentTrackId, track?.id) {
+        if (currentTrackId == track?.id) {
+            anchorAudioPosMs = audioPositionMs
+            anchorRealtimeMs = SystemClock.elapsedRealtime()
+        }
+    }
+
     LaunchedEffect(track?.id, state.clipDurationMs, state.isExporting, activeTab) {
         if (track == null || state.isExporting || activeTab == StoryStudioTab.ISRC) return@LaunchedEffect
-        val stepMs = 45L
+        val stepMs = 33L
         while (true) {
             delay(stepMs)
-            previewElapsedMs = (previewElapsedMs + stepMs) % state.clipDurationMs.coerceAtLeast(1000L)
+            val clipDur = latestClipDurationMs.coerceAtLeast(1000L)
+            val clipStart = latestClipStartMs
+            val sameTrackPlaying = latestIsAudioPlaying && latestCurrentTrackId == track.id
+            if (sameTrackPlaying) {
+                val now = SystemClock.elapsedRealtime()
+                val interpolatedSongPos = anchorAudioPosMs + (now - anchorRealtimeMs).coerceIn(0L, 600L)
+                val inClipWindow = interpolatedSongPos in (clipStart - 400L)..(clipStart + clipDur + 400L)
+                if (latestIsPreviewPlaying || inClipWindow) {
+                    previewElapsedMs = (interpolatedSongPos - clipStart).coerceIn(0L, clipDur)
+                } else {
+                    previewElapsedMs = (previewElapsedMs + stepMs) % clipDur
+                }
+            } else if (latestIsPreviewPlaying) {
+                // Waiting for Media3 seek/buffer right after tapping Hear — stay anchored instead of drifting
+                previewElapsedMs = (latestAudioPosMs - clipStart).coerceIn(0L, clipDur)
+            } else {
+                previewElapsedMs = (previewElapsedMs + stepMs) % clipDur
+            }
         }
     }
 
@@ -432,6 +476,8 @@ fun StoryStudioOverlay(
                                 onGenerateAiLyrics = onGenerateAiLyrics,
                                 onRestoreSongLyrics = onRestoreSongLyrics,
                                 onOpenEditDialog = { showEditLyricsDialog = true },
+                                onNudgeLyricSync = onNudgeLyricSync,
+                                onResetLyricSync = onResetLyricSync,
                                 onClipDurationChange = onClipDurationChange,
                                 onClipStartChange = onClipStartChange,
                                 onNudgeClipStart = onNudgeClipStart,
@@ -598,6 +644,8 @@ fun StoryStudioOverlay(
                         onGenerateAiLyrics = onGenerateAiLyrics,
                         onRestoreSongLyrics = onRestoreSongLyrics,
                         onOpenEditDialog = { showEditLyricsDialog = true },
+                        onNudgeLyricSync = onNudgeLyricSync,
+                        onResetLyricSync = onResetLyricSync,
                         onClipDurationChange = onClipDurationChange,
                         onClipStartChange = onClipStartChange,
                         onNudgeClipStart = onNudgeClipStart,
@@ -764,6 +812,8 @@ private fun StoryStudioTabContent(
     onGenerateAiLyrics: () -> Unit,
     onRestoreSongLyrics: () -> Unit,
     onOpenEditDialog: () -> Unit,
+    onNudgeLyricSync: (Long) -> Unit,
+    onResetLyricSync: () -> Unit,
     onClipDurationChange: (Int) -> Unit,
     onClipStartChange: (Long) -> Unit,
     onNudgeClipStart: (Long) -> Unit,
@@ -810,6 +860,9 @@ private fun StoryStudioTabContent(
             onGenerateAiLyrics = onGenerateAiLyrics,
             onRestoreSongLyrics = onRestoreSongLyrics,
             onOpenEditDialog = onOpenEditDialog,
+            onNudgeLyricSync = onNudgeLyricSync,
+            onResetLyricSync = onResetLyricSync,
+            onToggleAudioPreview = onToggleAudioPreview,
         )
 
         StoryStudioTab.CLIP -> ClipTrimmerControls(
@@ -1532,6 +1585,9 @@ private fun LyricsStudioControls(
     onGenerateAiLyrics: () -> Unit,
     onRestoreSongLyrics: () -> Unit,
     onOpenEditDialog: () -> Unit,
+    onNudgeLyricSync: (Long) -> Unit,
+    onResetLyricSync: () -> Unit,
+    onToggleAudioPreview: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1571,6 +1627,131 @@ private fun LyricsStudioControls(
                     onCheckedChange = onToggleShowLyrics,
                     modifier = Modifier.testTag("story_toggle_lyrics_switch"),
                 )
+            }
+        }
+
+        // Lyric Sync Fine-Tune Card: lets user align lyrics to the exact millisecond with the song!
+        if (state.lyricLines.isNotEmpty()) {
+            val offsetSec = state.lyricSyncOffsetMs / 1000.0
+            val offsetLabel = when {
+                state.lyricSyncOffsetMs == 0L -> "0.0s"
+                state.lyricSyncOffsetMs > 0L -> "+${String.format(java.util.Locale.US, "%.1f", offsetSec)}s"
+                else -> "${String.format(java.util.Locale.US, "%.1f", offsetSec)}s"
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = "Sync lyrics with audio",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Sync Lyrics Timing",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                        Surface(
+                            onClick = onToggleAudioPreview,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (state.isPreviewPlayingAudio) accentColor else accentColor.copy(alpha = 0.22f),
+                            modifier = Modifier.testTag("story_lyrics_sync_hear_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isPreviewPlayingAudio) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Test audio and lyrics sync",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (state.isPreviewPlayingAudio) "Stop Sync Test" else "Test Sync",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = { onNudgeLyricSync(-500L) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.10f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("story_sync_earlier_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("-0.5s Earlier", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                        }
+                        Surface(
+                            onClick = onResetLyricSync,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (state.lyricSyncOffsetMs != 0L) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(1.dp, if (state.lyricSyncOffsetMs != 0L) accentColor else Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("story_sync_reset_button"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
+                                Text(offsetLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        Surface(
+                            onClick = { onNudgeLyricSync(500L) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.10f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("story_sync_later_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("+0.5s Later", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Tap Test Sync to hear your clip live — adjust -0.5s / +0.5s if the video intro differs.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                    )
+                }
             }
         }
 
@@ -2664,6 +2845,19 @@ private fun LiveAnimatedLyricsPreview(
     clipDurationMs: Long,
     accent: Color,
 ) {
+    if (lines.isEmpty()) return
+    if (elapsedMs < lines.first().offsetMs) {
+        Text(
+            text = lines.first().text,
+            textAlign = TextAlign.Center,
+            fontSize = 8.5.sp,
+            lineHeight = 10.5.sp,
+            color = Color.White.copy(alpha = 0.48f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
     var activeIdx = 0
     for (i in lines.indices) {
         if (lines[i].offsetMs <= elapsedMs) activeIdx = i else break
@@ -2671,7 +2865,7 @@ private fun LiveAnimatedLyricsPreview(
     val activeLine = lines[activeIdx]
     val lineStart = activeLine.offsetMs
     val lineEnd = (lines.getOrNull(activeIdx + 1)?.offsetMs ?: clipDurationMs)
-        .coerceAtLeast(lineStart + 1200L)
+        .coerceAtLeast(lineStart + 900L)
     val progress = ((elapsedMs - lineStart).toFloat() / (lineEnd - lineStart).toFloat()).coerceIn(0f, 1f)
 
     when (animation) {

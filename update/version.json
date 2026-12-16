@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 41,
-  "latestVersionName": "1.9.6",
-  "releaseNotes": "JH Music v1.9.6 — Fixed AI Story Lyrics generation! • Resolved 'App Check token is invalid' error on Android devices with real reCAPTCHA Enterprise attestation • Added automatic token refresh & retry for smooth, reliable timed AI lyrics • Preserved release build security & App Check configuration.",
+  "latestVersionCode": 42,
+  "latestVersionName": "1.9.7",
+  "releaseNotes": "JH Music v1.9.7 — Real-Time Lyrics Sync & AI Lyrics Fix! • Locked Story Studio live preview and exported MP4 lyrics directly to actual song audio timing with exact millisecond clip trimming • Added Sync Lyrics Timing (-0.5s / +0.5s) and Test Sync controls for perfect alignment • Switched to a proper non-debuggable Release APK build so Firebase App Check & AI Lyrics work smoothly on Android devices.",
   "downloadUrl": "https://janiruhansaga.com"
 }

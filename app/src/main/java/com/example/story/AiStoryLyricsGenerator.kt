@@ -141,8 +141,11 @@ class AiStoryLyricsGenerator @Inject constructor() {
             }
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "App Check token error detected (${e.message}); forcing token refresh and retrying once")
-            val refreshed = forceRefreshAppCheckToken()
+            val (refreshed, refreshError) = forceRefreshAppCheckToken()
             if (!refreshed) {
+                if (!refreshError.isNullOrBlank()) {
+                    throw IllegalStateException("${e.message ?: "Firebase App Check token is invalid."} ($refreshError)", e)
+                }
                 throw e
             }
             currentCoroutineContext().ensureActive()
@@ -173,7 +176,7 @@ class AiStoryLyricsGenerator @Inject constructor() {
         }
     }
 
-    private suspend fun forceRefreshAppCheckToken(): Boolean {
+    private suspend fun forceRefreshAppCheckToken(): Pair<Boolean, String?> {
         return try {
             withTimeout(TOKEN_REFRESH_TIMEOUT_MS) {
                 suspendCancellableCoroutine { cont ->
@@ -181,13 +184,13 @@ class AiStoryLyricsGenerator @Inject constructor() {
                         .getAppCheckToken(true)
                         .addOnSuccessListener { result ->
                             if (cont.isActive) {
-                                cont.resume(result.token.isNotBlank())
+                                cont.resume((result.token.isNotBlank()) to null)
                             }
                         }
                         .addOnFailureListener { err ->
                             Log.w(TAG, "Forced App Check token refresh failed", err)
                             if (cont.isActive) {
-                                cont.resume(false)
+                                cont.resume(false to err.message?.take(120))
                             }
                         }
                 }
@@ -195,13 +198,13 @@ class AiStoryLyricsGenerator @Inject constructor() {
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) {
                 Log.w(TAG, "Forced App Check token refresh timed out")
-                false
+                false to "App Check timed out"
             } else {
                 throw e
             }
         } catch (e: Exception) {
             Log.w(TAG, "Forced App Check token refresh threw exception", e)
-            false
+            false to e.message?.take(120)
         }
     }
 

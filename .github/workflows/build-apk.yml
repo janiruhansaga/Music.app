@@ -115,8 +115,22 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-build-cache --stacktrace
+      - name: Prepare Release Keystore (same signing key for seamless in-place updates)
+        run: |
+          cp debug.keystore upload-release.jks
+          keytool -changealias \
+            -keystore upload-release.jks \
+            -storepass android \
+            -alias androiddebugkey \
+            -destalias upload \
+            -keypass android
+
+      - name: Build Production Release APK (non-debuggable for Firebase App Check reCAPTCHA)
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/upload-release.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
+        run: gradle :app:assembleRelease --no-build-cache --stacktrace
 
       - name: Prepare versioned APK
         id: version
@@ -124,8 +138,9 @@ jobs:
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
           APK_NAME="JH-Music-v${VERSION_NAME}.apk"
           LATEST_APK_NAME="JH-Music-latest.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
-          cp app/build/outputs/apk/debug/app-debug.apk "${LATEST_APK_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "${LATEST_APK_NAME}"
+          rm -f upload-release.jks
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "latest_apk_name=${LATEST_APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -133,7 +148,7 @@ jobs:
       - name: Upload JH Music APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JH-Music-debug-apk
+          name: JH-Music-release-apk
           path: ${{ steps.version.outputs.apk_name }}
           if-no-files-found: error
 

@@ -486,7 +486,16 @@ class StoryVideoExporter @Inject constructor(
             if (foundTrack >= 0) {
                 audioExtractor.selectTrack(foundTrack)
                 if (audioStartUs > 0L) {
-                    audioExtractor.seekTo(audioStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    // Seek to previous sync frame and advance up to exact audioStartUs so exported
+                    // MP4 audio never starts 2-5 seconds early/late relative to synced lyrics!
+                    audioExtractor.seekTo(audioStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    var skipped = 0
+                    while (skipped < 2_500) {
+                        val t = audioExtractor.sampleTime
+                        if (t < 0L || t >= audioStartUs - 20_000L) break
+                        if (!audioExtractor.advance()) break
+                        skipped++
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -608,7 +617,7 @@ class StoryVideoExporter @Inject constructor(
                                 if (bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0) {
                                     encodedData.position(bufferInfo.offset)
                                     encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                    val videoPtsUs = encodedVideoFrames * frameDurationUs
+                                    val videoPtsUs = (encodedVideoFrames * 1_000_000L) / VIDEO_FPS
                                     bufferInfo.presentationTimeUs = videoPtsUs
                                     encodedVideoFrames++
                                     muxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
@@ -776,7 +785,8 @@ class StoryVideoExporter @Inject constructor(
 
             extractor.selectTrack(audioTrackIdx)
             if (startUs > 0L) {
-                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                // Seek to previous sync frame so decoded PCM can be trimmed precisely at startUs
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
             val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return null
@@ -830,7 +840,7 @@ class StoryVideoExporter @Inject constructor(
                     break
                 }
 
-                // 1) Feed extractor -> decoder
+                // 1) Feed extractor -> decoder with real media PTS so we can trim precisely at startUs
                 if (!inputDone && pcmQueue.size < 8) {
                     val inIdx = decoder.dequeueInputBuffer(2_000L)
                     if (inIdx >= 0) {
@@ -842,24 +852,27 @@ class StoryVideoExporter @Inject constructor(
                             inputDone = true
                         } else {
                             if (firstInputPtsUs < 0L) firstInputPtsUs = pts
-                            val relPts = (pts - firstInputPtsUs).coerceAtLeast(0L)
-                            if (relPts > durationUs + 300_000L) {
+                            val targetEndUs = max(startUs, firstInputPtsUs) + durationUs + 300_000L
+                            if (pts > targetEndUs) {
                                 decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                decoder.queueInputBuffer(inIdx, 0, sampleSize, relPts, 0)
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
                                 extractor.advance()
                             }
                         }
                     }
                 }
 
-                // 2) Drain decoder PCM -> non-blocking pcmQueue
+                // 2) Drain decoder PCM -> non-blocking pcmQueue, discarding pre-startUs lead-in samples
                 if (!decoderDone && pcmQueue.size < 12) {
                     val outIdx = decoder.dequeueOutputBuffer(decInfo, 2_000L)
                     if (outIdx >= 0) {
                         val pcmBuf = decoder.getOutputBuffer(outIdx)
-                        if (pcmBuf != null && decInfo.size > 0) {
+                        val decodedPtsUs = decInfo.presentationTimeUs
+                        val inTargetSlice = startUs <= 0L ||
+                            (decodedPtsUs >= startUs - 15_000L && decodedPtsUs <= startUs + durationUs + 120_000L)
+                        if (pcmBuf != null && decInfo.size > 0 && inTargetSlice) {
                             pcmBuf.position(decInfo.offset)
                             pcmBuf.limit(decInfo.offset + decInfo.size)
                             val copy = ByteArray(decInfo.size)

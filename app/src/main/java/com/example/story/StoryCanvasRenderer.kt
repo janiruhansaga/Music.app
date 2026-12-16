@@ -983,6 +983,23 @@ object StoryCanvasRenderer {
         animation: StoryLyricAnimation,
         lines: List<StoryTimedLine>,
     ) {
+        if (lines.isEmpty()) return
+        if (elapsedMs < lines.first().offsetMs) {
+            // Line 0 hasn't started yet — show a subtle upcoming preview so lyrics never jump ahead of audio
+            drawCenteredMultilineText(
+                canvas,
+                session,
+                lines.first().text,
+                0f,
+                16f,
+                maxTextW,
+                21f,
+                Color.argb(120, 255, 255, 255),
+                session.normalSans,
+                dropAccentColor = Color.argb(90, 0, 0, 0),
+            )
+            return
+        }
         var activeIdx = 0
         for (i in lines.indices) {
             if (lines[i].offsetMs <= elapsedMs) activeIdx = i else break
@@ -990,7 +1007,7 @@ object StoryCanvasRenderer {
         val activeLine = lines[activeIdx]
         val lineStart = activeLine.offsetMs
         val lineEnd = (lines.getOrNull(activeIdx + 1)?.offsetMs ?: clipDurationMs)
-            .coerceAtLeast(lineStart + 1200L)
+            .coerceAtLeast(lineStart + 900L)
         val lineProgress = ((elapsedMs - lineStart).toFloat() / (lineEnd - lineStart).toFloat()).coerceIn(0f, 1f)
 
         when (animation) {

@@ -163,6 +163,7 @@ data class StoryStudioUiState(
     val showLyrics: Boolean = false,
     val lyricAnimation: StoryLyricAnimation = StoryLyricAnimation.KARAOKE_GLOW,
     val lyricLines: List<StoryTimedLine> = emptyList(),
+    val lyricSyncOffsetMs: Long = 0L,
     val rawSyncedLyricsAvailable: Boolean = false,
     val lyricsSourceLabel: String = "",
     val isLoadingLyrics: Boolean = false,

@@ -1546,6 +1546,9 @@ fun JHMusicRootScreen(
                 ) {
                     StoryStudioOverlay(
                         state = storyStudioState,
+                        currentTrackId = playbackState.currentTrack?.id,
+                        isAudioPlaying = playbackState.isPlaying,
+                        audioPositionMs = playbackState.positionMs,
                         onClose = storyViewModel::closeStudio,
                         onClipStartChange = storyViewModel::setClipStartMs,
                         onNudgeClipStart = storyViewModel::nudgeClipStartMs,
@@ -1573,6 +1576,8 @@ fun JHMusicRootScreen(
                         onGenerateAiLyrics = storyViewModel::generateAiLyrics,
                         onRestoreSongLyrics = storyViewModel::restoreSongSyncedLyrics,
                         onSaveManualLyrics = storyViewModel::applyManualCustomLyrics,
+                        onNudgeLyricSync = storyViewModel::nudgeLyricSyncOffset,
+                        onResetLyricSync = storyViewModel::resetLyricSyncOffset,
                         onToggleAudioPreview = storyViewModel::toggleAudioPreview,
                         onIsrcQueryChange = storyViewModel::onIsrcQueryChange,
                         onSearchIsrc = { storyViewModel.searchIsrcNow() },

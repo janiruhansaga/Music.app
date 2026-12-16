@@ -224,6 +224,7 @@ class StoryStudioViewModel @Inject constructor(
                     lines = lyricsState.lines,
                     clipStartMs = state.clipStartMs,
                     clipDurationMs = state.clipDurationMs,
+                    syncOffsetMs = state.lyricSyncOffsetMs,
                 )
                 _uiState.update {
                     it.copy(
@@ -272,23 +273,71 @@ class StoryStudioViewModel @Inject constructor(
     }
 
     fun setClipStartMs(startMs: Long) {
-        _uiState.update { current ->
-            val clamped = startMs.coerceIn(0L, current.maxClipStartMs)
+        val current = _uiState.value
+        val clamped = startMs.coerceIn(0L, current.maxClipStartMs)
+        _uiState.update { state ->
             val updatedLines = if (usingSyncedSource && cachedSyncedLines.isNotEmpty()) {
-                sliceSyncedLinesForWindow(cachedSyncedLines, clamped, current.clipDurationMs)
+                sliceSyncedLinesForWindow(
+                    lines = cachedSyncedLines,
+                    clipStartMs = clamped,
+                    clipDurationMs = state.clipDurationMs,
+                    syncOffsetMs = state.lyricSyncOffsetMs,
+                )
             } else {
-                current.lyricLines
+                state.lyricLines
             }
-            current.copy(
+            state.copy(
                 clipStartMs = clamped,
                 lyricLines = updatedLines,
                 lastExportedFilePath = null,
             )
         }
+        // Keep preview audio locked to the newly selected trim start position
+        if (_uiState.value.isPreviewPlayingAudio &&
+            playbackController.state.value.currentTrack?.id == current.track?.id
+        ) {
+            playbackController.seekTo(clamped)
+        }
     }
 
     fun nudgeClipStartMs(deltaMs: Long) {
         setClipStartMs(_uiState.value.clipStartMs + deltaMs)
+    }
+
+    fun nudgeLyricSyncOffset(deltaMs: Long) {
+        applyLyricSyncOffset((_uiState.value.lyricSyncOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L))
+    }
+
+    fun resetLyricSyncOffset() {
+        applyLyricSyncOffset(0L)
+    }
+
+    private fun applyLyricSyncOffset(newOffsetMs: Long) {
+        _uiState.update { current ->
+            val oldOffsetMs = current.lyricSyncOffsetMs
+            val diffMs = newOffsetMs - oldOffsetMs
+            val updatedLines = when {
+                usingSyncedSource && cachedSyncedLines.isNotEmpty() ->
+                    sliceSyncedLinesForWindow(
+                        lines = cachedSyncedLines,
+                        clipStartMs = current.clipStartMs,
+                        clipDurationMs = current.clipDurationMs,
+                        syncOffsetMs = newOffsetMs,
+                    )
+                current.lyricLines.isNotEmpty() && diffMs != 0L ->
+                    current.lyricLines.map { line ->
+                        line.copy(
+                            offsetMs = (line.offsetMs + diffMs).coerceIn(0L, (current.clipDurationMs - 600L).coerceAtLeast(0L)),
+                        )
+                    }.sortedBy { it.offsetMs }
+                else -> current.lyricLines
+            }
+            current.copy(
+                lyricSyncOffsetMs = newOffsetMs,
+                lyricLines = updatedLines,
+                lastExportedFilePath = null,
+            )
+        }
     }
 
     fun setClipDurationSec(durationSec: Int) {
@@ -299,7 +348,12 @@ class StoryStudioViewModel @Inject constructor(
             val clampedStart = current.clipStartMs.coerceIn(0L, maxStart)
             val updatedLines = when {
                 usingSyncedSource && cachedSyncedLines.isNotEmpty() ->
-                    sliceSyncedLinesForWindow(cachedSyncedLines, clampedStart, clipMs)
+                    sliceSyncedLinesForWindow(
+                        lines = cachedSyncedLines,
+                        clipStartMs = clampedStart,
+                        clipDurationMs = clipMs,
+                        syncOffsetMs = current.lyricSyncOffsetMs,
+                    )
                 current.lyricLines.isNotEmpty() ->
                     rescaleTimedLines(current.lyricLines, clipMs)
                 else -> current.lyricLines
@@ -507,9 +561,10 @@ class StoryStudioViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     lyricLines = sliceSyncedLinesForWindow(
-                        cachedSyncedLines,
-                        state.clipStartMs,
-                        state.clipDurationMs,
+                        lines = cachedSyncedLines,
+                        clipStartMs = state.clipStartMs,
+                        clipDurationMs = state.clipDurationMs,
+                        syncOffsetMs = state.lyricSyncOffsetMs,
                     ),
                     lyricsSourceLabel = "Synced Song Lyrics",
                     showLyrics = true,
@@ -601,34 +656,66 @@ class StoryStudioViewModel @Inject constructor(
 
         previewTimerJob?.cancel()
         val currentPlayingTrack = playbackController.state.value.currentTrack
-        if (currentPlayingTrack?.id == track.id) {
+        val needsTrackLoad = currentPlayingTrack?.id != track.id
+
+        if (!needsTrackLoad) {
             playbackController.seekTo(state.clipStartMs)
             if (!playbackController.state.value.isPlaying) {
                 playbackController.togglePlayPause()
             }
-            // Grab real player duration if we didn't have it yet
             val playerDur = playbackController.state.value.durationMs
             if (playerDur > 0L && state.resolvedDurationMs <= 0L) {
                 _uiState.update { it.copy(resolvedDurationMs = playerDur, isResolvingDuration = false) }
             }
         } else {
             playbackController.playTrack(track, listOf(track))
-            viewModelScope.launch {
-                delay(750L)
-                val playerDur = playbackController.state.value.durationMs
-                if (playerDur > 0L && _uiState.value.resolvedDurationMs <= 0L) {
-                    _uiState.update { it.copy(resolvedDurationMs = playerDur, isResolvingDuration = false) }
-                }
-                if (_uiState.value.isPreviewPlayingAudio && state.clipStartMs > 0L) {
-                    playbackController.seekTo(state.clipStartMs)
-                }
-            }
         }
 
         _uiState.update { it.copy(isPreviewPlayingAudio = true) }
+
+        // Keep audio playback cleanly locked inside [clipStartMs, clipStartMs + clipDurationMs]
+        // and auto-loop seamlessly so lyrics and song stay 1:1 synced during preview!
         previewTimerJob = viewModelScope.launch {
-            delay(state.clipDurationMs)
-            stopAudioPreview()
+            if (needsTrackLoad) {
+                // Wait up to 8s for Media3 to prepare the track before seeking to clipStartMs
+                var waitedMs = 0L
+                while (waitedMs < 8_000L && _uiState.value.isPreviewPlayingAudio) {
+                    val ps = playbackController.state.value
+                    if (ps.currentTrack?.id == track.id && (ps.isPlaying || ps.durationMs > 0L)) {
+                        if (ps.durationMs > 0L && _uiState.value.resolvedDurationMs <= 0L) {
+                            _uiState.update { it.copy(resolvedDurationMs = ps.durationMs, isResolvingDuration = false) }
+                        }
+                        val targetStart = _uiState.value.clipStartMs
+                        if (targetStart > 0L) {
+                            playbackController.seekTo(targetStart)
+                        }
+                        break
+                    }
+                    delay(120L)
+                    waitedMs += 120L
+                }
+            }
+
+            var lastLoopSeekAtMs = 0L
+            while (_uiState.value.isPreviewPlayingAudio) {
+                delay(80L)
+                val curState = _uiState.value
+                val ps = playbackController.state.value
+                if (ps.currentTrack?.id != track.id) {
+                    _uiState.update { it.copy(isPreviewPlayingAudio = false) }
+                    break
+                }
+                if (ps.durationMs > 0L && curState.resolvedDurationMs <= 0L) {
+                    _uiState.update { it.copy(resolvedDurationMs = ps.durationMs, isResolvingDuration = false) }
+                }
+                val clipStart = curState.clipStartMs
+                val clipEnd = clipStart + curState.clipDurationMs
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (ps.isPlaying && ps.positionMs >= clipEnd - 90L && (now - lastLoopSeekAtMs) > 900L) {
+                    playbackController.seekTo(clipStart)
+                    lastLoopSeekAtMs = now
+                }
+            }
         }
     }
 
@@ -840,21 +927,45 @@ class StoryStudioViewModel @Inject constructor(
         lines: List<LyricLine>,
         clipStartMs: Long,
         clipDurationMs: Long,
+        syncOffsetMs: Long = 0L,
     ): List<StoryTimedLine> {
         if (lines.isEmpty()) return emptyList()
         val clipEndMs = clipStartMs + clipDurationMs
-        val inWindow = lines.filter { it.timestampMs in clipStartMs..clipEndMs && it.text.isNotBlank() }
-        if (inWindow.isNotEmpty()) {
-            return inWindow.map { line ->
-                StoryTimedLine(
-                    offsetMs = (line.timestampMs - clipStartMs).coerceIn(0L, clipDurationMs - 800L),
-                    text = line.text.trim(),
-                )
+        val shifted = lines.mapNotNull { line ->
+            val text = line.text.trim()
+            if (text.isBlank()) null else (line.timestampMs + syncOffsetMs) to text
+        }
+        if (shifted.isEmpty()) return emptyList()
+
+        val result = mutableListOf<StoryTimedLine>()
+
+        // Include the currently-being-sung line that started just before clipStartMs so the
+        // beginning of the clip never goes blank or skips ahead to the next line!
+        val carryOverIdx = shifted.indexOfLast { it.first < clipStartMs }
+        val inWindow = shifted.filter { it.first in clipStartMs..(clipEndMs - 250L) }
+        if (carryOverIdx >= 0) {
+            val (carryTime, carryText) = shifted[carryOverIdx]
+            val firstInWindowTime = inWindow.firstOrNull()?.first ?: clipEndMs
+            if ((clipStartMs - carryTime) <= 9_000L && (firstInWindowTime - clipStartMs) >= 350L) {
+                result += StoryTimedLine(offsetMs = 0L, text = carryText)
             }
         }
-        val startIdx = lines.indexOfLast { it.timestampMs <= clipStartMs }.coerceAtLeast(0)
+
+        inWindow.forEach { (ts, text) ->
+            result += StoryTimedLine(
+                offsetMs = (ts - clipStartMs).coerceIn(0L, (clipDurationMs - 400L).coerceAtLeast(0L)),
+                text = text,
+            )
+        }
+
+        if (result.isNotEmpty()) {
+            return result.sortedBy { it.offsetMs }
+        }
+
+        // Fallback when the trimmed section is purely instrumental with zero lines inside window
+        val startIdx = carryOverIdx.coerceAtLeast(0)
         val count = if (clipDurationMs >= 25_000L) 8 else 5
-        val slice = lines.drop(startIdx).map { it.text.trim() }.filter { it.isNotBlank() }.take(count)
+        val slice = shifted.drop(startIdx).map { it.second }.take(count)
         return distributeList(slice, clipDurationMs)
     }
 
