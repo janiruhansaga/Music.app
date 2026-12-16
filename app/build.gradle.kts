@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.hidaramusic.vqmtxr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 40
-    versionName = "1.9.5"
+    versionCode = 41
+    versionName = "1.9.6"
 
     val builtInUpdateFeed = (System.getenv("UPDATE_FEED_URL")
       ?: "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json").replace("\"", "")

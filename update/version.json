@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 40,
-  "latestVersionName": "1.9.5",
-  "releaseNotes": "JH Music v1.9.5 — Fixed Smart Autoplay & Up Next songs! • New 3-tier Up Next discovery engine works reliably for YouTube Music, Sinhala/indie YouTube uploads & local tracks • Seamless end-of-track Autoplay that keeps similar songs playing non-stop • Upgraded Up Next Queue tab with dedicated UP NEXT list & 1-tap Refresh Similar Songs!",
+  "latestVersionCode": 41,
+  "latestVersionName": "1.9.6",
+  "releaseNotes": "JH Music v1.9.6 — Fixed AI Story Lyrics generation! • Resolved 'App Check token is invalid' error on Android devices with real reCAPTCHA Enterprise attestation • Added automatic token refresh & retry for smooth, reliable timed AI lyrics • Preserved release build security & App Check configuration.",
   "downloadUrl": "https://janiruhansaga.com"
 }

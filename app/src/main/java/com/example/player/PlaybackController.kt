@@ -60,6 +60,7 @@ data class PlaybackUiState(
     val playbackSpeed: Float = 1.0f,
     val autoplayEnabled: Boolean = true,
     val isLoadingAutoplay: Boolean = false,
+    val autoplayStatusMessage: String? = null,
     val sleepTimerRemainingMs: Long? = null,
     val sleepTimerEndOfTrack: Boolean = false,
     val errorMessage: String? = null,
@@ -98,6 +99,7 @@ class PlaybackController @Inject constructor(
     private var activeAutoplaySeedId: String? = null
     private var pendingAutoSkipAfterFetch: Boolean = false
     private var queueSessionToken: Long = 0L
+    private var autoplayRequestCounter: Long = 0L
     private var lastAutoRetriedTrackId: String? = null
     private var autoRetryCountForTrack: Int = 0
     private var autoplayJob: Job? = null
@@ -465,6 +467,7 @@ class PlaybackController @Inject constructor(
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         queueSessionToken++
+        autoplayRequestCounter++
         autoplayJob?.cancel()
         autoplayJob = null
         lastAutoplaySeedId = null
@@ -499,6 +502,7 @@ class PlaybackController @Inject constructor(
                         errorMessage = null,
                         isBuffering = true,
                         isLoadingAutoplay = false,
+                        autoplayStatusMessage = null,
                     )
                 }
                 controller.setMediaItems(items, safeIndex, 0L)
@@ -761,11 +765,13 @@ class PlaybackController @Inject constructor(
     ) {
         val currentState = _state.value
         if (!currentState.autoplayEnabled && !forceRefresh) return
-        val controller = mediaController?.takeIf { it.isConnected } ?: return
 
-        // Keep state queue aligned with live MediaController before computing remaining count
-        if (controller.mediaItemCount > 0 && currentState.queue.size != controller.mediaItemCount) {
-            syncStateFromController(controller)
+        val connectedController = mediaController?.takeIf { it.isConnected }
+        if (connectedController != null &&
+            connectedController.mediaItemCount > 0 &&
+            currentState.queue.size != connectedController.mediaItemCount
+        ) {
+            syncStateFromController(connectedController)
         }
 
         val liveState = _state.value
@@ -795,6 +801,7 @@ class PlaybackController @Inject constructor(
         if (!forceAutoSkip && !forceRefresh && seedTrack.id == lastAutoplaySeedId) return
 
         val sessionToken = queueSessionToken
+        val requestToken = ++autoplayRequestCounter
         activeAutoplaySeedId = seedTrack.id
         if (forceAutoSkip) {
             pendingAutoSkipAfterFetch = true
@@ -802,7 +809,7 @@ class PlaybackController @Inject constructor(
 
         autoplayJob?.cancel()
         autoplayJob = scope.launch {
-            _state.update { it.copy(isLoadingAutoplay = true) }
+            _state.update { it.copy(isLoadingAutoplay = true, autoplayStatusMessage = null) }
             try {
                 val referenceTracks = buildList {
                     addAll(_state.value.queue)
@@ -811,7 +818,7 @@ class PlaybackController @Inject constructor(
 
                 val collected = mutableListOf<Track>()
 
-                // 1) Primary wave: 3-tier Radio / YouTube Mix / Watch Next recommendations
+                // 1) Primary wave: 4-tier Radio / Android Music / YouTube Mix / Watch-Next / NewPipe related
                 if (!seedTrack.isLocal) {
                     val primaryRelated = runCatching {
                         youTubeMusicClient.getRelatedTracks(seedTrack.id)
@@ -887,6 +894,25 @@ class PlaybackController @Inject constructor(
                     )
                 }
 
+                // 6) Offline / Library fallback: if device is offline or all remote endpoints failed,
+                // keep music playing using saved Favorites & Play History from Room.
+                if (collected.isEmpty()) {
+                    val offlineCandidates = withContext(Dispatchers.IO) {
+                        buildList {
+                            runCatching { songDao.getFavoritesSnapshot().map { it.toDomain() } }
+                                .getOrDefault(emptyList())
+                                .let { addAll(it) }
+                            runCatching { historyDao.getRecentHistorySnapshot(30).map { it.song.toDomain() } }
+                                .getOrDefault(emptyList())
+                                .let { addAll(it) }
+                        }.distinctBy { it.id }
+                    }
+                    collected += SongDeduplicator.filterUniqueCandidates(
+                        candidates = offlineCandidates,
+                        existing = referenceTracks,
+                    )
+                }
+
                 // Abort if the user switched to a brand-new queue while network requests were in-flight
                 if (sessionToken != queueSessionToken) return@launch
 
@@ -909,9 +935,11 @@ class PlaybackController @Inject constructor(
                 }
 
                 if (freshTracks.isNotEmpty()) {
+                    val activeController = ensureConnected() ?: return@launch
+                    if (sessionToken != queueSessionToken) return@launch
+
                     // Mark seed as populated ONLY after tracks were actually found
                     lastAutoplaySeedId = seedTrack.id
-                    val activeController = mediaController?.takeIf { it.isConnected } ?: return@launch
                     // Trim old played items behind currentIndex so long Autoplay sessions never overflow Binder IPC
                     val liveCurrentIdx = activeController.currentMediaItemIndex
                     if (liveCurrentIdx > MAX_PLAYED_HISTORY_IN_QUEUE) {
@@ -919,8 +947,17 @@ class PlaybackController @Inject constructor(
                         runCatching { activeController.removeMediaItems(0, trimCount) }
                     }
                     val beforeCount = activeController.mediaItemCount
-                    activeController.addMediaItems(freshTracks.map { it.toMediaItem() })
+                    val mediaItemsToAdd = freshTracks.map { it.toMediaItem() }
+                    activeController.addMediaItems(mediaItemsToAdd)
                     syncStateFromController(activeController)
+
+                    // Belt-and-suspenders fallback if batch add did not grow the timeline
+                    if (activeController.mediaItemCount <= beforeCount) {
+                        mediaItemsToAdd.forEach { item ->
+                            runCatching { activeController.addMediaItem(item) }
+                        }
+                        syncStateFromController(activeController)
+                    }
 
                     val shouldAdvance = forceAutoSkip ||
                         pendingAutoSkipAfterFetch ||
@@ -931,13 +968,30 @@ class PlaybackController @Inject constructor(
                         activeController.prepare()
                         activeController.play()
                     }
+                    _state.update { it.copy(autoplayStatusMessage = null) }
+                } else if (forceRefresh || forceAutoSkip) {
+                    _state.update {
+                        it.copy(
+                            autoplayStatusMessage = "Couldn't load similar songs right now. Check your internet connection and tap Load Similar Songs.",
+                        )
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (requestToken == autoplayRequestCounter && (forceRefresh || forceAutoSkip)) {
+                    _state.update {
+                        it.copy(
+                            autoplayStatusMessage = "Couldn't load similar songs right now. Please try again.",
+                        )
+                    }
                 }
             } finally {
-                if (activeAutoplaySeedId == seedTrack.id) {
+                if (requestToken == autoplayRequestCounter) {
                     activeAutoplaySeedId = null
                     pendingAutoSkipAfterFetch = false
+                    _state.update { it.copy(isLoadingAutoplay = false) }
                 }
-                _state.update { it.copy(isLoadingAutoplay = false) }
             }
         }
     }
@@ -1006,10 +1060,15 @@ class PlaybackController @Inject constructor(
             .setExtras(extras)
             .build()
 
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(Uri.parse(playbackUri))
+            .build()
+
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(playbackUri)
             .setCustomCacheKey(if (isLocal) null else id)
+            .setRequestMetadata(requestMetadata)
             .setMediaMetadata(metadata)
             .build()
     }

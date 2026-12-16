@@ -13,21 +13,25 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlin.math.roundToLong
 
 private const val TAG = "AiStoryLyricsGen"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val TOKEN_REFRESH_TIMEOUT_MS = 12_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -122,7 +126,32 @@ class AiStoryLyricsGenerator @Inject constructor() {
             appendLine("- Never include timestamps or numbering inside the 'text' field.")
         }
 
-        val rawJson = try {
+        val rawJson = executeWithTokenRefreshAndFailover(prompt)
+        parseTimedLines(rawJson = rawJson, clipDurationSec = clipDurationSec)
+    }
+
+    private suspend fun executeWithTokenRefreshAndFailover(prompt: String): String {
+        return try {
+            runPrimaryOrFailover(prompt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isAppCheckTokenError(e)) {
+                throw e
+            }
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "App Check token error detected (${e.message}); forcing token refresh and retrying once")
+            val refreshed = forceRefreshAppCheckToken()
+            if (!refreshed) {
+                throw e
+            }
+            currentCoroutineContext().ensureActive()
+            runPrimaryOrFailover(prompt)
+        }
+    }
+
+    private suspend fun runPrimaryOrFailover(prompt: String): String {
+        return try {
             withTimeout(PRIMARY_TIMEOUT_MS) {
                 streamText(primaryModel, prompt)
             }
@@ -142,8 +171,38 @@ class AiStoryLyricsGenerator @Inject constructor() {
                 throw e
             }
         }
+    }
 
-        parseTimedLines(rawJson = rawJson, clipDurationSec = clipDurationSec)
+    private suspend fun forceRefreshAppCheckToken(): Boolean {
+        return try {
+            withTimeout(TOKEN_REFRESH_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    FirebaseAppCheck.getInstance()
+                        .getAppCheckToken(true)
+                        .addOnSuccessListener { result ->
+                            if (cont.isActive) {
+                                cont.resume(result.token.isNotBlank())
+                            }
+                        }
+                        .addOnFailureListener { err ->
+                            Log.w(TAG, "Forced App Check token refresh failed", err)
+                            if (cont.isActive) {
+                                cont.resume(false)
+                            }
+                        }
+                }
+            }
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                Log.w(TAG, "Forced App Check token refresh timed out")
+                false
+            } else {
+                throw e
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Forced App Check token refresh threw exception", e)
+            false
+        }
     }
 
     private suspend fun runFallback(prompt: String): String {
@@ -178,7 +237,8 @@ class AiStoryLyricsGenerator @Inject constructor() {
         rawJson: String,
         clipDurationSec: Int,
     ): List<StoryTimedLine> {
-        val root = JSONObject(rawJson)
+        val cleanedJson = sanitizeJsonPayload(rawJson)
+        val root = JSONObject(cleanedJson)
         val array = root.optJSONArray("lines")
             ?: throw IllegalStateException("AI response did not include lyric lines.")
         val maxOffsetMs = ((clipDurationSec * 1000L) - 1200L).coerceAtLeast(1500L)
@@ -199,6 +259,36 @@ class AiStoryLyricsGenerator @Inject constructor() {
             throw IllegalStateException("No lyric lines were generated. Please try again.")
         }
         return parsed.sortedBy { it.offsetMs }
+    }
+
+    private fun sanitizeJsonPayload(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start >= 0 && end > start) {
+            trimmed.substring(start, end + 1)
+        } else {
+            trimmed
+        }
+    }
+
+    private fun isAppCheckTokenError(e: Exception): Boolean {
+        val message = buildString {
+            var cur: Throwable? = e
+            while (cur != null) {
+                append(' ').append(cur.message.orEmpty())
+                cur = cur.cause
+            }
+        }.lowercase()
+        return "app check" in message ||
+            "token is invalid" in message ||
+            "invalid token" in message ||
+            "attestation" in message
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -26,6 +27,8 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.MainActivity
 import com.example.chat.ChatNotificationMonitor
+import com.example.domain.model.Track
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
@@ -134,7 +137,41 @@ class JHMusicPlaybackService : MediaSessionService() {
         bitmapExecutor = executor
         val safeBitmapLoader = SafeMediaBitmapLoader(applicationContext, executor)
 
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>,
+            ): ListenableFuture<MutableList<MediaItem>> {
+                val resolved = mediaItems.map { item ->
+                    if (item.localConfiguration != null) {
+                        item
+                    } else {
+                        val extras = item.mediaMetadata.extras
+                        val isLocal = extras?.getBoolean("jhmusic_is_local", false) ?: false
+                        val localUri = extras?.getString("jhmusic_local_uri")
+                        val uri = item.requestMetadata.mediaUri
+                            ?: when {
+                                isLocal && !localUri.isNullOrBlank() -> Uri.parse(localUri)
+                                item.mediaId.isNotBlank() -> Uri.parse("${Track.YT_SCHEME_PREFIX}${item.mediaId}")
+                                else -> null
+                            }
+                        if (uri != null) {
+                            item.buildUpon()
+                                .setUri(uri)
+                                .setCustomCacheKey(if (isLocal) null else item.mediaId.ifBlank { null })
+                                .build()
+                        } else {
+                            item
+                        }
+                    }
+                }.toMutableList()
+                return Futures.immediateFuture(resolved)
+            }
+        }
+
         mediaSession = MediaSession.Builder(this, player)
+            .setCallback(sessionCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .setBitmapLoader(safeBitmapLoader)
             .build()

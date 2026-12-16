@@ -15,6 +15,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -263,6 +266,25 @@ class YouTubeMusicClient @Inject constructor(
             Log.w(TAG, "YTM RDAMVM next failed for $videoId: ${it.message}")
         }
 
+        // Tier 1B: YouTube Music ANDROID_MUSIC mobile InnerTube client (works reliably on carrier CGNAT IPs)
+        if (merged.size < 6) {
+            runCatching {
+                val androidMusicBody = buildAndroidMusicContext().apply {
+                    put("videoId", videoId)
+                    put("playlistId", "RDAMVM$videoId")
+                    put("isAudioOnly", true)
+                    put("enablePersistentPlaylistPanel", true)
+                    put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+                }
+                val json = postYouTubeAndroidMusic("next", androidMusicBody)
+                parseUpNextTracks(json)
+                    .filter { it.id != videoId }
+                    .forEach { merged.putIfAbsent(it.id, it) }
+            }.onFailure {
+                Log.w(TAG, "ANDROID_MUSIC RDAMVM next failed for $videoId: ${it.message}")
+            }
+        }
+
         // Tier 2: YouTube Web Mix Radio (RD$videoId) — works on regular YouTube music uploads & Sinhala/indie MVs
         if (merged.size < 6) {
             runCatching {
@@ -291,6 +313,17 @@ class YouTubeMusicClient @Inject constructor(
                     .forEach { merged.putIfAbsent(it.id, it) }
             }.onFailure {
                 Log.w(TAG, "YouTube Web watch-next failed for $videoId: ${it.message}")
+            }
+        }
+
+        // Tier 4: NewPipe Extractor v0.27.1 relatedItems fallback (battle-tested on mobile carrier networks)
+        if (merged.size < 6) {
+            runCatching {
+                fetchRelatedViaNewPipe(videoId)
+                    .filter { it.id != videoId }
+                    .forEach { merged.putIfAbsent(it.id, it) }
+            }.onFailure {
+                Log.w(TAG, "NewPipe relatedItems failed for $videoId: ${it.message}")
             }
         }
 
@@ -442,10 +475,20 @@ class YouTubeMusicClient @Inject constructor(
         addPool(ytmVideos.drop(15), baseWeight = 10.0, decay = 0.5)
         addPool(webRelevance.drop(20), baseWeight = 9.0, decay = 0.5)
 
-        scoredById.values
+        val ranked = scoredById.values
             .sortedWith(compareByDescending<ScoredTrack> { it.score }.thenBy { it.order })
             .map { it.track }
             .take(45)
+
+        if (ranked.size >= 4) {
+            ranked
+        } else {
+            val fallback = runCatching { searchViaNewPipe(query) }.getOrDefault(emptyList())
+            val combined = LinkedHashMap<String, Track>()
+            ranked.forEach { combined.putIfAbsent(it.id, it) }
+            fallback.forEach { combined.putIfAbsent(it.id, it) }
+            combined.values.take(45).toList()
+        }
     }
 
     /**
@@ -650,6 +693,7 @@ class YouTubeMusicClient @Inject constructor(
             .header("User-Agent", WEB_REMIX_USER_AGENT)
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
+            .header("Cookie", YOUTUBE_CONSENT_COOKIE)
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_VERSION)
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -663,6 +707,25 @@ class YouTubeMusicClient @Inject constructor(
         }
     }
 
+    private fun postYouTubeAndroidMusic(endpoint: String, payload: JSONObject): JSONObject {
+        val request = Request.Builder()
+            .url("$BASE_URL/$endpoint?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", ANDROID_MUSIC_USER_AGENT)
+            .header("Cookie", YOUTUBE_CONSENT_COOKIE)
+            .header("X-YouTube-Client-Name", "21")
+            .header("X-YouTube-Client-Version", ANDROID_MUSIC_VERSION)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .build()
+
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Android Music $endpoint failed with HTTP ${response.code}")
+            }
+            return JSONObject(response.body?.string().orEmpty())
+        }
+    }
+
     private fun postYouTubeWeb(endpoint: String, payload: JSONObject): JSONObject {
         val request = Request.Builder()
             .url("$WEB_BASE_URL/$endpoint?prettyPrint=false")
@@ -670,6 +733,7 @@ class YouTubeMusicClient @Inject constructor(
             .header("User-Agent", WEB_REMIX_USER_AGENT)
             .header("Origin", "https://www.youtube.com")
             .header("Referer", "https://www.youtube.com/")
+            .header("Cookie", YOUTUBE_CONSENT_COOKIE)
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -681,6 +745,81 @@ class YouTubeMusicClient @Inject constructor(
             }
             return JSONObject(response.body?.string().orEmpty())
         }
+    }
+
+    private fun fetchRelatedViaNewPipe(videoId: String): List<Track> {
+        ensureNewPipeReady()
+        val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
+        extractor.fetchPage()
+        val relatedItems = extractor.relatedItems?.items.orEmpty()
+        return parseNewPipeStreamItems(relatedItems)
+    }
+
+    private fun searchViaNewPipe(query: String): List<Track> {
+        ensureNewPipeReady()
+        val extractor = ServiceList.YouTube.getSearchExtractor(query)
+        extractor.fetchPage()
+        val items = extractor.initialPage?.items.orEmpty()
+        return parseNewPipeStreamItems(items)
+    }
+
+    private fun parseNewPipeStreamItems(items: List<*>): List<Track> {
+        val tracks = LinkedHashMap<String, Track>()
+        for (item in items) {
+            val stream = item as? StreamInfoItem ?: continue
+            val videoId = extractVideoIdFromUrl(stream.url) ?: continue
+            val title = stream.name?.trim().orEmpty()
+            if (title.isBlank()) continue
+            val durationMs = if (stream.duration > 0L) stream.duration * 1000L else 0L
+            if (durationMs > 0L && durationMs !in 30_000L..900_000L) continue
+            val artist = stream.uploaderName?.trim().orEmpty().ifBlank { "YouTube" }
+            val bestThumb = stream.thumbnails
+                ?.maxByOrNull { it.width }
+                ?.url
+                ?.takeIf { it.isNotBlank() }
+                ?: highResThumbnailUrl(videoId)
+            tracks.putIfAbsent(
+                videoId,
+                Track(
+                    id = videoId,
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs,
+                    thumbnailUrl = upgradeThumbnailResolution(bestThumb),
+                ),
+            )
+        }
+        return tracks.values.toList()
+    }
+
+    private fun extractVideoIdFromUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val match = VIDEO_ID_URL_REGEX.find(url)
+        return match?.groupValues?.getOrNull(1)?.takeIf { it.length == 11 }
+    }
+
+    private fun ensureNewPipeReady() {
+        if (NewPipe.getDownloader() == null) {
+            runCatching { NewPipe.init(OkHttpNewPipeDownloader(okHttpClient)) }
+        }
+    }
+
+    private fun buildAndroidMusicContext(gl: String = deviceCountryCode()): JSONObject = JSONObject().apply {
+        put(
+            "context",
+            JSONObject().apply {
+                put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "ANDROID_MUSIC")
+                        put("clientVersion", ANDROID_MUSIC_VERSION)
+                        put("androidSdkVersion", 34)
+                        put("hl", "en")
+                        put("gl", gl)
+                    },
+                )
+            },
+        )
     }
 
     private fun buildWebClientContext(gl: String = deviceCountryCode()): JSONObject = JSONObject().apply {
@@ -1207,8 +1346,13 @@ class YouTubeMusicClient @Inject constructor(
         private const val WEB_BASE_URL = "https://www.youtube.com/youtubei/v1"
         private const val WEB_REMIX_VERSION = "1.20250501.01.00"
         private const val WEB_CLIENT_VERSION = "2.20250501.00.00"
+        private const val ANDROID_MUSIC_VERSION = "7.29.52"
+        private const val ANDROID_MUSIC_USER_AGENT =
+            "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; en_US; Pixel 8) gzip"
+        private const val YOUTUBE_CONSENT_COOKIE = "SOCS=CAI"
         private const val WEB_REMIX_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+        private val VIDEO_ID_URL_REGEX = Regex("""(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})""")
 
         // YouTube Music Explore & New Releases Browse IDs
         private const val BROWSE_HOME = "FEmusic_home"

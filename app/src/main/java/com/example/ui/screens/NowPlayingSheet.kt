@@ -364,6 +364,7 @@ fun NowPlayingSheet(
                         currentIndex = playbackState.currentIndex,
                         autoplayEnabled = playbackState.autoplayEnabled,
                         isLoadingAutoplay = playbackState.isLoadingAutoplay,
+                        autoplayStatusMessage = playbackState.autoplayStatusMessage,
                         accentColor = paletteColors.accent,
                         onToggleAutoplay = onToggleAutoplay,
                         onRefreshAutoplay = onRefreshAutoplay,
@@ -1391,6 +1392,7 @@ private fun UpNextQueueBody(
     currentIndex: Int,
     autoplayEnabled: Boolean,
     isLoadingAutoplay: Boolean,
+    autoplayStatusMessage: String?,
     accentColor: Color,
     onToggleAutoplay: (Boolean) -> Unit,
     onRefreshAutoplay: (Boolean) -> Unit,
@@ -1595,9 +1597,9 @@ private fun UpNextQueueBody(
                                 )
                             } else {
                                 Text(
-                                    text = stringResource(R.string.queue_no_up_next_yet),
+                                    text = autoplayStatusMessage ?: stringResource(R.string.queue_no_up_next_yet),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = Color.White.copy(alpha = 0.78f),
                                     textAlign = TextAlign.Center,
                                 )
                                 FilledTonalButton(

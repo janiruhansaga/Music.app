@@ -136,3 +136,14 @@
 -keep class androidx.biometric.** { *; }
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# ==============================================================================
+# Firebase App Check, reCAPTCHA Enterprise & Firebase AI Logic (Gemini)
+# ==============================================================================
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-dontwarn com.google.android.recaptcha.**
+-dontwarn com.google.firebase.appcheck.**
+-dontwarn com.google.firebase.ai.**
+
