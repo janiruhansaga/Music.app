@@ -652,11 +652,133 @@ class CloudLibraryRepository(
         )
     }
 
-    suspend fun updateAppPresence(active: Boolean): Result<Unit> {
+    // --- Multi-Device Linked Sessions (/users/{userId}/devices/{deviceId}, up to 2 devices) ---
+
+    fun observeLinkedDevices(userId: String): Flow<List<UserDeviceSession>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/devices"
+        emitAll(
+            db.collection("users").document(userId).collection("devices")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        UserDeviceSession::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                },
+        )
+    }
+
+    /**
+     * Registers or refreshes this device in `/users/{uid}/devices/{deviceId}` so up to
+     * [UserDeviceSession.MAX_LINKED_DEVICES] (2) devices stay logged in simultaneously on the same
+     * Google account. If more than 2 historical device records exist, prunes only the oldest excess
+     * record(s) without ever logging out the other active device.
+     */
+    suspend fun upsertDeviceSession(
+        deviceId: String,
+        deviceName: String,
+        osVersion: String,
+        active: Boolean,
+    ): Result<Unit> {
+        val safeDeviceId = sanitizeFirestoreDocId(deviceId).take(64)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$safeDeviceId"
+        return try {
+            val uid = requireUserId()
+            val devicesCol = db.collection("users").document(uid).collection("devices")
+            val docRef = devicesCol.document(safeDeviceId)
+            docPath = docRef.path
+
+            val safeDeviceName = deviceName.trim().ifBlank { "Android Device" }.take(80)
+            val safeOsVersion = osVersion.trim().ifBlank { "Android" }.take(30)
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "deviceName" to safeDeviceName,
+                        "osVersion" to safeOsVersion,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "deviceId" to safeDeviceId,
+                        "deviceName" to safeDeviceName,
+                        "osVersion" to safeOsVersion,
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+
+                // Keep up to MAX_LINKED_DEVICES (2) linked sessions: prune only oldest overflow entries
+                val allSnap = devicesCol.get().await()
+                val others = allSnap.documents
+                    .filter { it.id != safeDeviceId }
+                    .sortedByDescending { it.getTimestamp("updatedAt")?.toDate()?.time ?: 0L }
+                val allowedOthers = (UserDeviceSession.MAX_LINKED_DEVICES - 1).coerceAtLeast(1)
+                if (others.size > allowedOthers) {
+                    others.drop(allowedOthers).forEach { staleDoc ->
+                        runCatching { staleDoc.reference.delete().await() }
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeDeviceSession(deviceId: String): Result<Unit> {
+        val safeDeviceId = sanitizeFirestoreDocId(deviceId).take(64)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$safeDeviceId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+                .collection("devices").document(safeDeviceId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAppPresence(
+        active: Boolean,
+        otherDeviceActive: Boolean = false,
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
             return Result.failure(IllegalStateException("User must be signed in before updating app presence."))
         }
+        // When two devices share the same account and one goes to background or signs out,
+        // keep global app_presence active if the second device is still in foreground.
+        val effectiveActive = active || otherDeviceActive
         val docRef = db.collection("app_presence").document(uid)
         return try {
             val signedInUid = requireUserId()
@@ -666,7 +788,7 @@ class CloudLibraryRepository(
             if (existing.exists()) {
                 docRef.update(
                     mapOf(
-                        "active" to active,
+                        "active" to effectiveActive,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 ).await()
@@ -674,7 +796,7 @@ class CloudLibraryRepository(
                 docRef.set(
                     mapOf(
                         "userId" to uid,
-                        "active" to active,
+                        "active" to effectiveActive,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),

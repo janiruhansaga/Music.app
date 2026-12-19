@@ -191,6 +191,12 @@
     <string name="auth_continue_as_guest">Continue as Guest</string>
     <string name="settings_guest_mode_title">Guest Mode</string>
     <string name="settings_guest_mode_subtitle">Sign in with Google anytime to back up favorites &amp; playlists across devices — 100% free.</string>
+    <string name="settings_linked_devices_title">Linked Devices</string>
+    <string name="settings_linked_devices_hint">You can stay signed in with the same Google account on up to 2 devices at once.</string>
+    <string name="settings_this_device_badge">This device</string>
+    <string name="settings_device_active_now">Active now</string>
+    <string name="settings_device_linked_status">Signed in</string>
+    <string name="settings_remove_device_desc">Remove linked device</string>
 
     <!-- Commute Stop Alarm (Bus / Train Location Alert) -->
     <string name="commute_title">Stop Alarm</string>

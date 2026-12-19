@@ -305,6 +305,8 @@ class MainViewModel @Inject constructor(
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
     private var lastPromptedReleaseKey: String? = null
+    private var latestKnownCloudRelease: CloudAppRelease? = null
+    private var autoUpdateCheckJob: Job? = null
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -432,29 +434,88 @@ class MainViewModel @Inject constructor(
     }
 
     private fun checkUpdatesOnStartup() {
-        viewModelScope.launch {
+        scheduleConsolidatedAutoUpdateCheck(initialDelayMs = 1_800L, allowRetryOnError = true)
+    }
+
+    private fun scheduleConsolidatedAutoUpdateCheck(
+        initialDelayMs: Long,
+        allowRetryOnError: Boolean,
+    ) {
+        autoUpdateCheckJob?.cancel()
+        autoUpdateCheckJob = viewModelScope.launch {
             runCatching {
-                delay(1_600L)
+                if (initialDelayMs > 0L) delay(initialDelayMs)
                 val prefs = preferencesRepository.preferences.first()
                 val effectiveFeed = prefs.updateFeedUrl.ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
-                if (effectiveFeed.isNotBlank()) {
-                    var result = appUpdateChecker.checkForUpdate(effectiveFeed)
-                    if (result is UpdateCheckResult.Error) {
-                        delay(5_000L)
-                        result = appUpdateChecker.checkForUpdate(effectiveFeed)
+                if (effectiveFeed.isBlank() && latestKnownCloudRelease == null) return@launch
+
+                var result = appUpdateChecker.checkForUpdate(effectiveFeed, latestKnownCloudRelease)
+                if (allowRetryOnError && result is UpdateCheckResult.Error) {
+                    delay(5_000L)
+                    result = appUpdateChecker.checkForUpdate(effectiveFeed, latestKnownCloudRelease)
+                }
+
+                when (result) {
+                    is UpdateCheckResult.Available -> {
+                        applyResolvedUpdate(
+                            incoming = result.info,
+                            prefs = prefs,
+                            isManualCheck = false,
+                        )
                     }
-                    if (_updateState.value !is UpdateCheckResult.Available || result is UpdateCheckResult.Available) {
-                        _updateState.value = result
+                    is UpdateCheckResult.UpToDate -> {
+                        if (_updateState.value !is UpdateCheckResult.Available) {
+                            _updateState.value = result
+                        }
                     }
-                    if (result is UpdateCheckResult.Available) {
-                        val key = "${result.info.latestVersionCode}:${result.info.latestVersionName}"
-                        if (key != lastPromptedReleaseKey) {
-                            lastPromptedReleaseKey = key
-                            _showUpdateDialog.value = true
+                    else -> {
+                        if (_updateState.value !is UpdateCheckResult.Available) {
+                            _updateState.value = result
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun applyResolvedUpdate(
+        incoming: com.example.data.update.AppUpdateInfo,
+        prefs: UserPreferences,
+        isManualCheck: Boolean,
+    ) {
+        if (!incoming.isUpdateAvailable || incoming.downloadUrl.isBlank()) return
+
+        // Never overwrite a newer already-discovered release with an older one from another source
+        val existing = (_updateState.value as? UpdateCheckResult.Available)?.info
+        if (existing != null && appUpdateChecker.isHigherVersion(existing, incoming)) {
+            if (isManualCheck) {
+                _showUpdateDialog.value = true
+            }
+            return
+        }
+
+        _updateState.value = UpdateCheckResult.Available(incoming)
+
+        val releaseKey = "${incoming.latestVersionCode}:${incoming.latestVersionName.trim()}"
+        if (isManualCheck) {
+            lastPromptedReleaseKey = releaseKey
+            _showUpdateDialog.value = true
+            return
+        }
+
+        // Only auto-show the popup ONCE for the single newest release; never re-prompt
+        // for a version the user already dismissed or any older version.
+        val isNewerThanDismissed = prefs.lastDismissedUpdateVersionCode <= 0 && prefs.lastDismissedUpdateVersionName.isBlank() ||
+            appUpdateChecker.isNewerVersion(
+                candidateCode = incoming.latestVersionCode,
+                candidateName = incoming.latestVersionName,
+                baselineCode = prefs.lastDismissedUpdateVersionCode,
+                baselineName = prefs.lastDismissedUpdateVersionName,
+            )
+
+        if (isNewerThanDismissed && releaseKey != lastPromptedReleaseKey) {
+            lastPromptedReleaseKey = releaseKey
+            _showUpdateDialog.value = true
         }
     }
 
@@ -1126,39 +1187,66 @@ class MainViewModel @Inject constructor(
 
     // In-App Update Checker (Firestore Live Broadcast + GitHub/Website Feeds)
     fun onCloudReleaseReceived(cloudRelease: CloudAppRelease?) {
+        if (cloudRelease == null) return
+        val prev = latestKnownCloudRelease
+        latestKnownCloudRelease = cloudRelease
+        if (prev != null &&
+            prev.latestVersionCode == cloudRelease.latestVersionCode &&
+            prev.latestVersionName == cloudRelease.latestVersionName
+        ) {
+            return
+        }
+        // Coalesce with all update feeds instead of firing a separate popup for a potentially stale broadcast
         val info = appUpdateChecker.evaluateCloudRelease(cloudRelease) ?: return
         if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-            val releaseKey = "${info.latestVersionCode}:${info.latestVersionName}:${cloudRelease?.updatedAt?.seconds ?: 0L}"
-            viewModelScope.launch {
-                val directUrl = appUpdateChecker.resolveDirectDownloadUrl(info.downloadUrl)
-                val resolvedInfo = info.copy(downloadUrl = directUrl)
-                _updateState.value = UpdateCheckResult.Available(resolvedInfo)
-                if (releaseKey != lastPromptedReleaseKey) {
-                    lastPromptedReleaseKey = releaseKey
-                    _showUpdateDialog.value = true
-                }
-            }
+            scheduleConsolidatedAutoUpdateCheck(initialDelayMs = 400L, allowRetryOnError = false)
         }
     }
 
     fun checkForUpdatesNow(cloudRelease: CloudAppRelease? = null) {
+        if (cloudRelease != null) {
+            latestKnownCloudRelease = cloudRelease
+        }
+        autoUpdateCheckJob?.cancel()
         viewModelScope.launch {
-            val targetUrl = userPreferences.value.updateFeedUrl
+            val prefs = preferencesRepository.preferences.first()
+            val targetUrl = prefs.updateFeedUrl
                 .ifBlank { com.example.BuildConfig.UPDATE_FEED_URL }
             _updateState.value = UpdateCheckResult.Checking
-            val result = appUpdateChecker.checkForUpdate(targetUrl, cloudRelease)
-            _updateState.value = result
+            val result = appUpdateChecker.checkForUpdate(targetUrl, cloudRelease ?: latestKnownCloudRelease)
             when (result) {
-                is UpdateCheckResult.Available -> _showUpdateDialog.value = true
-                is UpdateCheckResult.UpToDate -> showMessage("JH Music v${result.currentVersionName} is up to date")
-                is UpdateCheckResult.Error -> showMessage(result.message)
-                else -> Unit
+                is UpdateCheckResult.Available -> {
+                    applyResolvedUpdate(
+                        incoming = result.info,
+                        prefs = prefs,
+                        isManualCheck = true,
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateState.value = result
+                    showMessage("JH Music v${result.currentVersionName} is up to date")
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.value = result
+                    showMessage(result.message)
+                }
+                else -> _updateState.value = result
             }
         }
     }
 
     fun dismissUpdateDialog() {
         _showUpdateDialog.value = false
+        val dismissedInfo = (_updateState.value as? UpdateCheckResult.Available)?.info ?: return
+        lastPromptedReleaseKey = "${dismissedInfo.latestVersionCode}:${dismissedInfo.latestVersionName.trim()}"
+        viewModelScope.launch {
+            runCatching {
+                preferencesRepository.setLastDismissedUpdate(
+                    versionCode = dismissedInfo.latestVersionCode,
+                    versionName = dismissedInfo.latestVersionName,
+                )
+            }
+        }
     }
 
     // Favorites & Offline Downloads
@@ -1519,6 +1607,9 @@ class MainViewModel @Inject constructor(
         _snackbarMessage.value = msg
     }
 
+    suspend fun getOrCreateDeviceSessionId(): String =
+        preferencesRepository.getOrCreateDeviceSessionId()
+
     // =========================================================================
     // Google Drive History & Library Auto-Backup + Reinstall Restore (WhatsApp-style)
     // =========================================================================
@@ -1566,14 +1657,15 @@ class MainViewModel @Inject constructor(
                 }
 
                 if (!config.hasCompletedInitialRestoreCheck) {
-                    val isLocalEmpty = repository.isLocalHistoryAndLibraryEmpty()
-                    if (isLocalEmpty && remote != null) {
+                    if (remote != null) {
+                        // Non-destructive merge restore on first sign-in (works for both fresh reinstalls
+                        // and linking a 2nd device even if songs were played in Guest Mode first).
                         _musicDriveBackupState.update {
                             it.copy(
                                 isBusy = true,
                                 isAutoRestoring = true,
                                 remoteBackup = remote,
-                                statusMessage = "Restoring your history & library from Google Cloud…",
+                                statusMessage = "Syncing your history & library from Google Cloud…",
                                 errorMessage = null,
                             )
                         }

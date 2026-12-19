@@ -5,7 +5,11 @@ import com.example.BuildConfig
 import com.example.data.cloud.CloudAppRelease
 import com.example.security.SecureEndpointVault
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -69,22 +73,61 @@ class AppUpdateChecker @Inject constructor(
         )
     }
 
+    fun isNewerVersion(
+        candidateCode: Int,
+        candidateName: String,
+        baselineCode: Int,
+        baselineName: String,
+    ): Boolean {
+        val semVerCmp = if (candidateName.isNotBlank() && baselineName.isNotBlank()) {
+            compareSemVer(candidateName, baselineName)
+        } else {
+            0
+        }
+        return when {
+            semVerCmp > 0 -> true
+            semVerCmp < 0 -> false
+            else -> candidateCode > baselineCode
+        }
+    }
+
+    fun isHigherVersion(candidate: AppUpdateInfo, baseline: AppUpdateInfo): Boolean {
+        return isNewerVersion(
+            candidateCode = candidate.latestVersionCode,
+            candidateName = candidate.latestVersionName,
+            baselineCode = baseline.latestVersionCode,
+            baselineName = baseline.latestVersionName,
+        )
+    }
+
+    fun pickHighestUpdate(candidates: List<AppUpdateInfo>): AppUpdateInfo? {
+        var best: AppUpdateInfo? = null
+        for (info in candidates) {
+            if (!info.isUpdateAvailable || info.downloadUrl.isBlank()) continue
+            val currentBest = best
+            if (currentBest == null || isHigherVersion(info, currentBest)) {
+                best = info
+            }
+        }
+        return best
+    }
+
     suspend fun checkForUpdate(
         feedInput: String = SecureEndpointVault.updateFeedUrl,
         cloudRelease: CloudAppRelease? = null,
     ): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             var anySourceSucceeded = false
+            val validUpdates = mutableListOf<AppUpdateInfo>()
 
-            // 1. Check live Firestore Cloud Broadcast first (works even when GitHub repo is private)
+            // 1. Evaluate live Firestore Cloud Broadcast as ONE candidate (do NOT return early,
+            // so a stale Firestore broadcast can never mask a newer update in update/version.json)
             val cloudInfo = evaluateCloudRelease(cloudRelease)
             if (cloudInfo != null) {
                 anySourceSucceeded = true
                 if (cloudInfo.isUpdateAvailable && cloudInfo.downloadUrl.isNotBlank()) {
                     val directUrl = resolveDirectDownloadUrlBlocking(cloudInfo.downloadUrl)
-                    return@withContext UpdateCheckResult.Available(
-                        cloudInfo.copy(downloadUrl = directUrl),
-                    )
+                    validUpdates += cloudInfo.copy(downloadUrl = directUrl)
                 }
             }
 
@@ -102,8 +145,18 @@ class AppUpdateChecker @Inject constructor(
             var sawHttp404 = false
             var lastErrorDetail: String? = null
 
-            for (source in candidates) {
-                val attempt = runCatching { fetchFromSource(source) }
+            // 2. Query all remote update feeds in parallel and pick strictly the SINGLE highest version
+            val results = coroutineScope {
+                candidates.map { source ->
+                    async {
+                        withTimeoutOrNull(8_000L) {
+                            runCatching { fetchFromSource(source) }
+                        } ?: Result.failure(SocketTimeoutException("Timed out checking $source"))
+                    }
+                }.awaitAll()
+            }
+
+            for (attempt in results) {
                 val info = attempt.getOrNull()
                 if (info == null) {
                     val err = attempt.exceptionOrNull()
@@ -126,8 +179,13 @@ class AppUpdateChecker @Inject constructor(
 
                 anySourceSucceeded = true
                 if (info.isUpdateAvailable && info.downloadUrl.isNotBlank()) {
-                    return@withContext UpdateCheckResult.Available(info)
+                    validUpdates += info
                 }
+            }
+
+            val newestUpdate = pickHighestUpdate(validUpdates)
+            if (newestUpdate != null) {
+                return@withContext UpdateCheckResult.Available(newestUpdate)
             }
 
             if (anySourceSucceeded) {
@@ -321,12 +379,10 @@ class AppUpdateChecker @Inject constructor(
         const val OFFICIAL_UPDATE_URL = "https://janiruhansaga.com"
         const val DEFAULT_APK_DOWNLOAD_URL = OFFICIAL_UPDATE_URL
         private val DEFAULT_FALLBACK_SOURCES = listOf(
-            "https://janiruhansaga.com/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
+            "https://janiruhansaga.com/version.json",
             "janiruhansaga/Music.app",
-            "https://raw.githubusercontent.com/janiruhansaga/Musuc/main/update/version.json",
-            "janiruhansaga/Musuc",
         )
     }
 }

@@ -231,3 +231,33 @@ data class CloudAppRelease(
         const val LATEST_RELEASE_DOC_ID = "latest_release"
     }
 }
+
+/**
+ * Owner-isolated linked device session stored at `/users/{userId}/devices/{deviceId}`.
+ * Supports up to [MAX_LINKED_DEVICES] (2) simultaneous devices signed into the same Google account.
+ */
+@Keep
+@IgnoreExtraProperties
+data class UserDeviceSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val osVersion: String = "",
+    val active: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun effectiveDeviceId(): String = deviceId.ifBlank { id }
+
+    fun isRecentlyActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!active) return false
+        val lastMs = updatedAt?.toDate()?.time ?: nowMs
+        return (nowMs - lastMs) <= AppPresence.ACTIVE_WINDOW_MS
+    }
+
+    companion object {
+        const val MAX_LINKED_DEVICES = 2
+    }
+}
+

@@ -23,6 +23,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
 private const val AUTH_TAG = "Auth"
@@ -115,7 +117,10 @@ fun attemptAutoSignIn(
                 onUnauthenticated()
                 return@launch
             }
-            val credential = credentialManager.getCredential(activity, request).credential
+            val response = withTimeoutOrNull(5_000L) {
+                credentialManager.getCredential(activity, request)
+            }
+            val credential = response?.credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
@@ -123,6 +128,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             onUnauthenticated()
         }
@@ -176,8 +183,17 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled(e.message)
-        } catch (e: NoCredentialException) {
-            Log.w(AUTH_TAG, "Primary Google Sign-In returned NoCredentialException; retrying with GetGoogleIdOption", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GetCredentialException) {
+            // On secondary devices or varying Play Services builds, GetSignInWithGoogleOption can fail
+            // with NoCredentialException, GetCredentialUnknownException, or provider errors.
+            // Retry once with a separate single-option GetGoogleIdOption(filterByAuthorizedAccounts = false).
+            Log.w(
+                AUTH_TAG,
+                "Primary Google Sign-In failed (${e.type}); retrying with GetGoogleIdOption(filterByAuthorizedAccounts = false)",
+                e,
+            )
             try {
                 val fallbackOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
@@ -191,13 +207,13 @@ fun onGoogleSignInClicked(
             } catch (cancelEx: GetCredentialCancellationException) {
                 Log.w(AUTH_TAG, "Google Sign-In fallback cancelled or dismissed: ${cancelEx.message}", cancelEx)
                 onAuthCancelled(cancelEx.message)
+            } catch (cancelEx: CancellationException) {
+                throw cancelEx
             } catch (fallbackEx: Exception) {
                 Log.e(AUTH_TAG, "Google Sign-In fallback failed", fallbackEx)
-                onAuthError(formatAuthError(context, fallbackEx))
+                val preferredError = if (e is NoCredentialException) fallbackEx else e
+                onAuthError(formatAuthError(context, preferredError))
             }
-        } catch (e: GetCredentialException) {
-            Log.e(AUTH_TAG, "Google Sign-In credential error (${e.type}): ${e.message}", e)
-            onAuthError(formatAuthError(context, e))
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
             onAuthError(formatAuthError(context, e))

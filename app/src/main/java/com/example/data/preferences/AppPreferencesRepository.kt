@@ -1,6 +1,7 @@
 package com.example.data.preferences
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -9,7 +10,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,6 +62,8 @@ data class UserPreferences(
     val snowfallIntervalSeconds: Int = 30,
     val snowfallScale: Float = 1.0f,
     val appWideScreenProtection: Boolean = false,
+    val lastDismissedUpdateVersionCode: Int = 0,
+    val lastDismissedUpdateVersionName: String = "",
 )
 
 @Singleton
@@ -91,6 +96,8 @@ class AppPreferencesRepository @Inject constructor(
             snowfallIntervalSeconds = (prefs[KEY_SNOWFALL_INTERVAL_SECONDS] ?: 30).coerceIn(10, 600),
             snowfallScale = (prefs[KEY_SNOWFALL_SCALE] ?: 1.0f).coerceIn(0.5f, 2.2f),
             appWideScreenProtection = prefs[KEY_APP_WIDE_SCREEN_PROTECTION] ?: false,
+            lastDismissedUpdateVersionCode = prefs[KEY_LAST_DISMISSED_UPDATE_CODE] ?: 0,
+            lastDismissedUpdateVersionName = prefs[KEY_LAST_DISMISSED_UPDATE_NAME] ?: "",
         )
     }
 
@@ -178,7 +185,61 @@ class AppPreferencesRepository @Inject constructor(
         context.jhMusicDataStore.edit { it[KEY_APP_WIDE_SCREEN_PROTECTION] = enabled }
     }
 
+    suspend fun setLastDismissedUpdate(versionCode: Int, versionName: String) {
+        context.jhMusicDataStore.edit { prefs ->
+            val prevCode = prefs[KEY_LAST_DISMISSED_UPDATE_CODE] ?: 0
+            if (versionCode >= prevCode) {
+                prefs[KEY_LAST_DISMISSED_UPDATE_CODE] = versionCode
+                prefs[KEY_LAST_DISMISSED_UPDATE_NAME] = versionName.trim()
+            }
+        }
+    }
+
+    /**
+     * Returns a stable, Firestore-rule-compliant identifier (`^[a-zA-Z0-9_\-]+$`, <= 64 chars)
+     * uniquely identifying this device installation for multi-device session sync.
+     */
+    suspend fun getOrCreateDeviceSessionId(): String {
+        val existing = context.jhMusicDataStore.data.first()[KEY_DEVICE_SESSION_ID]
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it.matches(DEVICE_ID_REGEX) }
+        if (existing != null) return existing
+
+        val generated = "dev_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        context.jhMusicDataStore.edit { prefs ->
+            val current = prefs[KEY_DEVICE_SESSION_ID]
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it.matches(DEVICE_ID_REGEX) }
+            if (current == null) {
+                prefs[KEY_DEVICE_SESSION_ID] = generated
+            }
+        }
+        return context.jhMusicDataStore.data.first()[KEY_DEVICE_SESSION_ID]
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it.matches(DEVICE_ID_REGEX) }
+            ?: generated
+    }
+
     companion object {
+        private val DEVICE_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,64}$")
+
+        fun currentDeviceDisplayName(): String {
+            val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+            val model = Build.MODEL.orEmpty().trim()
+            val combined = when {
+                model.isBlank() && manufacturer.isBlank() -> "Android Device"
+                manufacturer.isBlank() -> model
+                model.startsWith(manufacturer, ignoreCase = true) -> model
+                else -> "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+            }
+            return combined.trim().ifBlank { "Android Device" }.take(80)
+        }
+
+        fun currentDeviceOsVersion(): String {
+            val release = Build.VERSION.RELEASE.orEmpty().trim()
+            return if (release.isNotBlank()) "Android $release".take(30) else "Android"
+        }
+
         private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
         private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         private val KEY_EQ_ENABLED = booleanPreferencesKey("eq_enabled")
@@ -200,5 +261,8 @@ class AppPreferencesRepository @Inject constructor(
         private val KEY_SNOWFALL_INTERVAL_SECONDS = intPreferencesKey("snowfall_interval_seconds")
         private val KEY_SNOWFALL_SCALE = floatPreferencesKey("snowfall_scale")
         private val KEY_APP_WIDE_SCREEN_PROTECTION = booleanPreferencesKey("app_wide_screen_protection")
+        private val KEY_LAST_DISMISSED_UPDATE_CODE = intPreferencesKey("last_dismissed_update_version_code")
+        private val KEY_LAST_DISMISSED_UPDATE_NAME = stringPreferencesKey("last_dismissed_update_version_name")
+        private val KEY_DEVICE_SESSION_ID = stringPreferencesKey("device_session_id")
     }
 }

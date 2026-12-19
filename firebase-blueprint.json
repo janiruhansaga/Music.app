@@ -218,6 +218,52 @@
         "updatedAt"
       ]
     },
+    "UserDeviceSession": {
+      "title": "UserDeviceSession",
+      "description": "Owner-only active device session record enabling up to 2 simultaneous devices signed into the same JH Music Google account with coordinated sync and presence.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Stable per-device installation identifier matching document ID (1 to 64 chars)."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Human-readable device model name, e.g. Samsung SM-S918B (1 to 80 chars)."
+        },
+        "osVersion": {
+          "type": "string",
+          "description": "Device OS label, e.g. Android 14 (1 to 30 chars)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "True while this device is actively using JH Music in the foreground."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp() when the device linked."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp refreshed via FieldValue.serverTimestamp() on heartbeat/activity."
+        }
+      },
+      "required": [
+        "userId",
+        "deviceId",
+        "deviceName",
+        "osVersion",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "ChatUser": {
       "title": "ChatUser",
       "description": "Discoverable JH Music chat directory entry so users can find and add friends, customize nicknames/tags, and configure privacy.",
@@ -1094,6 +1140,12 @@
         "$ref": "#/entities/UserCloudBackup"
       },
       "description": "User's private cloud backup documents (music_history and chat_archive) for automatic backup and reinstall restore."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/UserDeviceSession"
+      },
+      "description": "Owner-only linked device sessions supporting up to 2 simultaneous devices on the same Google account."
     },
     "/chat_users/{userId}": {
       "schema": {

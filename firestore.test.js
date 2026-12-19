@@ -1829,4 +1829,112 @@ test("GroupJam: Host starts session, friends join by code/invite, build group so
   );
 });
 
+// --- 17. Multi-Device Sessions (/users/{userId}/devices/{deviceId}) ---
 
+test("UserDeviceSession: owner can link 2 devices simultaneously, list, update, and unlink; unauth and cross-user blocked", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 8000);
+
+  const device1 = {
+    userId: ALICE_UID,
+    deviceId: "dev_phone_primary_01",
+    deviceName: "Samsung Galaxy S24",
+    osVersion: "Android 14",
+    active: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const device2 = {
+    userId: ALICE_UID,
+    deviceId: "dev_tablet_second_02",
+    deviceName: "Xiaomi Pad 6",
+    osVersion: "Android 14",
+    active: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).set(device1)
+  );
+
+  // Alice links BOTH Device 1 and Device 2 simultaneously
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).set(device1)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device2.deviceId).set(device2)
+  );
+
+  // Owner can list all linked devices and get individual sessions
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device2.deviceId).get()
+  );
+
+  // Owner can partially update active status and heartbeat timestamp on Device 1
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Cross-user isolation: Bob cannot read, list, create, update, or delete Alice's devices
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).delete()
+  );
+
+  // Reject ghost fields, mismatched deviceId, immutable mutation, and future timestamps
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_ghost_03").set({
+      ...device1,
+      deviceId: "dev_ghost_03",
+      isAdmin: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_mismatch_03").set({
+      ...device1,
+      deviceId: "dev_other_id",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).update({
+      deviceId: "dev_hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device1.deviceId).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_future_04").set({
+      ...device1,
+      deviceId: "dev_future_04",
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Owner can cleanly unlink Device 2 on sign-out or from Settings
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device2.deviceId).delete()
+  );
+});

@@ -102,7 +102,9 @@ import com.example.data.cloud.AppPresence
 import com.example.data.cloud.CloudAppRelease
 import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.PublicPlaylist
+import com.example.data.cloud.UserDeviceSession
 import com.example.data.local.PlaylistWithSongs
+import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.update.UpdateCheckResult
 import com.example.domain.model.LyricsState
 import com.example.domain.model.Track
@@ -341,6 +343,25 @@ fun JHMusicRootScreen(
     } else {
         null
     }
+    val linkedDevices: List<UserDeviceSession> = if (cloudViewModel != null) {
+        cloudViewModel.linkedDevices.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+    var currentDeviceId by remember { mutableStateOf("") }
+    val currentDeviceName = remember { AppPreferencesRepository.currentDeviceDisplayName() }
+    val currentDeviceOs = remember { AppPreferencesRepository.currentDeviceOsVersion() }
+
+    LaunchedEffect(Unit) {
+        currentDeviceId = viewModel.getOrCreateDeviceSessionId()
+    }
+
+    LaunchedEffect(linkedDevices.size, chatViewModel) {
+        // When 2 devices are signed into the same account, keep private relay messages intact
+        // so both devices receive every message cleanly without premature deletion.
+        chatViewModel?.setMultiDeviceSyncActive(linkedDevices.size >= 2)
+    }
+
     val isPublishingCloudRelease = if (cloudViewModel != null) {
         cloudViewModel.isPublishingRelease.collectAsStateWithLifecycle().value
     } else {
@@ -355,22 +376,33 @@ fun JHMusicRootScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
 
-    // Real-time App Presence heartbeat + foreground/background Music Video power management
-    DisposableEffect(lifecycleOwner, currentUser?.uid, cloudViewModel) {
+    // Real-time Multi-Device Session & App Presence heartbeat + foreground/background power management
+    DisposableEffect(lifecycleOwner, currentUser?.uid, cloudViewModel, currentDeviceId) {
         val cvm = cloudViewModel
+        val devId = currentDeviceId.takeIf { it.isNotBlank() }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     if (currentUser != null) {
-                        cvm?.setAppPresenceActive(true)
+                        cvm?.setAppPresenceActive(
+                            active = true,
+                            deviceId = devId,
+                            deviceName = currentDeviceName,
+                            osVersion = currentDeviceOs,
+                        )
                     }
                     viewModel.maybeRunScheduledAutoBackup()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
                     if (currentUser != null) {
-                        cvm?.setAppPresenceActive(false)
+                        cvm?.setAppPresenceActive(
+                            active = false,
+                            deviceId = devId,
+                            deviceName = currentDeviceName,
+                            osVersion = currentDeviceOs,
+                        )
                     }
                 }
                 else -> Unit
@@ -380,7 +412,12 @@ fun JHMusicRootScreen(
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             isAppInForeground = true
             if (currentUser != null) {
-                cvm?.setAppPresenceActive(true)
+                cvm?.setAppPresenceActive(
+                    active = true,
+                    deviceId = devId,
+                    deviceName = currentDeviceName,
+                    osVersion = currentDeviceOs,
+                )
             }
         }
         onDispose {
@@ -388,12 +425,18 @@ fun JHMusicRootScreen(
         }
     }
 
-    LaunchedEffect(currentUser?.uid, cloudViewModel, isAppInForeground) {
+    LaunchedEffect(currentUser?.uid, cloudViewModel, isAppInForeground, currentDeviceId) {
         val cvm = cloudViewModel ?: return@LaunchedEffect
         if (currentUser == null || !isAppInForeground) return@LaunchedEffect
+        val devId = currentDeviceId.takeIf { it.isNotBlank() }
         while (true) {
             delay(AppPresence.HEARTBEAT_INTERVAL_MS)
-            cvm.setAppPresenceActive(true)
+            cvm.setAppPresenceActive(
+                active = true,
+                deviceId = devId,
+                deviceName = currentDeviceName,
+                osVersion = currentDeviceOs,
+            )
         }
     }
 
@@ -1063,12 +1106,22 @@ fun JHMusicRootScreen(
                                             onResetGuestPromptAfterSignOut()
                                             coroutineScope.launch {
                                                 groupJamViewModel?.leaveActiveJamBeforeSignOut()
-                                                cloudViewModel?.markAppPresenceInactiveBeforeSignOut()
+                                                cloudViewModel?.markAppPresenceInactiveBeforeSignOut(
+                                                    currentDeviceId = currentDeviceId.takeIf { it.isNotBlank() },
+                                                )
                                                 signOutGoogle(
                                                     credentialManager = credentialManager,
                                                     scope = coroutineScope,
                                                 )
                                             }
+                                        },
+                                        linkedDevices = linkedDevices,
+                                        currentDeviceId = currentDeviceId,
+                                        onRemoveLinkedDevice = { targetDeviceId ->
+                                            cloudViewModel?.removeLinkedDevice(
+                                                deviceId = targetDeviceId,
+                                                onComplete = viewModel::showUserMessage,
+                                            )
                                         },
                                         onToggleAutoplay = viewModel::setAutoplayEnabled,
                                         onToggleGlassUi = viewModel::setGlassUiEnabled,

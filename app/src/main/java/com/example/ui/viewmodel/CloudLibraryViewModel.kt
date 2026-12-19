@@ -9,6 +9,7 @@ import com.example.data.cloud.CloudLibraryRepository
 import com.example.data.cloud.CloudPlaylist
 import com.example.data.cloud.ListeningPresence
 import com.example.data.cloud.PublicPlaylist
+import com.example.data.cloud.UserDeviceSession
 import com.example.data.cloud.UserProfile
 import com.example.data.local.PlaylistWithSongs
 import com.example.domain.model.Track
@@ -163,6 +164,19 @@ class CloudLibraryViewModel(
                 initialValue = null,
             )
 
+    val linkedDevices: StateFlow<List<UserDeviceSession>> =
+        repository.observeLinkedDevices(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing linked devices", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList(),
+            )
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -284,15 +298,60 @@ class CloudLibraryViewModel(
         }
     }
 
-    fun setAppPresenceActive(active: Boolean) {
+    fun setAppPresenceActive(
+        active: Boolean,
+        deviceId: String? = null,
+        deviceName: String? = null,
+        osVersion: String? = null,
+    ) {
         viewModelScope.launch {
-            repository.updateAppPresence(active)
+            if (!deviceId.isNullOrBlank() && !deviceName.isNullOrBlank() && !osVersion.isNullOrBlank()) {
+                repository.upsertDeviceSession(
+                    deviceId = deviceId,
+                    deviceName = deviceName,
+                    osVersion = osVersion,
+                    active = active,
+                )
+            }
+            val otherActive = hasOtherActiveDevice(currentDeviceId = deviceId)
+            repository.updateAppPresence(
+                active = active,
+                otherDeviceActive = otherActive,
+            )
         }
     }
 
-    suspend fun markAppPresenceInactiveBeforeSignOut() {
+    fun removeLinkedDevice(
+        deviceId: String,
+        onComplete: (String) -> Unit = {},
+    ) {
+        if (deviceId.isBlank()) return
+        viewModelScope.launch {
+            repository.removeDeviceSession(deviceId).fold(
+                onSuccess = { onComplete("Device removed from linked list") },
+                onFailure = { onComplete("Unable to remove device right now") },
+            )
+        }
+    }
+
+    suspend fun markAppPresenceInactiveBeforeSignOut(currentDeviceId: String? = null) {
         withContext(NonCancellable) {
-            repository.updateAppPresence(active = false)
+            if (!currentDeviceId.isNullOrBlank()) {
+                repository.removeDeviceSession(currentDeviceId)
+            }
+            val otherActive = hasOtherActiveDevice(currentDeviceId = currentDeviceId)
+            repository.updateAppPresence(
+                active = false,
+                otherDeviceActive = otherActive,
+            )
+        }
+    }
+
+    private fun hasOtherActiveDevice(currentDeviceId: String?): Boolean {
+        val nowMs = System.currentTimeMillis()
+        return linkedDevices.value.any { session ->
+            val id = session.effectiveDeviceId()
+            id.isNotBlank() && id != currentDeviceId && session.isRecentlyActive(nowMs)
         }
     }
 

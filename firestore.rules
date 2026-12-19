@@ -81,6 +81,16 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidUserDeviceSession(data) {
+      return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
+             data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64 && isValidId(data.deviceId) &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 30 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- Secure Chat Validators ---
 
     function isDeveloperUser() {
@@ -389,6 +399,31 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive'];
+      }
+
+      // Subcollection: /users/{userId}/devices/{deviceId} (Multi-Device Session Registry — up to 2 linked devices)
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(deviceId) &&
+                         isValidUserDeviceSession(incoming()) &&
+                         incoming().deviceId == deviceId &&
+                         incoming().keys().hasAll(['userId', 'deviceId', 'deviceName', 'osVersion', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceId', 'deviceName', 'osVersion', 'active', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(deviceId) &&
+                         isValidUserDeviceSession(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deviceId == existing().deviceId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'osVersion', 'active', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deviceId);
       }
     }
 

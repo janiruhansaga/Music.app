@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -96,6 +98,7 @@ import com.example.commute.CommuteAlarmState
 import com.example.commute.formatCommuteDistance
 import com.example.data.backup.DriveBackupFrequency
 import com.example.data.cloud.CloudAppRelease
+import com.example.data.cloud.UserDeviceSession
 import com.example.data.preferences.AppColorPalette
 import com.example.data.preferences.AudioQuality
 import com.example.data.preferences.SnowfallMode
@@ -134,6 +137,9 @@ fun SettingsScreen(
     onSignInWithGoogle: () -> Unit,
     onBackupCloudNow: () -> Unit,
     onSignOut: () -> Unit,
+    linkedDevices: List<UserDeviceSession> = emptyList(),
+    currentDeviceId: String = "",
+    onRemoveLinkedDevice: (String) -> Unit = {},
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleGlassUi: (Boolean) -> Unit,
     onSelectColorPalette: (AppColorPalette) -> Unit = {},
@@ -367,6 +373,145 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(stringResource(R.string.settings_sign_out), maxLines = 1)
+                            }
+                        }
+
+                        // Linked Devices (up to 2 simultaneous devices on the same Google account)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val displayDevices = remember(linkedDevices, currentDeviceId) {
+                            linkedDevices
+                                .sortedWith(
+                                    compareByDescending<UserDeviceSession> { it.effectiveDeviceId() == currentDeviceId }
+                                        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
+                                )
+                                .take(UserDeviceSession.MAX_LINKED_DEVICES)
+                        }
+                        val connectedCount = displayDevices.size.coerceAtLeast(1)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_linked_devices_header"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_linked_devices_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "$connectedCount / ${UserDeviceSession.MAX_LINKED_DEVICES}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontFamily = MonoFontFamily,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_linked_devices_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (displayDevices.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                displayDevices.forEach { device ->
+                                    val deviceId = device.effectiveDeviceId()
+                                    val isCurrent = deviceId.isNotBlank() && deviceId == currentDeviceId
+                                    val isActiveNow = isCurrent || device.isRecentlyActive()
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("linked_device_item_$deviceId"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhoneAndroid,
+                                                contentDescription = null,
+                                                tint = if (isActiveNow) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = device.deviceName.ifBlank { "Android Device" },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                    )
+                                                    if (isCurrent) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                                        ) {
+                                                            Text(
+                                                                text = stringResource(R.string.settings_this_device_badge),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                val statusText = if (isActiveNow) {
+                                                    stringResource(R.string.settings_device_active_now)
+                                                } else {
+                                                    stringResource(R.string.settings_device_linked_status)
+                                                }
+                                                Text(
+                                                    text = listOfNotNull(
+                                                        device.osVersion.takeIf { it.isNotBlank() },
+                                                        statusText,
+                                                    ).joinToString(" • "),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isActiveNow) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            if (!isCurrent && deviceId.isNotBlank()) {
+                                                IconButton(
+                                                    onClick = { onRemoveLinkedDevice(deviceId) },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("remove_linked_device_$deviceId"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.RemoveCircleOutline,
+                                                        contentDescription = stringResource(R.string.settings_remove_device_desc),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1605,10 +1750,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Redesigned Winter Snowfall Home Screen Widget with smooth dual-layer falling snow animation, frosted glass playback controls, dynamic album-art aurora glow, frosted live lyrics bar, and faster direct APK update downloads!"
+                "JH Music v${BuildConfig.VERSION_NAME} — 2-Device Account Login & Smarter Updates! • Sign in with the same Google account on up to 2 devices at the same time • Manage linked devices in Settings • Safe cross-device sync for playlists, history, and private chats • Smart single-popup updates."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Redesigned Winter Snowfall Home Screen Widget & Direct APK Updates."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — 2-Device Account Login, Linked Devices Manager & Smarter Single-Popup Updates."
             },
         )
     }

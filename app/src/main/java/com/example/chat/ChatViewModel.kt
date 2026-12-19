@@ -86,6 +86,13 @@ class ChatViewModel(
     private val relayCleanupInFlight = HashSet<String>()
     private var sessionDrivePassphrase: String? = null
 
+    @Volatile
+    private var multiDeviceSyncActive: Boolean = false
+
+    fun setMultiDeviceSyncActive(active: Boolean) {
+        multiDeviceSyncActive = active
+    }
+
     private val _driveBackupState = MutableStateFlow(DriveBackupUiState())
     val driveBackupState: StateFlow<DriveBackupUiState> = _driveBackupState.asStateFlow()
 
@@ -955,7 +962,9 @@ class ChatViewModel(
             ?: _uiState.value.activeRoomFallback?.takeIf { it.id == roomId }
 
         val cfg = _driveBackupState.value.config
-        if (room != null && !room.community && !room.publicJoin && cfg.autoCleanRelayEnabled) {
+        // When 2 devices are logged into the same account, preserve private relay messages in
+        // Firestore so the second device can receive and archive them without losing messages.
+        if (room != null && !room.community && !room.publicJoin && cfg.autoCleanRelayEnabled && !multiDeviceSyncActive) {
             persisted.forEach { msg ->
                 if (!msg.oneTime && !msg.publicCommunity && msg.memberUids.contains(currentUserId)) {
                     val alreadyArchivedByMe = msg.archivedBy.contains(currentUserId)

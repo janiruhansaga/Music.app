@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 44,
-  "latestVersionName": "1.9.9",
-  "releaseNotes": "JH Music v1.9.9 — Autoplay & Up Next Similar Songs Fix! • Fixed Android crash that prevented Autoplay and Load Similar Songs from populating the Up Next queue • Parallelized YouTube Music radio & watch-next fetching for much faster similar-song loading • Seamless automatic playback transition when a song finishes and reliable manual refresh.",
+  "latestVersionCode": 45,
+  "latestVersionName": "2.0.0",
+  "releaseNotes": "JH Music v2.0.0 — 2-Device Account Login & Smarter Updates! • Sign in with the same Google account on up to 2 devices at the same time • Manage your linked devices directly in Settings without logging out the other device • Safe cross-device sync for playlists, history, and private chats • Smart single-popup updates: older versions now jump straight to the latest update without stacking popups.",
   "downloadUrl": "https://janiruhansaga.com"
 }
