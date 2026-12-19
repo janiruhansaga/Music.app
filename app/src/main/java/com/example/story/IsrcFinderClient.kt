@@ -63,7 +63,7 @@ class IsrcFinderClient @Inject constructor(
      */
     fun buildCleanSearchQuery(rawTitle: String, rawArtist: String = ""): String {
         val cleanTitle = rawTitle
-            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(Regex("""\[[^\]]*\]"""), " ")
             .replace(
                 Regex(
                     """\((?:[^)]*(?:official|video|audio|lyric|lyrics|hd|4k|mv|visualizer|full song|sinhala|music)[^)]*)\)""",

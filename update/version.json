@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 43,
-  "latestVersionName": "1.9.8",
-  "releaseNotes": "JH Music v1.9.8 — Firebase AI Lyrics & App Check Fix! • Re-provisioned Firebase AI Logic & App Check with verified SHA-256 attestation • Fixed 'Too many attempts' App Check lockout by removing startup token loops and switching to clean on-demand verification • Protected reCAPTCHA Enterprise WebView bridge rules in Release builds.",
+  "latestVersionCode": 44,
+  "latestVersionName": "1.9.9",
+  "releaseNotes": "JH Music v1.9.9 — Autoplay & Up Next Similar Songs Fix! • Fixed Android crash that prevented Autoplay and Load Similar Songs from populating the Up Next queue • Parallelized YouTube Music radio & watch-next fetching for much faster similar-song loading • Seamless automatic playback transition when a song finishes and reliable manual refresh.",
   "downloadUrl": "https://janiruhansaga.com"
 }

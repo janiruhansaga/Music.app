@@ -1409,7 +1409,7 @@ private fun UpNextQueueBody(
 
     // Automatically ensure Up Next songs are populated when the Queue tab is opened
     LaunchedEffect(autoplayEnabled, queue.size, safeCurrentIndex) {
-        if (autoplayEnabled && queue.isNotEmpty() && upNextCount < 2 && !isLoadingAutoplay) {
+        if (autoplayEnabled && queue.isNotEmpty() && upNextCount < 2 && !isLoadingAutoplay && autoplayStatusMessage == null) {
             onRefreshAutoplay(false)
         }
     }

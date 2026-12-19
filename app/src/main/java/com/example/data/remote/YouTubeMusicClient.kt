@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -249,85 +250,101 @@ class YouTubeMusicClient @Inject constructor(
         if (videoId.isBlank()) return@withContext emptyList()
         val merged = LinkedHashMap<String, Track>()
 
-        // Tier 1: YouTube Music Radio Automix (RDAMVM)
+        // Wave 1 (parallel, fast): YouTube Music WEB_REMIX + ANDROID_MUSIC Radio Automix (RDAMVM)
+        coroutineScope {
+            val webRemixDeferred = async {
+                withTimeoutOrNull(7_000L) {
+                    runCatching {
+                        val ytmBody = buildBaseContext().apply {
+                            put("videoId", videoId)
+                            put("playlistId", "RDAMVM$videoId")
+                            put("isAudioOnly", true)
+                            put("enablePersistentPlaylistPanel", true)
+                            put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+                        }
+                        val json = postYouTubeMusic("next", ytmBody)
+                        parseUpNextTracks(json).filter { it.id != videoId }
+                    }.onFailure {
+                        Log.w(TAG, "YTM RDAMVM next failed for $videoId: ${it.message}")
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val androidMusicDeferred = async {
+                withTimeoutOrNull(7_000L) {
+                    runCatching {
+                        val androidMusicBody = buildAndroidMusicContext().apply {
+                            put("videoId", videoId)
+                            put("playlistId", "RDAMVM$videoId")
+                            put("isAudioOnly", true)
+                            put("enablePersistentPlaylistPanel", true)
+                            put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+                        }
+                        val json = postYouTubeAndroidMusic("next", androidMusicBody)
+                        parseUpNextTracks(json).filter { it.id != videoId }
+                    }.onFailure {
+                        Log.w(TAG, "ANDROID_MUSIC RDAMVM next failed for $videoId: ${it.message}")
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+
+            webRemixDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            androidMusicDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+        }
+
+        // Wave 2 (parallel): YouTube Web Mix Radio (RD$videoId) + Watch-Next recommendations
+        // Works on regular YouTube music uploads & Sinhala/indie MVs that lack a YTM Automix
+        if (merged.size < 6) {
+            coroutineScope {
+                val webMixDeferred = async {
+                    withTimeoutOrNull(7_000L) {
+                        runCatching {
+                            val webMixBody = buildWebClientContext().apply {
+                                put("videoId", videoId)
+                                put("playlistId", "RD$videoId")
+                            }
+                            val json = postYouTubeWeb("next", webMixBody)
+                            parseUpNextTracks(json).filter { it.id != videoId }
+                        }.onFailure {
+                            Log.w(TAG, "YouTube Web RD mix next failed for $videoId: ${it.message}")
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                val watchNextDeferred = async {
+                    withTimeoutOrNull(7_000L) {
+                        runCatching {
+                            val watchNextBody = buildWebClientContext().apply {
+                                put("videoId", videoId)
+                            }
+                            val json = postYouTubeWeb("next", watchNextBody)
+                            parseUpNextTracks(json).filter { it.id != videoId }
+                        }.onFailure {
+                            Log.w(TAG, "YouTube Web watch-next failed for $videoId: ${it.message}")
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+
+                webMixDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+                watchNextDeferred.await().forEach { merged.putIfAbsent(it.id, it) }
+            }
+        }
+
+        // Wave 3: NewPipe Extractor v0.27.1 relatedItems fallback (battle-tested on mobile carrier networks)
+        if (merged.size < 6) {
+            withTimeoutOrNull(9_000L) {
+                runCatching {
+                    fetchRelatedViaNewPipe(videoId)
+                        .filter { it.id != videoId }
+                        .forEach { merged.putIfAbsent(it.id, it) }
+                }.onFailure {
+                    Log.w(TAG, "NewPipe relatedItems failed for $videoId: ${it.message}")
+                }
+            }
+        }
+
+        val candidates = merged.values.toList()
         runCatching {
-            val ytmBody = buildBaseContext().apply {
-                put("videoId", videoId)
-                put("playlistId", "RDAMVM$videoId")
-                put("isAudioOnly", true)
-                put("enablePersistentPlaylistPanel", true)
-                put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
-            }
-            val json = postYouTubeMusic("next", ytmBody)
-            parseUpNextTracks(json)
-                .filter { it.id != videoId }
-                .forEach { merged.putIfAbsent(it.id, it) }
-        }.onFailure {
-            Log.w(TAG, "YTM RDAMVM next failed for $videoId: ${it.message}")
-        }
-
-        // Tier 1B: YouTube Music ANDROID_MUSIC mobile InnerTube client (works reliably on carrier CGNAT IPs)
-        if (merged.size < 6) {
-            runCatching {
-                val androidMusicBody = buildAndroidMusicContext().apply {
-                    put("videoId", videoId)
-                    put("playlistId", "RDAMVM$videoId")
-                    put("isAudioOnly", true)
-                    put("enablePersistentPlaylistPanel", true)
-                    put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
-                }
-                val json = postYouTubeAndroidMusic("next", androidMusicBody)
-                parseUpNextTracks(json)
-                    .filter { it.id != videoId }
-                    .forEach { merged.putIfAbsent(it.id, it) }
-            }.onFailure {
-                Log.w(TAG, "ANDROID_MUSIC RDAMVM next failed for $videoId: ${it.message}")
-            }
-        }
-
-        // Tier 2: YouTube Web Mix Radio (RD$videoId) — works on regular YouTube music uploads & Sinhala/indie MVs
-        if (merged.size < 6) {
-            runCatching {
-                val webMixBody = buildWebClientContext().apply {
-                    put("videoId", videoId)
-                    put("playlistId", "RD$videoId")
-                }
-                val json = postYouTubeWeb("next", webMixBody)
-                parseUpNextTracks(json)
-                    .filter { it.id != videoId }
-                    .forEach { merged.putIfAbsent(it.id, it) }
-            }.onFailure {
-                Log.w(TAG, "YouTube Web RD mix next failed for $videoId: ${it.message}")
-            }
-        }
-
-        // Tier 3: Standard YouTube Web Watch-Next recommendations (always populated even without a Mix)
-        if (merged.size < 6) {
-            runCatching {
-                val watchNextBody = buildWebClientContext().apply {
-                    put("videoId", videoId)
-                }
-                val json = postYouTubeWeb("next", watchNextBody)
-                parseUpNextTracks(json)
-                    .filter { it.id != videoId }
-                    .forEach { merged.putIfAbsent(it.id, it) }
-            }.onFailure {
-                Log.w(TAG, "YouTube Web watch-next failed for $videoId: ${it.message}")
-            }
-        }
-
-        // Tier 4: NewPipe Extractor v0.27.1 relatedItems fallback (battle-tested on mobile carrier networks)
-        if (merged.size < 6) {
-            runCatching {
-                fetchRelatedViaNewPipe(videoId)
-                    .filter { it.id != videoId }
-                    .forEach { merged.putIfAbsent(it.id, it) }
-            }.onFailure {
-                Log.w(TAG, "NewPipe relatedItems failed for $videoId: ${it.message}")
-            }
-        }
-
-        SongDeduplicator.filterUniqueCandidates(merged.values.toList(), emptyList())
+            SongDeduplicator.filterUniqueCandidates(candidates, emptyList())
+        }.getOrDefault(candidates)
     }
 
     suspend fun getSearchSuggestions(input: String): List<String> = withContext(Dispatchers.IO) {

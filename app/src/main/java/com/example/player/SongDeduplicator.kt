@@ -14,7 +14,9 @@ import java.util.Locale
  */
 object SongDeduplicator {
 
-    private val BRACKET_CONTENT_REGEX = Regex("""(\([^)]*\)|\[[^\]]*]|\{[^}]*}|【[^】]*】|《[^》]*》)""")
+    // Escape both `]` and `}` explicitly because Android's ICU regex engine throws
+    // PatternSyntaxException on unescaped literal `}` / `]` (unlike OpenJDK's JVM regex engine).
+    private val BRACKET_CONTENT_REGEX = Regex("""(\([^)]*\)|\[[^\]]*\]|\{[^\}]*\}|【[^】]*】|《[^》]*》)""")
     private val SEGMENT_SPLIT_REGEX = Regex("""\s*(?:\||｜|—|–|//|•|~|:|\s+-\s+)\s*""")
     // Include \p{M} (Unicode combining marks) so Sinhala/Tamil/Devanagari vowel signs stay attached to letters.
     private val WORD_REGEX = Regex("""[\p{L}\p{M}\p{N}]+""")

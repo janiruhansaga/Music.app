@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -818,12 +819,14 @@ class PlaybackController @Inject constructor(
 
                 val collected = mutableListOf<Track>()
 
-                // 1) Primary wave: 4-tier Radio / Android Music / YouTube Mix / Watch-Next / NewPipe related
+                // 1) Primary wave: Parallel Radio / Android Music / YouTube Mix / Watch-Next / NewPipe related
                 if (!seedTrack.isLocal) {
-                    val primaryRelated = runCatching {
-                        youTubeMusicClient.getRelatedTracks(seedTrack.id)
-                    }.getOrDefault(emptyList())
-                    collected += SongDeduplicator.filterUniqueCandidates(
+                    val primaryRelated = withTimeoutOrNull(14_000L) {
+                        runCatching {
+                            youTubeMusicClient.getRelatedTracks(seedTrack.id)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    collected += safeFilterUnique(
                         candidates = primaryRelated,
                         existing = referenceTracks,
                     )
@@ -833,10 +836,12 @@ class PlaybackController @Inject constructor(
                 if (collected.size < 6 && collected.isNotEmpty()) {
                     val secondSeed = collected.firstOrNull { !it.isLocal }
                     if (secondSeed != null) {
-                        val secondHop = runCatching {
-                            youTubeMusicClient.getRelatedTracks(secondSeed.id)
-                        }.getOrDefault(emptyList())
-                        collected += SongDeduplicator.filterUniqueCandidates(
+                        val secondHop = withTimeoutOrNull(10_000L) {
+                            runCatching {
+                                youTubeMusicClient.getRelatedTracks(secondSeed.id)
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        collected += safeFilterUnique(
                             candidates = secondHop,
                             existing = referenceTracks + collected,
                         )
@@ -855,10 +860,12 @@ class PlaybackController @Inject constructor(
                         !cleanArtist.equals("Local Audio", ignoreCase = true) &&
                         !cleanArtist.equals("YouTube", ignoreCase = true)
                     if (isUsefulArtist) {
-                        val artistCandidates = runCatching {
-                            youTubeMusicClient.search("$cleanArtist songs", SearchFilter.ALL)
-                        }.getOrDefault(emptyList())
-                        collected += SongDeduplicator.filterUniqueCandidates(
+                        val artistCandidates = withTimeoutOrNull(9_000L) {
+                            runCatching {
+                                youTubeMusicClient.search("$cleanArtist songs", SearchFilter.ALL)
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        collected += safeFilterUnique(
                             candidates = artistCandidates,
                             existing = referenceTracks + collected,
                         )
@@ -868,15 +875,17 @@ class PlaybackController @Inject constructor(
                 // 4) Song-title keyword fallback (essential for local files & fan/indie channel uploads)
                 if (collected.size < 4) {
                     val cleanTitle = seedTrack.title
-                        .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+                        .replace(TITLE_BRACKET_CLEANUP_REGEX, " ")
                         .substringBefore("|")
-                        .replace(Regex("\\s+"), " ")
+                        .replace(WHITESPACE_REGEX, " ")
                         .trim()
                     if (cleanTitle.length >= 3) {
-                        val titleCandidates = runCatching {
-                            youTubeMusicClient.search("$cleanTitle song", SearchFilter.ALL)
-                        }.getOrDefault(emptyList())
-                        collected += SongDeduplicator.filterUniqueCandidates(
+                        val titleCandidates = withTimeoutOrNull(9_000L) {
+                            runCatching {
+                                youTubeMusicClient.search("$cleanTitle song", SearchFilter.ALL)
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        collected += safeFilterUnique(
                             candidates = titleCandidates,
                             existing = referenceTracks + collected,
                         )
@@ -885,10 +894,12 @@ class PlaybackController @Inject constructor(
 
                 // 5) Guaranteed popular fallback so Up Next never stays blank when online
                 if (collected.size < 3) {
-                    val trendingCandidates = runCatching {
-                        youTubeMusicClient.search("trending hit music songs", SearchFilter.ALL)
-                    }.getOrDefault(emptyList())
-                    collected += SongDeduplicator.filterUniqueCandidates(
+                    val trendingCandidates = withTimeoutOrNull(9_000L) {
+                        runCatching {
+                            youTubeMusicClient.search("trending hit music songs", SearchFilter.ALL)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    collected += safeFilterUnique(
                         candidates = trendingCandidates,
                         existing = referenceTracks + collected,
                     )
@@ -907,7 +918,7 @@ class PlaybackController @Inject constructor(
                                 .let { addAll(it) }
                         }.distinctBy { it.id }
                     }
-                    collected += SongDeduplicator.filterUniqueCandidates(
+                    collected += safeFilterUnique(
                         candidates = offlineCandidates,
                         existing = referenceTracks,
                     )
@@ -922,7 +933,7 @@ class PlaybackController @Inject constructor(
                     addAll(recentSessionTracks)
                 }.distinctBy { it.id }
 
-                val strictFresh = SongDeduplicator.filterUniqueCandidates(
+                val strictFresh = safeFilterUnique(
                     candidates = collected,
                     existing = finalReference,
                 ).take(10)
@@ -935,11 +946,19 @@ class PlaybackController @Inject constructor(
                 }
 
                 if (freshTracks.isNotEmpty()) {
-                    val activeController = ensureConnected() ?: return@launch
+                    val activeController = ensureConnected()
+                    if (activeController == null) {
+                        if (forceRefresh || forceAutoSkip) {
+                            _state.update {
+                                it.copy(
+                                    autoplayStatusMessage = "Player service is reconnecting. Tap Load Similar Songs again.",
+                                )
+                            }
+                        }
+                        return@launch
+                    }
                     if (sessionToken != queueSessionToken) return@launch
 
-                    // Mark seed as populated ONLY after tracks were actually found
-                    lastAutoplaySeedId = seedTrack.id
                     // Trim old played items behind currentIndex so long Autoplay sessions never overflow Binder IPC
                     val liveCurrentIdx = activeController.currentMediaItemIndex
                     if (liveCurrentIdx > MAX_PLAYED_HISTORY_IN_QUEUE) {
@@ -948,7 +967,7 @@ class PlaybackController @Inject constructor(
                     }
                     val beforeCount = activeController.mediaItemCount
                     val mediaItemsToAdd = freshTracks.map { it.toMediaItem() }
-                    activeController.addMediaItems(mediaItemsToAdd)
+                    runCatching { activeController.addMediaItems(mediaItemsToAdd) }
                     syncStateFromController(activeController)
 
                     // Belt-and-suspenders fallback if batch add did not grow the timeline
@@ -959,16 +978,27 @@ class PlaybackController @Inject constructor(
                         syncStateFromController(activeController)
                     }
 
-                    val shouldAdvance = forceAutoSkip ||
-                        pendingAutoSkipAfterFetch ||
-                        activeController.playbackState == Player.STATE_ENDED
-                    if (shouldAdvance && beforeCount < activeController.mediaItemCount) {
-                        pendingAutoSkipAfterFetch = false
-                        activeController.seekToDefaultPosition(beforeCount)
-                        activeController.prepare()
-                        activeController.play()
+                    val didAppend = activeController.mediaItemCount > beforeCount
+                    if (didAppend) {
+                        // Mark seed as populated ONLY after items were verified in the MediaController queue
+                        lastAutoplaySeedId = seedTrack.id
+                        val shouldAdvance = forceAutoSkip ||
+                            pendingAutoSkipAfterFetch ||
+                            activeController.playbackState == Player.STATE_ENDED
+                        if (shouldAdvance && beforeCount < activeController.mediaItemCount) {
+                            pendingAutoSkipAfterFetch = false
+                            activeController.seekToDefaultPosition(beforeCount)
+                            activeController.prepare()
+                            activeController.play()
+                        }
+                        _state.update { it.copy(autoplayStatusMessage = null) }
+                    } else if (forceRefresh || forceAutoSkip) {
+                        _state.update {
+                            it.copy(
+                                autoplayStatusMessage = "Couldn't add similar songs to the queue right now. Please tap Load Similar Songs again.",
+                            )
+                        }
                     }
-                    _state.update { it.copy(autoplayStatusMessage = null) }
                 } else if (forceRefresh || forceAutoSkip) {
                     _state.update {
                         it.copy(
@@ -993,6 +1023,19 @@ class PlaybackController @Inject constructor(
                     _state.update { it.copy(isLoadingAutoplay = false) }
                 }
             }
+        }
+    }
+
+    private fun safeFilterUnique(
+        candidates: List<Track>,
+        existing: Collection<Track>,
+    ): List<Track> {
+        if (candidates.isEmpty()) return emptyList()
+        return runCatching {
+            SongDeduplicator.filterUniqueCandidates(candidates = candidates, existing = existing)
+        }.getOrElse {
+            val existingIds = existing.mapTo(HashSet()) { it.id }
+            candidates.filter { it.id !in existingIds }.distinctBy { it.id }
         }
     }
 
@@ -1098,5 +1141,7 @@ class PlaybackController @Inject constructor(
         private const val MAX_SESSION_DEDUP_HISTORY = 60
         private const val MAX_ACTIVE_QUEUE_SIZE = 50
         private const val MAX_PLAYED_HISTORY_IN_QUEUE = 15
+        private val TITLE_BRACKET_CLEANUP_REGEX = Regex("""\([^)]*\)|\[[^\]]*\]""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
     }
 }

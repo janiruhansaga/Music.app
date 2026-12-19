@@ -11,8 +11,8 @@ import com.example.domain.model.LyricLine
  */
 object LrcParser {
 
-    private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val METADATA_TAG_REGEX = Regex("""^\[(ar|ti|al|by|offset|re|ve|length):.*]$""", RegexOption.IGNORE_CASE)
+    private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
+    private val METADATA_TAG_REGEX = Regex("""^\[(ar|ti|al|by|offset|re|ve|length):.*\]$""", RegexOption.IGNORE_CASE)
 
     fun parse(lrcContent: String): List<LyricLine> {
         if (lrcContent.isBlank()) return emptyList()
