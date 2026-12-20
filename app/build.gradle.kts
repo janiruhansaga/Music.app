@@ -30,12 +30,17 @@ android {
     val driveUploadEndpoint = (System.getenv("DRIVE_UPLOAD_ENDPOINT")
       ?: "https://www.googleapis.com/upload/drive/v3/files").replace("\"", "")
     val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "").replace("\"", "").trim()
+    val appCheckReleaseProvider = (System.getenv("APPCHECK_RELEASE_PROVIDER") ?: "recaptcha")
+      .replace("\"", "")
+      .trim()
+      .lowercase()
 
     buildConfigField("String", "UPDATE_FEED_URL", "\"$builtInUpdateFeed\"")
     buildConfigField("String", "LRCLIB_BASE_URL", "\"$lrclibBaseUrl\"")
     buildConfigField("String", "DRIVE_FILES_ENDPOINT", "\"$driveFilesEndpoint\"")
     buildConfigField("String", "DRIVE_UPLOAD_ENDPOINT", "\"$driveUploadEndpoint\"")
     buildConfigField("String", "RELEASE_SIGNING_CERT_SHA256", "\"$releaseCertSha256\"")
+    buildConfigField("String", "APPCHECK_RELEASE_PROVIDER", "\"$appCheckReleaseProvider\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -182,6 +187,7 @@ dependencies {
   // Firebase AI Logic (Gemini) & Firebase App Check for AI Auto-Generated Story Lyrics
   implementation(libs.firebase.ai)
   implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.playintegrity)
   implementation(libs.firebase.appcheck.debug)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.FirebaseAiErrorMapper
 import com.example.data.repository.MusicRepository
 import com.example.domain.model.LyricLine
 import com.example.domain.model.LyricsState
@@ -638,8 +639,7 @@ class StoryStudioViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isGeneratingAiLyrics = false,
-                        aiErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                            ?: "Could not generate AI lyrics. Please check your connection and try again.",
+                        aiErrorMessage = FirebaseAiErrorMapper.toUserMessage(e),
                     )
                 }
             }

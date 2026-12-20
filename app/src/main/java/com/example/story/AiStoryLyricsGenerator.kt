@@ -1,60 +1,31 @@
 package com.example.story
 
-import android.util.Log
+import com.example.ai.FirebaseAiErrorKind
+import com.example.ai.FirebaseAiErrorMapper
+import com.example.ai.FirebaseAiFailureException
+import com.example.ai.FirebaseAiGateway
 import com.example.domain.model.Track
-import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
-import com.google.firebase.appcheck.FirebaseAppCheck
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 import kotlin.math.roundToLong
 
-private const val TAG = "AiStoryLyricsGen"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val TOKEN_REFRESH_TIMEOUT_MS = 12_000L
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
-
 /**
- * Generates rhythmically timed Story & Status lyric captions via Firebase AI Logic (Gemini),
- * using `gemini-4-hydrogen` (`ThinkingLevel.LOW`) with automatic transient failover to
- * `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`) and structured JSON output.
+ * Generates rhythmically timed Story & Status lyric captions via the shared [FirebaseAiGateway]
+ * (Firebase AI Logic + Firebase App Check), using `gemini-4-hydrogen` (`ThinkingLevel.LOW`) with
+ * automatic transient failover to `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`) and
+ * structured JSON output.
  */
 @Singleton
-class AiStoryLyricsGenerator @Inject constructor() {
-
+class AiStoryLyricsGenerator @Inject constructor(
+    private val aiGateway: FirebaseAiGateway,
+) {
     private val lyricsResponseSchema: Schema by lazy {
         Schema.obj(
             properties = mapOf(
@@ -71,32 +42,22 @@ class AiStoryLyricsGenerator @Inject constructor() {
         )
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = lyricsResponseSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = content {
-                text(
-                    "You are a creative music story lyric timing assistant for short vertical Instagram Stories and WhatsApp Status videos. " +
-                        "Always output strictly valid JSON matching the schema with evenly spaced, rhythmic, emotionally fitting short lyric lines " +
-                        "(3 to 9 words each) that fit cleanly on a mobile vertical screen.",
-                )
-            },
-        )
-
-    private val primaryModel: GenerativeModel by lazy {
-        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    private val systemPrompt by lazy {
+        content {
+            text(
+                "You are a creative music story lyric timing assistant for short vertical Instagram Stories and WhatsApp Status videos. " +
+                    "Always output strictly valid JSON matching the schema with evenly spaced, rhythmic, emotionally fitting short lyric lines " +
+                    "(3 to 9 words each) that fit cleanly on a mobile vertical screen.",
+            )
+        }
     }
 
-    private val fallbackModel: GenerativeModel by lazy {
-        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    private val modelPair: Pair<GenerativeModel, GenerativeModel> by lazy {
+        aiGateway.createJsonModelPair(
+            responseSchema = lyricsResponseSchema,
+            systemInstruction = systemPrompt,
+            maxOutputTokens = 4096,
+        )
     }
 
     suspend fun generateTimedStoryLyrics(
@@ -126,117 +87,38 @@ class AiStoryLyricsGenerator @Inject constructor() {
             appendLine("- Never include timestamps or numbering inside the 'text' field.")
         }
 
-        val rawJson = executeWithAppCheckAndFailover(prompt)
-        parseTimedLines(rawJson = rawJson, clipDurationSec = clipDurationSec)
-    }
-
-    private suspend fun executeWithAppCheckAndFailover(prompt: String): String {
-        // Fetch or reuse a cached App Check token once on demand before calling Gemini.
-        // Never call getAppCheckToken(true) immediately after a failure, as Firebase App Check's
-        // RetryManager rejects rapid follow-up attempts with "Too many attempts."
-        ensureAppCheckTokenReady()
-        return runPrimaryOrFailover(prompt)
-    }
-
-    private suspend fun ensureAppCheckTokenReady() {
+        val (primaryModel, fallbackModel) = modelPair
+        val rawJson = aiGateway.generateTextWithFailover(
+            primaryModel = primaryModel,
+            fallbackModel = fallbackModel,
+            prompt = prompt,
+        )
         try {
-            val token = withTimeout(TOKEN_REFRESH_TIMEOUT_MS) {
-                suspendCancellableCoroutine<String> { cont ->
-                    FirebaseAppCheck.getInstance()
-                        .getAppCheckToken(false)
-                        .addOnSuccessListener { result ->
-                            if (cont.isActive) {
-                                cont.resume(result.token)
-                            }
-                        }
-                        .addOnFailureListener { err ->
-                            Log.e(TAG, "App Check token request failed", err)
-                            if (cont.isActive) {
-                                cont.resumeWith(Result.failure(err))
-                            }
-                        }
-                }
-            }
-            if (token.isBlank()) {
-                throw IllegalStateException("Firebase App Check returned an empty token.")
-            }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "App Check token request timed out", e)
-            throw IllegalStateException("App verification timed out. Please check your internet connection and try again.", e)
-        } catch (e: CancellationException) {
+            parseTimedLines(rawJson = rawJson, clipDurationSec = clipDurationSec)
+        } catch (e: JSONException) {
+            throw FirebaseAiFailureException(
+                kind = FirebaseAiErrorKind.UNKNOWN,
+                userMessage = "Received an unexpected AI lyrics format. Please try again.",
+                cause = e,
+            )
+        } catch (e: FirebaseAiFailureException) {
             throw e
         } catch (e: Exception) {
-            val rawMsg = e.localizedMessage?.trim().orEmpty()
-            val readable = if (rawMsg.contains("too many attempts", ignoreCase = true)) {
-                "Firebase App Check is temporarily cooling down (Too many attempts). Please wait a moment and try again."
-            } else if (rawMsg.isNotBlank()) {
-                "App Check verification failed: $rawMsg"
-            } else {
-                "Firebase App Check verification failed. Please check your internet connection and try again."
-            }
-            throw IllegalStateException(readable, e)
+            throw FirebaseAiErrorMapper.toFailureException(e)
         }
     }
 
-    private suspend fun runPrimaryOrFailover(prompt: String): String {
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                streamText(primaryModel, prompt)
-            }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out, failing over to gemini-3.5-flash-lite", e)
-            runFallback(prompt)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (isTransientAiFailure(e)) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Primary model transient error (${e.message}), failing over to gemini-3.5-flash-lite", e)
-                runFallback(prompt)
-            } else {
-                Log.e(TAG, "Primary AI lyrics generation failed", e)
-                throw e
-            }
-        }
-    }
-
-    private suspend fun runFallback(prompt: String): String {
-        return try {
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                streamText(fallbackModel, prompt)
-            }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Fallback AI lyrics request timed out", e)
-            throw IllegalStateException("AI lyrics generation timed out. Please try again.")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Fallback AI lyrics generation failed", e)
-            throw e
-        }
-    }
-
-    private suspend fun streamText(model: GenerativeModel, prompt: String): String {
-        val builder = StringBuilder()
-        model.generateContentStream(prompt).collect { chunk ->
-            chunk.text?.let { builder.append(it) }
-        }
-        val result = builder.toString().trim()
-        if (result.isEmpty()) {
-            throw IllegalStateException("AI returned an empty response. Please try again.")
-        }
-        return result
-    }
-
-    private fun parseTimedLines(
+    internal fun parseTimedLines(
         rawJson: String,
         clipDurationSec: Int,
     ): List<StoryTimedLine> {
         val cleanedJson = sanitizeJsonPayload(rawJson)
         val root = JSONObject(cleanedJson)
         val array = root.optJSONArray("lines")
-            ?: throw IllegalStateException("AI response did not include lyric lines.")
+            ?: throw FirebaseAiFailureException(
+                kind = FirebaseAiErrorKind.UNKNOWN,
+                userMessage = "AI response did not include lyric lines. Please try again.",
+            )
         val maxOffsetMs = ((clipDurationSec * 1000L) - 1200L).coerceAtLeast(1500L)
         val parsed = mutableListOf<StoryTimedLine>()
         for (i in 0 until array.length()) {
@@ -252,7 +134,10 @@ class AiStoryLyricsGenerator @Inject constructor() {
             parsed += StoryTimedLine(offsetMs = offsetMs, text = text)
         }
         if (parsed.isEmpty()) {
-            throw IllegalStateException("No lyric lines were generated. Please try again.")
+            throw FirebaseAiFailureException(
+                kind = FirebaseAiErrorKind.UNKNOWN,
+                userMessage = "No lyric lines were generated. Please try again.",
+            )
         }
         return parsed.sortedBy { it.offsetMs }
     }
@@ -271,20 +156,5 @@ class AiStoryLyricsGenerator @Inject constructor() {
         } else {
             trimmed
         }
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
     }
 }
