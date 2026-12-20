@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,8 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,7 +69,6 @@ import androidx.fragment.app.FragmentActivity
 import com.example.chat.ChatLockConfig
 import com.example.chat.ChatLockManager
 import com.example.security.SecureScreenEffect
-import com.example.ui.components.AdaptiveGlassCard
 
 internal fun Context.findFragmentActivity(): FragmentActivity? {
     var current: Context? = this
@@ -87,16 +88,19 @@ fun GuestChatSignInPrompt(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(WaInfoBg)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        AdaptiveGlassCard(
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = WaInfoSection,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp),
-            cornerRadius = 28.dp,
-            strongGlass = true,
+                .widthIn(max = 460.dp)
+                .border(1.dp, WaInfoDivider, RoundedCornerShape(24.dp)),
         ) {
             Column(
                 modifier = Modifier
@@ -108,17 +112,14 @@ fun GuestChatSignInPrompt(
                     modifier = Modifier
                         .size(72.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF10B981), Color(0xFF0EA5E9)),
-                            ),
-                        ),
+                        .background(WaInfoAdminPillBg)
+                        .border(1.5.dp, WaInfoGreen.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Secure Chat",
-                        tint = Color.White,
+                        contentDescription = "JH Chat",
+                        tint = WaInfoGreen,
                         modifier = Modifier.size(34.dp),
                     )
                 }
@@ -126,18 +127,19 @@ fun GuestChatSignInPrompt(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "JH Music Secure Chat",
+                    text = "Welcome to JH Chat",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    color = WaInfoTextPrimary,
                     textAlign = TextAlign.Center,
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Sign in with Google to add friends by email, chat privately with Password & Biometric lock, send View-Once screenshot-blocked photos, voice messages, and create groups.",
+                    text = "Sign in with Google to chat with friends, send emojis, GIFs, voice notes, View-Once photos, join communities, and back up your chats.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = WaInfoTextMuted,
                     textAlign = TextAlign.Center,
                 )
 
@@ -146,32 +148,36 @@ fun GuestChatSignInPrompt(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = WaInfoDanger,
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 Button(
                     onClick = onSignInWithGoogle,
                     enabled = !isSigningIn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WaInfoGreen,
+                        contentColor = WaInfoBg,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(50.dp)
                         .testTag("chat_google_sign_in_button"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(25.dp),
                 ) {
                     if (isSigningIn) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            color = WaInfoBg,
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Signing in…")
+                        Text("Signing in…", fontWeight = FontWeight.Bold)
                     } else {
-                        Text("Continue with Google", fontWeight = FontWeight.SemiBold)
+                        Text("Continue with Google", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -201,7 +207,6 @@ fun ChatLockScreen(
     var enableBiometricChoice by rememberSaveable { mutableStateOf(biometricAvailable) }
     var autoPromptedBiometric by remember { mutableStateOf(false) }
 
-    // Automatically trigger Biometric prompt once if enabled
     LaunchedEffect(lockConfig.hasPasscode, lockConfig.biometricEnabled, biometricAvailable) {
         if (lockConfig.hasPasscode && lockConfig.biometricEnabled && biometricAvailable && !autoPromptedBiometric) {
             autoPromptedBiometric = true
@@ -218,17 +223,20 @@ fun ChatLockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(WaInfoBg)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        AdaptiveGlassCard(
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = WaInfoSection,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp),
-            cornerRadius = 28.dp,
-            strongGlass = true,
+                .widthIn(max = 460.dp)
+                .border(1.dp, WaInfoDivider, RoundedCornerShape(24.dp)),
         ) {
             Column(
                 modifier = Modifier
@@ -240,18 +248,14 @@ fun ChatLockScreen(
                     modifier = Modifier
                         .size(72.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF10B981), Color(0xFF059669)),
-                            ),
-                        )
-                        .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        .background(WaInfoAdminPillBg)
+                        .border(1.5.dp, WaInfoGreen.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (lockConfig.hasPasscode) Icons.Rounded.Lock else Icons.Rounded.Security,
-                        contentDescription = "Chat Vault Lock",
-                        tint = Color.White,
+                        contentDescription = "Chat Lock",
+                        tint = WaInfoGreen,
                         modifier = Modifier.size(34.dp),
                     )
                 }
@@ -259,9 +263,10 @@ fun ChatLockScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = if (lockConfig.hasPasscode) "Secure Chat Locked" else "Protect Your Chat Vault",
+                    text = if (lockConfig.hasPasscode) "JH Chat Locked" else "Set Up Chat Lock",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    color = WaInfoTextPrimary,
                     textAlign = TextAlign.Center,
                 )
 
@@ -269,12 +274,12 @@ fun ChatLockScreen(
 
                 Text(
                     text = if (lockConfig.hasPasscode) {
-                        "Enter your Chat Password or use Fingerprint / Face Unlock to view messages."
+                        "Enter your Chat Password or use Fingerprint / Face Unlock to open your chats."
                     } else {
-                        "Set a private Password or PIN to lock your chats, voice notes, and view-once photos."
+                        "Create a private Password or PIN to protect your chats, voice notes, and view-once photos."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = WaInfoTextMuted,
                     textAlign = TextAlign.Center,
                 )
 
@@ -307,13 +312,15 @@ fun ChatLockScreen(
                             Icon(
                                 imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = if (showPassword) "Hide password" else "Show password",
+                                tint = WaInfoTextMuted,
                             )
                         }
                     },
+                    colors = waOutlinedFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("chat_lock_password_input"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                 )
 
                 if (!lockConfig.hasPasscode) {
@@ -336,10 +343,11 @@ fun ChatLockScreen(
                                 onCreatePasscode(passwordInput, confirmInput, enableBiometricChoice)
                             },
                         ),
+                        colors = waOutlinedFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("chat_lock_confirm_input"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                     )
 
                     if (biometricAvailable) {
@@ -356,25 +364,27 @@ fun ChatLockScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Fingerprint,
                                     contentDescription = null,
-                                    tint = Color(0xFF10B981),
+                                    tint = WaInfoGreen,
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Biometric Unlock",
+                                        text = "Biometric unlock",
                                         style = MaterialTheme.typography.titleSmall,
+                                        color = WaInfoTextPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         text = "Use Fingerprint or Face Unlock",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = WaInfoTextMuted,
                                     )
                                 }
                             }
                             Switch(
                                 checked = enableBiometricChoice,
                                 onCheckedChange = { enableBiometricChoice = it },
+                                colors = waSwitchColors(),
                                 modifier = Modifier.testTag("chat_setup_biometric_switch"),
                             )
                         }
@@ -386,7 +396,7 @@ fun ChatLockScreen(
                     Text(
                         text = lockError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = WaInfoDanger,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -403,12 +413,12 @@ fun ChatLockScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(50.dp)
                         .testTag("chat_lock_submit_button"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(25.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF10B981),
-                        contentColor = Color.White,
+                        containerColor = WaInfoGreen,
+                        contentColor = WaInfoBg,
                     ),
                 ) {
                     Icon(
@@ -419,7 +429,7 @@ fun ChatLockScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (lockConfig.hasPasscode) "Unlock Chat" else "Set Lock & Enter Chat",
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
 
@@ -433,19 +443,22 @@ fun ChatLockScreen(
                                 onError = onBiometricError,
                             )
                         },
+                        border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                            brush = SolidColor(WaInfoGreen.copy(alpha = 0.6f)),
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("chat_biometric_unlock_button"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(25.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Fingerprint,
                             contentDescription = "Unlock with Biometrics",
-                            tint = Color(0xFF10B981),
+                            tint = WaInfoGreen,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Unlock with Fingerprint / Face")
+                        Text("Unlock with Fingerprint / Face", color = WaInfoGreen, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -467,7 +480,10 @@ fun ChatSecuritySettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Chat Vault Security") },
+        containerColor = WaInfoCard,
+        titleContentColor = WaInfoTextPrimary,
+        textContentColor = WaInfoTextPrimary,
+        title = { Text("Chat Lock Security", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (biometricAvailable) {
@@ -476,17 +492,18 @@ fun ChatSecuritySettingsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Fingerprint / Face Unlock", fontWeight = FontWeight.SemiBold)
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Fingerprint / Face Unlock", fontWeight = FontWeight.SemiBold, color = WaInfoTextPrimary)
                             Text(
-                                "Unlock Secure Chat quickly with biometrics",
+                                "Unlock JH Chat quickly with biometrics",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = WaInfoTextMuted,
                             )
                         }
                         Switch(
                             checked = biometricEnabled,
                             onCheckedChange = onToggleBiometric,
+                            colors = waSwitchColors(),
                             modifier = Modifier.testTag("chat_settings_biometric_switch"),
                         )
                     }
@@ -496,6 +513,7 @@ fun ChatSecuritySettingsDialog(
                     text = "Change Chat Password / PIN",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = WaInfoGreen,
                 )
 
                 OutlinedTextField(
@@ -507,6 +525,7 @@ fun ChatSecuritySettingsDialog(
                     label = { Text("New Password / PIN") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    colors = waOutlinedFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -519,6 +538,7 @@ fun ChatSecuritySettingsDialog(
                     label = { Text("Confirm New Password / PIN") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    colors = waOutlinedFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -526,13 +546,13 @@ fun ChatSecuritySettingsDialog(
                     Text(
                         text = localError!!,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = WaInfoDanger,
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = {
                     val trimmed = newPin.trim()
                     when {
@@ -545,14 +565,15 @@ fun ChatSecuritySettingsDialog(
                         }
                     }
                 },
+                colors = ButtonDefaults.buttonColors(containerColor = WaInfoGreen),
                 modifier = Modifier.testTag("chat_security_save_button"),
             ) {
-                Text("Save")
+                Text("Save", color = WaInfoBg, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close")
+                Text("Close", color = WaInfoGreen)
             }
         },
     )

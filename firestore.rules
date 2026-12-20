@@ -172,7 +172,7 @@ service cloud.firestore {
              (!('onlyAdminsCanEditInfo' in data) || data.onlyAdminsCanEditInfo is bool) &&
              (!('membersCanInvite' in data) || data.membersCanInvite is bool) &&
              data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
-             data.lastMessageType is string && data.lastMessageType in ['text', 'photo', 'one_time_photo', 'voice', 'system'] &&
+             data.lastMessageType is string && data.lastMessageType in ['text', 'photo', 'one_time_photo', 'voice', 'gif', 'system'] &&
              data.lastSenderId is string && data.lastSenderId.size() <= 128 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -186,21 +186,74 @@ service cloud.firestore {
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 200 &&
              data.memberUids[0] is string &&
              (!('publicCommunity' in data) || data.publicCommunity is bool) &&
-             data.type is string && data.type in ['text', 'photo', 'one_time_photo', 'voice'] &&
+             data.type is string && data.type in ['text', 'photo', 'one_time_photo', 'voice', 'gif'] &&
              data.text is string && data.text.size() <= 2000 &&
              (!('replyToMessageId' in data) || data.replyToMessageId == null || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
              (!('replyToSenderName' in data) || data.replyToSenderName == null || (data.replyToSenderName is string && data.replyToSenderName.size() <= 100)) &&
              (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 300)) &&
              (!('mentionedUids' in data) || (data.mentionedUids is list && data.mentionedUids.size() <= 30)) &&
              data.mediaBase64 is string && data.mediaBase64.size() <= 400000 &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && (data.mediaUrl == '' || (data.mediaUrl.size() <= 600 && data.mediaUrl.matches('^https://.*'))))) &&
              data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 60000 &&
              data.oneTime is bool &&
              data.consumed is bool &&
              data.viewedBy is list && data.viewedBy.size() <= 30 &&
              (data.viewedBy.size() == 0 || data.viewedBy[0] is string) &&
              (!('archivedBy' in data) || (data.archivedBy is list && data.archivedBy.size() <= 30 && (data.archivedBy.size() == 0 || data.archivedBy[0] is string))) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 50)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReactionUpdate(existingData, incomingData) {
+      let prev = ('reactions' in existingData && existingData.reactions is map) ? existingData.reactions : {};
+      let next = incomingData.reactions;
+      return next is map &&
+             next.size() <= 50 &&
+             next.diff(prev).affectedKeys().hasOnly([request.auth.uid]) &&
+             (!(request.auth.uid in next) || (next[request.auth.uid] is string && next[request.auth.uid].size() >= 1 && next[request.auth.uid].size() <= 16));
+    }
+
+    function isValidChatMessageUpdate(ex, inc) {
+      let changed = inc.diff(ex).affectedKeys();
+      let isMemberOrPublic = (request.auth.uid in ex.memberUids) ||
+                             ('publicCommunity' in ex && ex.publicCommunity == true);
+      return inc.updatedAt is timestamp &&
+             inc.updatedAt <= request.time &&
+             (
+               // Action 1: Recipient consumes a View-Once photo and wipes mediaBase64 permanently
+               (
+                 changed.hasOnly(['consumed', 'viewedBy', 'mediaBase64', 'updatedAt']) &&
+                 isMemberOrPublic &&
+                 request.auth.uid != ex.senderId &&
+                 ex.oneTime == true &&
+                 ex.consumed == false &&
+                 inc.consumed == true &&
+                 inc.mediaBase64 == '' &&
+                 inc.viewedBy is list && inc.viewedBy.size() <= 30 &&
+                 request.auth.uid in inc.viewedBy
+               ) ||
+               // Action 2: Private chat member acknowledges saving non-one-time message locally / to Google Drive
+               (
+                 changed.hasOnly(['archivedBy', 'updatedAt']) &&
+                 request.auth.uid in ex.memberUids &&
+                 !('publicCommunity' in ex && ex.publicCommunity == true) &&
+                 ex.oneTime == false &&
+                 'archivedBy' in inc &&
+                 inc.archivedBy is list && inc.archivedBy.size() <= 30 &&
+                 request.auth.uid in inc.archivedBy &&
+                 (!('archivedBy' in ex) || !(request.auth.uid in ex.archivedBy)) &&
+                 (!('archivedBy' in ex) || inc.archivedBy.hasAll(ex.archivedBy)) &&
+                 inc.archivedBy.size() == (('archivedBy' in ex) ? ex.archivedBy.size() + 1 : 1)
+               ) ||
+               // Action 3: Room member toggles ONLY their own emoji reaction on a message
+               (
+                 changed.hasOnly(['reactions', 'updatedAt']) &&
+                 isMemberOrPublic &&
+                 'reactions' in inc &&
+                 isValidReactionUpdate(ex, inc)
+               )
+             );
     }
 
     // --- Community Shared Lyrics Validator ---
@@ -613,7 +666,8 @@ service cloud.firestore {
                          incoming().consumed == false &&
                          incoming().viewedBy.size() == 0 &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaBase64', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderTag', 'memberUids', 'publicCommunity', 'type', 'text', 'replyToMessageId', 'replyToSenderName', 'replyToText', 'mentionedUids', 'mediaBase64', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'archivedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderTag', 'memberUids', 'publicCommunity', 'type', 'text', 'replyToMessageId', 'replyToSenderName', 'replyToText', 'mentionedUids', 'mediaBase64', 'mediaUrl', 'mediaDurationMs', 'oneTime', 'consumed', 'viewedBy', 'archivedBy', 'reactions', 'createdAt', 'updatedAt']) &&
+                         (!('reactions' in incoming()) || incoming().reactions.size() == 0) &&
                          (!('archivedBy' in incoming()) || (
                            incoming().oneTime == false &&
                            incoming().archivedBy.size() <= 1 &&
@@ -640,44 +694,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(messageId) &&
-                         isValidChatMessage(incoming()) &&
-                         incoming().roomId == existing().roomId &&
-                         incoming().senderId == existing().senderId &&
-                         incoming().senderName == existing().senderName &&
-                         incoming().memberUids == existing().memberUids &&
-                         incoming().type == existing().type &&
-                         incoming().text == existing().text &&
-                         incoming().mediaDurationMs == existing().mediaDurationMs &&
-                         incoming().oneTime == existing().oneTime &&
-                         incoming().createdAt == existing().createdAt &&
-                         (
-                           // Action 1: Recipient consumes a View-Once photo and wipes mediaBase64 permanently
-                           (
-                             (request.auth.uid in existing().memberUids || ('publicCommunity' in existing() && existing().publicCommunity == true)) &&
-                             request.auth.uid != existing().senderId &&
-                             existing().oneTime == true &&
-                             existing().consumed == false &&
-                             incoming().consumed == true &&
-                             incoming().mediaBase64 == '' &&
-                             request.auth.uid in incoming().viewedBy &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'viewedBy', 'mediaBase64', 'updatedAt'])
-                           ) ||
-                           // Action 2: Private chat member acknowledges saving non-one-time message locally / to Google Drive
-                           (
-                             request.auth.uid in existing().memberUids &&
-                             !('publicCommunity' in existing() && existing().publicCommunity == true) &&
-                             existing().oneTime == false &&
-                             incoming().consumed == existing().consumed &&
-                             incoming().viewedBy == existing().viewedBy &&
-                             incoming().mediaBase64 == existing().mediaBase64 &&
-                             'archivedBy' in incoming() &&
-                             request.auth.uid in incoming().archivedBy &&
-                             (!('archivedBy' in existing()) || !(request.auth.uid in existing().archivedBy)) &&
-                             (!('archivedBy' in existing()) || incoming().archivedBy.hasAll(existing().archivedBy)) &&
-                             incoming().archivedBy.size() == (('archivedBy' in existing()) ? existing().archivedBy.size() + 1 : 1) &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['archivedBy', 'updatedAt'])
-                           )
-                         );
+                         isValidChatMessageUpdate(existing(), incoming());
 
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && (
           existing().senderId == request.auth.uid ||

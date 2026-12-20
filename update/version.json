@@ -1,6 +1,6 @@
 {
-  "latestVersionCode": 45,
-  "latestVersionName": "2.0.0",
-  "releaseNotes": "JH Music v2.0.0 — 2-Device Account Login & Smarter Updates! • Sign in with the same Google account on up to 2 devices at the same time • Manage your linked devices directly in Settings without logging out the other device • Safe cross-device sync for playlists, history, and private chats • Smart single-popup updates: older versions now jump straight to the latest update without stacking popups.",
+  "latestVersionCode": 46,
+  "latestVersionName": "2.1.0",
+  "releaseNotes": "JH Music v2.1.0 — Full WhatsApp-Style Chat UI, Emojis, GIFs & Media Backup! • Complete WhatsApp Dark Mode chat experience including conversations, Communities, full-screen Community/Group About & Contact Info, Profile, and Chat Lock • Built-in Emoji & Animated GIF picker tray (plus device GIFs & quick emoji reactions) • WhatsApp-style Chat Backup letting you choose whether to include Photos/GIFs and Voice Notes with live backup size estimates.",
   "downloadUrl": "https://janiruhansaga.com"
 }

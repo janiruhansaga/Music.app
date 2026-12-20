@@ -120,6 +120,8 @@ fun SecureChatTabContent(
                 onRestoreNow = chatViewModel::restoreChatsFromGoogleDrive,
                 onDeleteRemoteBackup = chatViewModel::deleteGoogleDriveBackup,
                 onToggleAutoBackup = chatViewModel::toggleDriveAutoBackup,
+                onToggleIncludePhotosAndGifs = chatViewModel::toggleBackupIncludePhotosAndGifs,
+                onToggleIncludeVoiceNotes = chatViewModel::toggleBackupIncludeVoiceNotes,
                 onToggleAutoCleanRelay = chatViewModel::toggleRelayAutoCleanup,
                 onDismiss = { showDriveBackupDialog = false },
             )

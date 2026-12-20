@@ -1409,6 +1409,15 @@ fun JHMusicRootScreen(
                             onSendPhoto = { uri, oneTime, caption ->
                                 vm.sendPhotoFromPicker(room, uri, oneTime, caption)
                             },
+                            onSendGifUrl = { gifUrl, caption ->
+                                vm.sendGifByUrl(room, gifUrl, caption)
+                            },
+                            onSendGifUri = { uri, caption ->
+                                vm.sendGifFromPicker(room, uri, caption)
+                            },
+                            onToggleReaction = { msg, emoji ->
+                                vm.toggleMessageReaction(room, msg, emoji)
+                            },
                             onStartVoiceRecording = { vm.startVoiceRecording(room) },
                             onStopAndSendVoiceRecording = { vm.stopAndSendVoiceRecording(room) },
                             onCancelVoiceRecording = vm::cancelVoiceRecording,

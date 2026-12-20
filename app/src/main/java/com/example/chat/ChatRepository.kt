@@ -1006,6 +1006,7 @@ class ChatRepository(
         type: ChatMessageType,
         text: String = "",
         mediaBase64: String = "",
+        mediaUrl: String = "",
         mediaDurationMs: Int = 0,
         oneTime: Boolean = false,
         replyTo: ChatMessage? = null,
@@ -1022,6 +1023,12 @@ class ChatRepository(
             }
 
             val safeText = text.trim().take(2000)
+            val safeMediaUrl = mediaUrl.trim().take(600)
+            if (safeMediaUrl.isNotEmpty()) {
+                check(safeMediaUrl.startsWith("https://", ignoreCase = true)) {
+                    "GIF URL must use HTTPS."
+                }
+            }
             if (type == ChatMessageType.TEXT && safeText.isBlank()) {
                 return Result.failure(IllegalArgumentException("Message cannot be empty."))
             }
@@ -1029,6 +1036,9 @@ class ChatRepository(
                 mediaBase64.isBlank()
             ) {
                 return Result.failure(IllegalArgumentException("Media payload is empty."))
+            }
+            if (type == ChatMessageType.GIF && mediaBase64.isBlank() && safeMediaUrl.isBlank()) {
+                return Result.failure(IllegalArgumentException("GIF payload is empty."))
             }
             check(mediaBase64.length <= 400_000) { "Attachment exceeds maximum allowed size." }
 
@@ -1044,6 +1054,7 @@ class ChatRepository(
                 ChatMessageType.PHOTO -> if (safeText.isNotBlank()) "📷 $safeText".take(120) else "📷 Photo"
                 ChatMessageType.ONE_TIME_PHOTO -> "🔒 View-Once Photo"
                 ChatMessageType.VOICE -> "🎤 Voice message (${(mediaDurationMs / 1000).coerceAtLeast(1)}s)"
+                ChatMessageType.GIF -> if (safeText.isNotBlank()) "🎬 GIF • $safeText".take(120) else "🎬 GIF"
             }
 
             val resolvedTag = when {
@@ -1060,6 +1071,7 @@ class ChatRepository(
                     ChatMessageType.PHOTO -> target.text.ifBlank { "📷 Photo" }.take(200)
                     ChatMessageType.ONE_TIME_PHOTO -> "🔒 View-Once Photo"
                     ChatMessageType.VOICE -> "🎤 Voice Note"
+                    ChatMessageType.GIF -> target.text.ifBlank { "🎬 GIF" }.take(200)
                 }
             }.orEmpty()
 
@@ -1088,6 +1100,9 @@ class ChatRepository(
                     put("mentionedUids", cleanMentions)
                 }
                 put("mediaBase64", mediaBase64)
+                if (safeMediaUrl.isNotBlank()) {
+                    put("mediaUrl", safeMediaUrl)
+                }
                 put("mediaDurationMs", mediaDurationMs.coerceIn(0, 60_000))
                 put("oneTime", isOneTime)
                 put("consumed", false)
@@ -1129,11 +1144,13 @@ class ChatRepository(
                     replyToText = replyPreviewText.take(300),
                     mentionedUids = cleanMentions,
                     mediaBase64 = mediaBase64,
+                    mediaUrl = safeMediaUrl,
                     mediaDurationMs = mediaDurationMs.coerceIn(0, 60_000),
                     oneTime = isOneTime,
                     consumed = false,
                     viewedBy = emptyList(),
                     archivedBy = initialArchivedBy,
+                    reactions = emptyMap(),
                     createdAt = nowTs,
                     updatedAt = nowTs,
                 ),
@@ -1142,6 +1159,45 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Toggles the current signed-in user's emoji reaction on a live Firestore message.
+     * Enforces single-key self-update matching firestore.rules Action 3.
+     */
+    suspend fun toggleMessageReaction(
+        roomId: String,
+        message: ChatMessage,
+        emoji: String,
+    ): Result<Map<String, String>> {
+        val cleanEmoji = emoji.trim().take(16)
+        val msgRef = db.collection("chat_rooms")
+            .document(roomId)
+            .collection("messages")
+            .document(message.id)
+        return try {
+            val uid = requireUserId()
+            val updated = message.reactions.toMutableMap()
+            if (cleanEmoji.isEmpty() || updated[uid] == cleanEmoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = cleanEmoji
+            }
+            // Best-effort Firestore update (message may already be archived-only after relay cleanup)
+            runCatching {
+                msgRef.update(
+                    mapOf(
+                        "reactions" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            }
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

@@ -16,7 +16,8 @@ enum class ChatMessageType(val wireValue: String) {
     TEXT("text"),
     PHOTO("photo"),
     ONE_TIME_PHOTO("one_time_photo"),
-    VOICE("voice");
+    VOICE("voice"),
+    GIF("gif");
 
     companion object {
         fun fromWire(raw: String?): ChatMessageType =
@@ -175,11 +176,13 @@ data class ChatMessage(
     val replyToText: String = "",
     val mentionedUids: List<String> = emptyList(),
     val mediaBase64: String = "",
+    val mediaUrl: String = "",
     val mediaDurationMs: Int = 0,
     val oneTime: Boolean = false,
     val consumed: Boolean = false,
     val viewedBy: List<String> = emptyList(),
     val archivedBy: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

@@ -1938,3 +1938,173 @@ test("UserDeviceSession: owner can link 2 devices simultaneously, list, update, 
     aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(device2.deviceId).delete()
   );
 });
+
+// --- 17. Chat GIF Messages & Self-Only Emoji Reactions ---
+
+test("Chat GIF messages validate HTTPS mediaUrl and emoji reactions enforce self-only uid mutations", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const groupId = "grp_gif_reactions_01";
+
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).set({
+      groupChat: true,
+      name: "GIF & Emoji Lounge",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "Group created",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid animated GIF message with HTTPS mediaUrl succeeds
+  const gifRefAlice = aliceDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_gif_valid");
+  await assertSucceeds(
+    gifRefAlice.set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "gif",
+      text: "Party Popper",
+      mediaBase64: "",
+      mediaUrl: "https://fonts.gstatic.com/s/e/notoemoji/latest/1f389/512.gif",
+      mediaDurationMs: 0,
+      oneTime: false,
+      consumed: false,
+      viewedBy: [],
+      reactions: {},
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Updating room lastMessageType to 'gif' succeeds
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).update({
+      lastMessageText: "GIF • Party Popper",
+      lastMessageType: "gif",
+      lastSenderId: ALICE_UID,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // Non-HTTPS mediaUrl (http:// or javascript:) is rejected
+  await assertFails(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_gif_http")
+      .set({
+        roomId: groupId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID],
+        type: "gif",
+        text: "Bad URL",
+        mediaBase64: "",
+        mediaUrl: "http://example.com/bad.gif",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        reactions: {},
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Non-empty reactions on initial create are rejected
+  await assertFails(
+    aliceDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_gif_forged_react")
+      .set({
+        roomId: groupId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID],
+        type: "gif",
+        text: "Forged",
+        mediaBase64: "",
+        mediaUrl: "https://fonts.gstatic.com/s/e/notoemoji/latest/1f389/512.gif",
+        mediaDurationMs: 0,
+        oneTime: false,
+        consumed: false,
+        viewedBy: [],
+        reactions: { [BOB_UID]: "🔥" },
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Bob (member) adds his own emoji reaction
+  const gifRefBob = bobDb
+    .collection("chat_rooms")
+    .doc(groupId)
+    .collection("messages")
+    .doc("msg_gif_valid");
+  await assertSucceeds(
+    gifRefBob.update({
+      reactions: { [BOB_UID]: "❤️" },
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Alice adds her own emoji reaction while preserving Bob's reaction
+  await assertSucceeds(
+    gifRefAlice.update({
+      reactions: { [BOB_UID]: "❤️", [ALICE_UID]: "😂" },
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Alice CANNOT tamper with or delete Bob's reaction key
+  await assertFails(
+    gifRefAlice.update({
+      reactions: { [BOB_UID]: "😡", [ALICE_UID]: "😂" },
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertFails(
+    gifRefAlice.update({
+      reactions: { [ALICE_UID]: "😂" },
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Bob removes his own reaction cleanly while keeping Alice's reaction
+  await assertSucceeds(
+    gifRefBob.update({
+      reactions: { [ALICE_UID]: "😂" },
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Charlie (non-member) cannot react to the message
+  await assertFails(
+    charlieDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .doc("msg_gif_valid")
+      .update({
+        reactions: { [ALICE_UID]: "😂", [CHARLIE_UID]: "🔥" },
+        updatedAt: new Date(Date.now() - 500),
+      })
+  );
+});
+

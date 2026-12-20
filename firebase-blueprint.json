@@ -542,7 +542,7 @@
         },
         "lastMessageType": {
           "type": "string",
-          "enum": ["text", "photo", "one_time_photo", "voice", "system"],
+          "enum": ["text", "photo", "one_time_photo", "voice", "gif", "system"],
           "description": "Type of last message."
         },
         "lastSenderId": {
@@ -603,7 +603,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["text", "photo", "one_time_photo", "voice"],
+          "enum": ["text", "photo", "one_time_photo", "voice", "gif"],
           "description": "Message payload type."
         },
         "text": {
@@ -628,7 +628,12 @@
         },
         "mediaBase64": {
           "type": "string",
-          "description": "Compressed JPEG or AAC Base64 payload (max 400000 chars; wiped to empty string once a view-once photo is opened)."
+          "description": "Compressed JPEG, GIF, or AAC Base64 payload (max 400000 chars; wiped to empty string once a view-once photo is opened)."
+        },
+        "mediaUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional HTTPS animated GIF URL (max 600 chars)."
         },
         "mediaDurationMs": {
           "type": "integer",
@@ -649,6 +654,10 @@
         "archivedBy": {
           "type": "array",
           "description": "UIDs of private-room members whose device has saved this non-one-time message locally/to Google Drive for relay auto-cleanup (max 30)."
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Optional map of member UID to single emoji reaction string (max 50 entries)."
         },
         "createdAt": {
           "type": "string",

@@ -1750,10 +1750,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — 2-Device Account Login & Smarter Updates! • Sign in with the same Google account on up to 2 devices at the same time • Manage linked devices in Settings • Safe cross-device sync for playlists, history, and private chats • Smart single-popup updates."
+                "JH Music v${BuildConfig.VERSION_NAME} — Full WhatsApp-Style Chat UI, Emojis, GIFs & Media Backup! • Complete WhatsApp Dark Mode chat experience including Community/Group About & Contact Info • Built-in Emoji & Animated GIF picker + quick reactions • WhatsApp-style Chat Backup with Photos/GIFs and Voice Notes toggles."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — 2-Device Account Login, Linked Devices Manager & Smarter Single-Popup Updates."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Full WhatsApp-Style Chat UI, Emoji/GIF Picker & Selective Media Chat Backup."
             },
         )
     }

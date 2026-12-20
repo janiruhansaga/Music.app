@@ -83,7 +83,7 @@ fun OneTimePhotoViewer(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                CircularProgressIndicator(color = Color(0xFF10B981))
+                CircularProgressIndicator(color = Color(0xFF00A884))
             }
         }
 
@@ -92,7 +92,7 @@ fun OneTimePhotoViewer(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(Color.Black.copy(alpha = 0.65f))
+                .background(Color(0xFF0B141A).copy(alpha = 0.78f))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -101,21 +101,21 @@ fun OneTimePhotoViewer(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF10B981).copy(alpha = 0.22f))
+                    .background(Color(0xFF00A884).copy(alpha = 0.22f))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ScreenshotMonitor,
                     contentDescription = null,
-                    tint = Color(0xFF34D399),
+                    tint = Color(0xFF25D366),
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "View Once • Screenshots Blocked",
+                    text = "View Once (1) • Screenshots Blocked",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = Color(0xFFE9EDEF),
                 )
             }
 

@@ -1,7 +1,9 @@
 package com.example.ui.screens.chat
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +20,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoDelete
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EnhancedEncryption
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -59,14 +69,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val DriveAccentGreen = Color(0xFF00A884)
-private val DriveAmber = Color(0xFFF59E0B)
+private val WaBackupSurface = Color(0xFF111B21)
+private val WaBackupCard = Color(0xFF1F2C34)
+private val WaBackupGreen = Color(0xFF00A884)
+private val WaBackupTextPrimary = Color(0xFFE9EDEF)
+private val WaBackupTextMuted = Color(0xFF8696A0)
+private val WaBackupAmber = Color(0xFFF59E0B)
 
 /**
- * Dialog managing personal Google Drive (`appDataFolder`) private chat storage, optional
- * AES-256-GCM end-to-end backup encryption, restore, and automatic Firebase relay cleanup.
+ * WhatsApp-style Chat Backup sheet/dialog with explicit media selection toggles
+ * ("Include Photos & GIFs", "Include Voice Notes"), live size estimates, optional
+ * AES-256-GCM end-to-end encryption, and Restore controls.
  *
- * View-Once (`oneTime`) photos are explicitly highlighted and guaranteed never to be archived.
+ * View-Once (`oneTime`) photos are explicitly highlighted and guaranteed never to be backed up.
  */
 @Composable
 fun ChatGoogleDriveBackupDialog(
@@ -77,22 +92,27 @@ fun ChatGoogleDriveBackupDialog(
     onRestoreNow: (passphrase: String?) -> Unit,
     onDeleteRemoteBackup: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
+    onToggleIncludePhotosAndGifs: (Boolean) -> Unit,
+    onToggleIncludeVoiceNotes: (Boolean) -> Unit,
     onToggleAutoCleanRelay: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     SecureScreenEffect(enabled = true)
     var encryptionPassphrase by remember { mutableStateOf("") }
+    var showEncryptionSection by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val cfg = state.config
+    val stats = state.archiveStats
+
     val lastBackupLabel = remember(cfg.lastBackupEpochMs) {
         if (cfg.lastBackupEpochMs <= 0L) {
-            "Not backed up yet"
+            "Never"
         } else {
             SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(cfg.lastBackupEpochMs))
         }
     }
-    val backupSizeLabel = remember(cfg.lastBackupSizeBytes, state.remoteBackupFoundBytes) {
+    val cloudSizeLabel = remember(cfg.lastBackupSizeBytes, state.remoteBackupFoundBytes) {
         val bytes = when {
             cfg.lastBackupSizeBytes > 0L -> cfg.lastBackupSizeBytes
             (state.remoteBackupFoundBytes ?: 0L) > 0L -> state.remoteBackupFoundBytes ?: 0L
@@ -101,111 +121,200 @@ fun ChatGoogleDriveBackupDialog(
         if (bytes <= 0L) "0 KB" else formatDriveBytes(bytes)
     }
 
+    val estimatedNextBytes = remember(stats, cfg.includePhotosAndGifs, cfg.includeVoiceNotes) {
+        stats.estimatedSizeBytes(
+            includePhotosAndGifs = cfg.includePhotosAndGifs,
+            includeVoiceNotes = cfg.includeVoiceNotes,
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = WaBackupSurface,
+        titleContentColor = WaBackupTextPrimary,
+        textContentColor = WaBackupTextPrimary,
         icon = {
-            Icon(
-                imageVector = if (cfg.driveConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                contentDescription = null,
-                tint = DriveAccentGreen,
-            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(WaBackupGreen.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (cfg.driveConnected) Icons.Rounded.CloudDone else Icons.Rounded.Backup,
+                    contentDescription = null,
+                    tint = WaBackupGreen,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
         },
-        title = { Text("Google Drive Chat Storage") },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Chat Backup",
+                    fontWeight = FontWeight.Bold,
+                    color = WaBackupTextPrimary,
+                )
+                Text(
+                    text = "Back up your messages & media to your Google account",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaBackupTextMuted,
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 500.dp)
+                    .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Status summary card
+                // 1. WhatsApp-style "Last Backup" Summary Block
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (cfg.driveConnected) {
-                        DriveAccentGreen.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
+                    color = WaBackupCard,
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
                             1.dp,
-                            if (cfg.driveConnected) DriveAccentGreen.copy(alpha = 0.45f) else Color.Transparent,
+                            if (cfg.driveConnected) WaBackupGreen.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.06f),
                             RoundedCornerShape(16.dp),
                         ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (cfg.driveConnected) DriveAccentGreen else DriveAmber),
-                            )
-                            Text(
-                                text = if (cfg.driveConnected) {
-                                    "Connected to Your Personal Google Drive"
-                                } else {
-                                    "Using Device Storage Only (Connect Drive)"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        if (userEmail.isNotBlank()) {
-                            Text(
-                                text = "Account: $userEmail (Hidden App Folder)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                         Text(
-                            text = "Saved locally: ${state.localArchivedMessageCount} msgs • Drive size: $backupSizeLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Last Drive backup: $lastBackupLabel" +
-                                if (cfg.lastBackupEncrypted) " (AES-256 Encrypted)" else "",
+                            text = "LAST BACKUP",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            color = WaBackupGreen,
+                            letterSpacing = 0.8.sp,
                         )
+                        Text(
+                            text = "Cloud Backup: $lastBackupLabel" +
+                                if (cfg.lastBackupEncrypted) " • Encrypted" else "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaBackupTextPrimary,
+                        )
+                        Text(
+                            text = "Cloud Size: $cloudSizeLabel • ${cfg.lastBackupMessageCount} msgs" +
+                                if (cfg.lastBackupPhotoGifCount > 0 || cfg.lastBackupVoiceCount > 0) {
+                                    " (${cfg.lastBackupPhotoGifCount} photos/GIFs, ${cfg.lastBackupVoiceCount} voice)"
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WaBackupTextMuted,
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        Text(
+                            text = "On this phone: ${stats.totalMessages} msgs (${stats.photoAndGifCount} photos/GIFs • ${stats.voiceCount} voice notes)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WaBackupTextPrimary.copy(alpha = 0.88f),
+                        )
+                        if (userEmail.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = null,
+                                    tint = WaBackupTextMuted,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = userEmail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WaBackupTextMuted,
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Strict View-Once protection guarantee badge
+                // 2. WhatsApp-style Media Selection Section (Photos/GIFs & Voice Notes)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DriveAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = WaBackupCard,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VisibilityOff,
-                            contentDescription = null,
-                            tint = DriveAmber,
-                            modifier = Modifier.size(18.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "MEDIA TO INCLUDE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WaBackupGreen,
+                                letterSpacing = 0.8.sp,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = WaBackupGreen.copy(alpha = 0.16f),
+                            ) {
+                                Text(
+                                    text = "Est. ${formatDriveBytes(estimatedNextBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WaBackupGreen,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+
+                        WaBackupMediaToggleRow(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            title = "Include Photos & GIFs",
+                            subtitle = if (stats.photoAndGifCount > 0) {
+                                "${stats.photoAndGifCount} items • ~${formatDriveBytes(stats.photosAndGifsBytesEstimate)}"
+                            } else {
+                                "Back up sent & received photos and GIFs"
+                            },
+                            checked = cfg.includePhotosAndGifs,
+                            onCheckedChange = onToggleIncludePhotosAndGifs,
+                            testTag = "backup_include_photos_switch",
                         )
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+
+                        WaBackupMediaToggleRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = "Include Voice Notes",
+                            subtitle = if (stats.voiceCount > 0) {
+                                "${stats.voiceCount} voice notes • ~${formatDriveBytes(stats.voiceBytesEstimate)}"
+                            } else {
+                                "Back up sent & received voice messages"
+                            },
+                            checked = cfg.includeVoiceNotes,
+                            onCheckedChange = onToggleIncludeVoiceNotes,
+                            testTag = "backup_include_voice_switch",
+                        )
+
                         Text(
-                            text = "View-Once photos are strictly excluded — never saved locally, never uploaded to Google Drive, and cannot be saved.",
+                            text = if (!cfg.includePhotosAndGifs && !cfg.includeVoiceNotes) {
+                                "Text messages & emoji only — fastest, smallest backup."
+                            } else {
+                                "Selected media will be backed up alongside your messages."
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = WaBackupTextMuted,
                         )
                     }
                 }
 
-                // Feedback banners
+                // 3. Feedback banners
                 state.lastError?.let { err ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -224,19 +333,19 @@ fun ChatGoogleDriveBackupDialog(
                 state.lastSuccessNote?.let { note ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = DriveAccentGreen.copy(alpha = 0.18f),
+                        color = WaBackupGreen.copy(alpha = 0.18f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = note,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = WaBackupTextPrimary,
                             modifier = Modifier.padding(10.dp),
                         )
                     }
                 }
 
-                // Primary Drive Actions
+                // 4. Prominent WhatsApp-style Green "Back Up" & "Restore" Buttons
                 if (state.isWorking) {
                     Row(
                         modifier = Modifier
@@ -248,26 +357,14 @@ fun ChatGoogleDriveBackupDialog(
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.5.dp,
-                            color = DriveAccentGreen,
+                            color = WaBackupGreen,
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Syncing with your Google Drive…",
+                            text = "Backing up / syncing chats…",
                             style = MaterialTheme.typography.bodySmall,
+                            color = WaBackupTextPrimary,
                         )
-                    }
-                } else if (!cfg.driveConnected) {
-                    Button(
-                        onClick = onConnectDrive,
-                        colors = ButtonDefaults.buttonColors(containerColor = DriveAccentGreen),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drive_connect_button"),
-                    ) {
-                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Connect My Google Drive", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Row(
@@ -276,76 +373,169 @@ fun ChatGoogleDriveBackupDialog(
                     ) {
                         Button(
                             onClick = { onBackupNow(encryptionPassphrase.ifBlank { null }) },
-                            colors = ButtonDefaults.buttonColors(containerColor = DriveAccentGreen),
-                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = WaBackupGreen,
+                                contentColor = Color(0xFF0B141A),
+                            ),
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.15f)
+                                .height(48.dp)
                                 .testTag("drive_backup_now_button"),
                         ) {
-                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Back Up", color = Color.White, fontSize = 13.sp)
+                            Text("Back Up", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { onRestoreNow(encryptionPassphrase.ifBlank { null }) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WaBackupGreen),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("drive_restore_now_button"),
                         ) {
-                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Restore", fontSize = 13.sp)
+                            Text("Restore", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                    }
+
+                    if (!cfg.driveConnected) {
+                        TextButton(
+                            onClick = onConnectDrive,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drive_connect_button"),
+                        ) {
+                            Text(
+                                text = "Check existing Cloud Backup",
+                                color = WaBackupGreen,
+                                fontSize = 12.sp,
+                            )
                         }
                     }
                 }
 
-                HorizontalDivider()
-
-                // Optional End-to-End AES-256 Encryption Passphrase
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // 5. Strict View-Once protection guarantee badge
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WaBackupAmber.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EnhancedEncryption,
-                        contentDescription = null,
-                        tint = DriveAccentGreen,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Optional End-to-End Backup Encryption",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = WaBackupAmber,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "View-Once photos are strictly excluded — never backed up to Cloud.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WaBackupTextPrimary.copy(alpha = 0.9f),
+                        )
+                    }
                 }
 
-                OutlinedTextField(
-                    value = encryptionPassphrase,
-                    onValueChange = { encryptionPassphrase = it.take(64) },
-                    label = { Text("Backup Passphrase (Optional)") },
-                    placeholder = { Text("Leave empty for hidden Drive app folder only") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("drive_encryption_passphrase_input"),
-                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-                HorizontalDivider()
-
-                // Hybrid Storage Toggles
-                DriveToggleRow(
-                    title = "Auto-Backup to Google Drive",
-                    subtitle = "Automatically save new private messages to your Drive app folder",
+                // 6. WhatsApp-Style Backup Settings (Auto-Backup, E2E Encryption, Relay Cleanup)
+                WaBackupMediaToggleRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = "Auto-Backup Chats",
+                    subtitle = "Automatically back up using your selected media options above",
                     checked = cfg.autoBackupEnabled,
                     onCheckedChange = onToggleAutoBackup,
+                    testTag = "backup_auto_switch",
                 )
 
+                // Collapsible End-to-End Encrypted Backup section
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WaBackupCard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showEncryptionSection = !showEncryptionSection },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EnhancedEncryption,
+                                    contentDescription = null,
+                                    tint = WaBackupGreen,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "End-to-End Encrypted Backup",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WaBackupTextPrimary,
+                                    )
+                                    Text(
+                                        text = if (encryptionPassphrase.isNotBlank() || cfg.lastBackupEncrypted) {
+                                            "Protected with AES-256 passphrase"
+                                        } else {
+                                            "Off • Tap to set optional passphrase"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = WaBackupTextMuted,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (showEncryptionSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = "Toggle encryption options",
+                                tint = WaBackupTextMuted,
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showEncryptionSection) {
+                            Column(modifier = Modifier.padding(top = 10.dp)) {
+                                OutlinedTextField(
+                                    value = encryptionPassphrase,
+                                    onValueChange = { encryptionPassphrase = it.take(64) },
+                                    label = { Text("Backup Passphrase (Optional)") },
+                                    placeholder = { Text("Enter passphrase to encrypt/decrypt") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("drive_encryption_passphrase_input"),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 DriveToggleRow(
-                    title = "Auto-Free Firebase Relay Space",
-                    subtitle = "Clear private DM & group messages from Firebase once all members have saved their copy (Public communities stay online)",
+                    title = "Auto-Free Relay Space",
+                    subtitle = "Clear private DM/group relay copies once saved locally (paused while 2 devices are active)",
                     checked = cfg.autoCleanRelayEnabled,
                     onCheckedChange = onToggleAutoCleanRelay,
                 )
@@ -362,7 +552,7 @@ fun ChatGoogleDriveBackupDialog(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Delete your Google Drive chat backup? Local chats on this phone stay intact.",
+                                    text = "Delete your cloud chat backup? Local chats on this phone stay intact.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
@@ -393,16 +583,71 @@ fun ChatGoogleDriveBackupDialog(
                         ) {
                             Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Delete Backup from My Google Drive", fontSize = 12.sp)
+                            Text("Delete Cloud Backup", fontSize = 12.sp)
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) {
+                Text("Done", color = WaBackupGreen, fontWeight = FontWeight.Bold)
+            }
         },
     )
+}
+
+@Composable
+private fun WaBackupMediaToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) WaBackupGreen else WaBackupTextMuted,
+                modifier = Modifier.size(20.dp),
+            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaBackupTextPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaBackupTextMuted,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = WaBackupGreen,
+            ),
+            modifier = Modifier.testTag(testTag),
+        )
+    }
 }
 
 @Composable
@@ -422,16 +667,21 @@ private fun DriveToggleRow(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                color = WaBackupTextPrimary,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = WaBackupTextMuted,
             )
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = WaBackupGreen,
+            ),
         )
     }
 }

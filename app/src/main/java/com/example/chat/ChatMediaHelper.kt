@@ -137,6 +137,41 @@ object ChatMediaHelper {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
+
+    suspend fun decodeBase64Bytes(base64: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (base64.isBlank()) return@withContext null
+        runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
+    }
+
+    fun isGifUri(context: Context, uri: Uri): Boolean {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (mime.equals("image/gif", ignoreCase = true)) return true
+        val path = uri.toString().lowercase()
+        return path.endsWith(".gif") || path.contains(".gif?")
+    }
+
+    /**
+     * Reads raw animated GIF bytes from a zero-permission Photo Picker URI while preserving all
+     * animation frames. Rejects GIFs larger than ~280 KB so Firestore relay limits are respected.
+     */
+    suspend fun encodePickedGifToBase64(context: Context, uri: Uri): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read selected GIF.")
+                check(bytes.size >= 16) { "Selected GIF file is empty." }
+                // Verify GIF87a / GIF89a magic header
+                val isGifHeader = bytes[0] == 'G'.code.toByte() &&
+                    bytes[1] == 'I'.code.toByte() &&
+                    bytes[2] == 'F'.code.toByte()
+                check(isGifHeader) { "Selected file is not a valid animated GIF." }
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                check(b64.length <= 380_000) {
+                    "This GIF is larger than 280 KB. Please choose a smaller GIF or pick one from the GIF tab."
+                }
+                b64
+            }
+        }
 }
 
 /**

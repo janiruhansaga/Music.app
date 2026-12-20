@@ -18,7 +18,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 class DriveBackupPassphraseRequiredException :
-    Exception("This Google Drive backup is encrypted. Enter your backup passphrase to restore.")
+    Exception("This cloud backup is encrypted. Enter your backup passphrase to restore.")
 
 class DriveBackupWrongPassphraseException :
     Exception("Incorrect backup passphrase. Please check and try again.")
@@ -39,24 +39,36 @@ data class DriveBackupMessageDto(
     val replyToText: String = "",
     val mentionedUidsCsv: String = "",
     val mediaBase64: String = "",
+    val mediaUrl: String = "",
     val mediaDurationMs: Int = 0,
+    val reactionsJson: String = "",
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
 )
 
 @Serializable
 data class DriveBackupPayload(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val exportedAtMs: Long = System.currentTimeMillis(),
+    val includedPhotosAndGifs: Boolean = true,
+    val includedVoiceNotes: Boolean = true,
     val messages: List<DriveBackupMessageDto> = emptyList(),
+)
+
+data class EncodedBackupResult(
+    val bytes: ByteArray,
+    val messageCount: Int,
+    val includedPhotoGifCount: Int,
+    val includedVoiceCount: Int,
 )
 
 /**
  * Compresses and optionally AES-256-GCM encrypts chat archives for storage inside the user's
- * hidden Google Drive `appDataFolder`.
+ * personal cloud backup.
  *
+ * Supports WhatsApp-style selective media inclusion (Photos & GIFs, Voice Notes).
  * SECURITY INVARIANT: View-Once (`one_time_photo`) messages are stripped during both encoding
- * and decoding so they can never enter or leave Google Drive backups.
+ * and decoding so they can never enter or leave cloud backups.
  */
 object GoogleDriveBackupCrypto {
 
@@ -76,7 +88,12 @@ object GoogleDriveBackupCrypto {
     fun encodeBackup(
         messages: List<ArchivedChatMessageEntity>,
         passphrase: String? = null,
-    ): Pair<ByteArray, Int> {
+        includePhotosAndGifs: Boolean = true,
+        includeVoiceNotes: Boolean = true,
+    ): EncodedBackupResult {
+        var photoGifIncluded = 0
+        var voiceIncluded = 0
+
         val safeDtos = messages
             .filter { entity ->
                 entity.messageId.isNotBlank() &&
@@ -84,6 +101,30 @@ object GoogleDriveBackupCrypto {
                     !entity.type.equals(ChatMessageType.ONE_TIME_PHOTO.wireValue, ignoreCase = true)
             }
             .map { entity ->
+                val parsedType = ChatMessageType.fromWire(entity.type)
+                val keepMedia = when (parsedType) {
+                    ChatMessageType.PHOTO, ChatMessageType.GIF -> includePhotosAndGifs
+                    ChatMessageType.VOICE -> includeVoiceNotes
+                    ChatMessageType.TEXT -> false
+                    ChatMessageType.ONE_TIME_PHOTO -> false
+                }
+                val finalMediaBase64 = if (keepMedia) entity.mediaBase64 else ""
+                val finalMediaUrl = if (keepMedia) entity.mediaUrl else ""
+                if (keepMedia) {
+                    when (parsedType) {
+                        ChatMessageType.PHOTO, ChatMessageType.GIF -> {
+                            if (finalMediaBase64.isNotBlank() || finalMediaUrl.isNotBlank()) {
+                                photoGifIncluded++
+                            }
+                        }
+                        ChatMessageType.VOICE -> {
+                            if (finalMediaBase64.isNotBlank()) {
+                                voiceIncluded++
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
                 DriveBackupMessageDto(
                     messageId = entity.messageId,
                     roomId = entity.roomId,
@@ -98,16 +139,20 @@ object GoogleDriveBackupCrypto {
                     replyToSenderName = entity.replyToSenderName,
                     replyToText = entity.replyToText,
                     mentionedUidsCsv = entity.mentionedUidsCsv,
-                    mediaBase64 = entity.mediaBase64,
+                    mediaBase64 = finalMediaBase64,
+                    mediaUrl = finalMediaUrl,
                     mediaDurationMs = entity.mediaDurationMs,
+                    reactionsJson = entity.reactionsJson,
                     createdAtMs = entity.createdAtMs,
                     updatedAtMs = entity.updatedAtMs,
                 )
             }
 
         val payload = DriveBackupPayload(
-            formatVersion = 1,
+            formatVersion = 2,
             exportedAtMs = System.currentTimeMillis(),
+            includedPhotosAndGifs = includePhotosAndGifs,
+            includedVoiceNotes = includeVoiceNotes,
             messages = safeDtos,
         )
         val rawJsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
@@ -137,7 +182,12 @@ object GoogleDriveBackupCrypto {
             }
         }
 
-        return finalBytes to safeDtos.size
+        return EncodedBackupResult(
+            bytes = finalBytes,
+            messageCount = safeDtos.size,
+            includedPhotoGifCount = photoGifIncluded,
+            includedVoiceCount = voiceIncluded,
+        )
     }
 
     fun decodeBackup(
@@ -145,7 +195,7 @@ object GoogleDriveBackupCrypto {
         ownerUid: String,
         passphrase: String? = null,
     ): Pair<List<ArchivedChatMessageEntity>, Boolean> {
-        require(bytes.size > 4) { "Google Drive backup file is empty or corrupted." }
+        require(bytes.size > 4) { "Cloud backup file is empty or corrupted." }
         val header = bytes.copyOfRange(0, 4)
 
         val (gzipBytes, wasEncrypted) = when {
@@ -205,7 +255,9 @@ object GoogleDriveBackupCrypto {
                     replyToText = dto.replyToText,
                     mentionedUidsCsv = dto.mentionedUidsCsv,
                     mediaBase64 = dto.mediaBase64,
+                    mediaUrl = dto.mediaUrl,
                     mediaDurationMs = dto.mediaDurationMs,
+                    reactionsJson = dto.reactionsJson,
                     createdAtMs = dto.createdAtMs,
                     updatedAtMs = dto.updatedAtMs,
                 )

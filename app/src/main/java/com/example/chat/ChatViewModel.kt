@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.chat.archive.ChatArchiveStats
 import com.example.chat.archive.ChatArchiveStore
 import com.example.chat.archive.ChatDriveBackupConfig
 import com.example.chat.archive.DriveAuthOutcome
@@ -36,6 +37,7 @@ enum class DrivePendingAction { CONNECT_AND_CHECK, BACKUP, RESTORE, DELETE_REMOT
 data class DriveBackupUiState(
     val config: ChatDriveBackupConfig = ChatDriveBackupConfig(),
     val localArchivedMessageCount: Int = 0,
+    val archiveStats: ChatArchiveStats = ChatArchiveStats(),
     val isWorking: Boolean = false,
     val pendingConsentIntent: PendingIntent? = null,
     val pendingAction: DrivePendingAction? = null,
@@ -228,6 +230,11 @@ class ChatViewModel(
         viewModelScope.launch {
             archiveStore.observeArchivedCount(currentUserId).collect { count ->
                 _driveBackupState.update { it.copy(localArchivedMessageCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            archiveStore.observeArchiveStats(currentUserId).collect { stats ->
+                _driveBackupState.update { it.copy(archiveStats = stats) }
             }
         }
         viewModelScope.launch {
@@ -760,6 +767,31 @@ class ChatViewModel(
         _uiState.update { it.copy(replyingToMessage = null) }
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingMedia = true) }
+            // Preserve animated GIFs when picked from gallery (unless View-Once is enabled)
+            if (!oneTime && ChatMediaHelper.isGifUri(appContext, uri)) {
+                val encodedGif = ChatMediaHelper.encodePickedGifToBase64(appContext, uri)
+                if (encodedGif.isSuccess) {
+                    repository.sendMessage(
+                        room = room,
+                        sender = _currentChatUser.value,
+                        type = ChatMessageType.GIF,
+                        text = caption,
+                        mediaBase64 = encodedGif.getOrThrow(),
+                        replyTo = replyTarget,
+                    ).onSuccess { sentMsg ->
+                        persistOwnSentMessageAndScheduleBackup(sentMsg)
+                        _uiState.update { it.copy(isSendingMedia = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isSendingMedia = false,
+                                statusMessage = err.localizedMessage ?: "Failed to send GIF.",
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            }
             val compressed = ChatMediaHelper.compressPickedPhotoToBase64(appContext, uri)
             compressed.fold(
                 onSuccess = { b64 ->
@@ -777,7 +809,7 @@ class ChatViewModel(
                         _uiState.update {
                             it.copy(
                                 isSendingMedia = false,
-                                statusMessage = if (oneTime) "View-Once photo sent (never saved to Drive)" else null,
+                                statusMessage = if (oneTime) "View-Once photo sent (never backed up)" else null,
                             )
                         }
                     }.onFailure { err ->
@@ -798,6 +830,81 @@ class ChatViewModel(
                     }
                 },
             )
+        }
+    }
+
+    fun sendGifByUrl(room: ChatRoom, gifUrl: String, caption: String = "") {
+        val cleanUrl = gifUrl.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
+            _uiState.update { it.copy(statusMessage = "Invalid GIF link.") }
+            return
+        }
+        val replyTarget = _uiState.value.replyingToMessage
+        _uiState.update { it.copy(replyingToMessage = null, isSendingMedia = true) }
+        viewModelScope.launch {
+            repository.sendMessage(
+                room = room,
+                sender = _currentChatUser.value,
+                type = ChatMessageType.GIF,
+                text = caption,
+                mediaUrl = cleanUrl,
+                replyTo = replyTarget,
+            ).onSuccess { sentMsg ->
+                persistOwnSentMessageAndScheduleBackup(sentMsg)
+                _uiState.update { it.copy(isSendingMedia = false) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSendingMedia = false,
+                        statusMessage = err.localizedMessage ?: "Failed to send GIF.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendGifFromPicker(room: ChatRoom, uri: Uri, caption: String = "") {
+        val replyTarget = _uiState.value.replyingToMessage
+        _uiState.update { it.copy(replyingToMessage = null, isSendingMedia = true) }
+        viewModelScope.launch {
+            ChatMediaHelper.encodePickedGifToBase64(appContext, uri).fold(
+                onSuccess = { b64 ->
+                    repository.sendMessage(
+                        room = room,
+                        sender = _currentChatUser.value,
+                        type = ChatMessageType.GIF,
+                        text = caption,
+                        mediaBase64 = b64,
+                        replyTo = replyTarget,
+                    ).onSuccess { sentMsg ->
+                        persistOwnSentMessageAndScheduleBackup(sentMsg)
+                        _uiState.update { it.copy(isSendingMedia = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isSendingMedia = false,
+                                statusMessage = err.localizedMessage ?: "Failed to send GIF.",
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSendingMedia = false,
+                            statusMessage = err.localizedMessage ?: "Could not load GIF.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleMessageReaction(room: ChatRoom, message: ChatMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleMessageReaction(room.id, message, emoji).onSuccess { updatedReactions ->
+                archiveStore.updateMessageReactions(currentUserId, message.id, updatedReactions)
+            }
         }
     }
 
@@ -997,11 +1104,14 @@ class ChatViewModel(
             if (outcome is DriveAuthOutcome.Authorized) {
                 val exportable = archiveStore.getAllExportableMessages(currentUserId)
                 if (exportable.isNotEmpty()) {
+                    val latestCfg = _driveBackupState.value.config
                     driveBackupManager.uploadBackup(
                         accessToken = outcome.accessToken,
                         ownerUid = currentUserId,
                         messages = exportable,
                         passphrase = sessionDrivePassphrase,
+                        includePhotosAndGifs = latestCfg.includePhotosAndGifs,
+                        includeVoiceNotes = latestCfg.includeVoiceNotes,
                     )
                 }
             }
@@ -1034,12 +1144,24 @@ class ChatViewModel(
             _uiState.update {
                 it.copy(
                     statusMessage = if (enabled) {
-                        "Auto-backup to your Google Drive enabled"
+                        "Auto-backup enabled"
                     } else {
                         "Auto-backup paused (manual backup still available)"
                     },
                 )
             }
+        }
+    }
+
+    fun toggleBackupIncludePhotosAndGifs(enabled: Boolean) {
+        viewModelScope.launch {
+            driveBackupManager.setIncludePhotosAndGifs(currentUserId, enabled)
+        }
+    }
+
+    fun toggleBackupIncludeVoiceNotes(enabled: Boolean) {
+        viewModelScope.launch {
+            driveBackupManager.setIncludeVoiceNotes(currentUserId, enabled)
         }
     }
 
@@ -1049,9 +1171,9 @@ class ChatViewModel(
             _uiState.update {
                 it.copy(
                     statusMessage = if (enabled) {
-                        "Private chats auto-clear from Firebase once saved to each member's device"
+                        "Private chats auto-clear from relay once saved to each member's device"
                     } else {
-                        "Firebase relay cleanup paused"
+                        "Relay auto-cleanup paused"
                     },
                 )
             }
@@ -1178,15 +1300,25 @@ class ChatViewModel(
                     }
                     return
                 }
+                val cfg = _driveBackupState.value.config
                 driveBackupManager.uploadBackup(
                     accessToken = accessToken,
                     ownerUid = currentUserId,
                     messages = exportable,
                     passphrase = passphrase,
+                    includePhotosAndGifs = cfg.includePhotosAndGifs,
+                    includeVoiceNotes = cfg.includeVoiceNotes,
                 ).fold(
                     onSuccess = { info ->
-                        val encLabel = if (!passphrase.isNullOrBlank()) "AES-256 encrypted" else "private Drive"
-                        val msg = "Backed up ${exportable.size} messages (${formatBytesShort(info.sizeBytes)}) to your $encLabel storage."
+                        val mediaSummary = when {
+                            info.includedPhotoGifCount > 0 || info.includedVoiceCount > 0 ->
+                                "incl. ${info.includedPhotoGifCount} photos/GIFs & ${info.includedVoiceCount} voice notes"
+                            !cfg.includePhotosAndGifs && !cfg.includeVoiceNotes ->
+                                "messages only (media excluded)"
+                            else -> "text messages"
+                        }
+                        val encLabel = if (!passphrase.isNullOrBlank()) " • AES-256" else ""
+                        val msg = "Backed up ${info.messageCount} msgs ($mediaSummary • ${formatBytesShort(info.sizeBytes)}$encLabel)."
                         _driveBackupState.update {
                             it.copy(
                                 isWorking = false,
@@ -1200,7 +1332,7 @@ class ChatViewModel(
                         _driveBackupState.update {
                             it.copy(
                                 isWorking = false,
-                                lastError = err.localizedMessage ?: "Google Drive backup failed.",
+                                lastError = err.localizedMessage ?: "Cloud chat backup failed.",
                             )
                         }
                     },

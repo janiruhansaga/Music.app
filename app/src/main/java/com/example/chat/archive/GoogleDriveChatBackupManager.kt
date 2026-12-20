@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.R
+import com.example.chat.ChatMessageType
 import com.example.data.cloud.OperationType
 import com.example.data.cloud.handleFirestoreError
 import com.google.firebase.Firebase
@@ -36,9 +37,13 @@ data class ChatDriveBackupConfig(
     val driveConnected: Boolean = false,
     val autoBackupEnabled: Boolean = true,
     val autoCleanRelayEnabled: Boolean = true,
+    val includePhotosAndGifs: Boolean = true,
+    val includeVoiceNotes: Boolean = true,
     val lastBackupEpochMs: Long = 0L,
     val lastBackupSizeBytes: Long = 0L,
     val lastBackupMessageCount: Int = 0,
+    val lastBackupPhotoGifCount: Int = 0,
+    val lastBackupVoiceCount: Int = 0,
     val lastBackupEncrypted: Boolean = false,
 )
 
@@ -47,6 +52,9 @@ data class RemoteDriveBackupInfo(
     val fileName: String,
     val sizeBytes: Long,
     val modifiedTimeIso: String,
+    val messageCount: Int = 0,
+    val includedPhotoGifCount: Int = 0,
+    val includedVoiceCount: Int = 0,
 )
 
 data class RestoredDriveBackupResult(
@@ -62,10 +70,12 @@ sealed interface DriveAuthOutcome {
 }
 
 /**
- * Manages owner-isolated Google Cloud backup/restore for private chat archives
+ * Manages owner-isolated WhatsApp-style cloud backup/restore for private chat archives
  * at `/users/{uid}/backups/chat_archive` using the user's existing Google Sign-In.
  *
- * - Eliminates blocked external Google Drive OAuth verification dialogs for all users.
+ * - Supports explicit WhatsApp-style media choices: Include Photos & GIFs, Include Voice Notes.
+ * - Preserves full text history even when heavy media exceeds single-snapshot limits by trimming
+ *   only the oldest raw media blobs first.
  * - Strictly excludes View-Once photos at every layer.
  * - Supports optional end-to-end passphrase encryption via [GoogleDriveBackupCrypto].
  */
@@ -103,9 +113,13 @@ class GoogleDriveChatBackupManager(
     private fun keyConnected(uid: String) = booleanPreferencesKey("drive_connected_$uid")
     private fun keyAutoBackup(uid: String) = booleanPreferencesKey("drive_auto_backup_$uid")
     private fun keyAutoCleanRelay(uid: String) = booleanPreferencesKey("drive_auto_clean_relay_$uid")
+    private fun keyIncludePhotos(uid: String) = booleanPreferencesKey("drive_include_photos_$uid")
+    private fun keyIncludeVoice(uid: String) = booleanPreferencesKey("drive_include_voice_$uid")
     private fun keyLastBackupMs(uid: String) = longPreferencesKey("drive_last_backup_ms_$uid")
     private fun keyLastBackupBytes(uid: String) = longPreferencesKey("drive_last_backup_bytes_$uid")
     private fun keyLastBackupCount(uid: String) = intPreferencesKey("drive_last_backup_count_$uid")
+    private fun keyLastBackupPhotos(uid: String) = intPreferencesKey("drive_last_backup_photos_$uid")
+    private fun keyLastBackupVoice(uid: String) = intPreferencesKey("drive_last_backup_voice_$uid")
     private fun keyLastBackupEncrypted(uid: String) = booleanPreferencesKey("drive_last_backup_enc_$uid")
 
     fun observeConfig(uid: String): Flow<ChatDriveBackupConfig> {
@@ -114,9 +128,13 @@ class GoogleDriveChatBackupManager(
                 driveConnected = prefs[keyConnected(uid)] ?: false,
                 autoBackupEnabled = prefs[keyAutoBackup(uid)] ?: true,
                 autoCleanRelayEnabled = prefs[keyAutoCleanRelay(uid)] ?: true,
+                includePhotosAndGifs = prefs[keyIncludePhotos(uid)] ?: true,
+                includeVoiceNotes = prefs[keyIncludeVoice(uid)] ?: true,
                 lastBackupEpochMs = prefs[keyLastBackupMs(uid)] ?: 0L,
                 lastBackupSizeBytes = prefs[keyLastBackupBytes(uid)] ?: 0L,
                 lastBackupMessageCount = prefs[keyLastBackupCount(uid)] ?: 0,
+                lastBackupPhotoGifCount = prefs[keyLastBackupPhotos(uid)] ?: 0,
+                lastBackupVoiceCount = prefs[keyLastBackupVoice(uid)] ?: 0,
                 lastBackupEncrypted = prefs[keyLastBackupEncrypted(uid)] ?: false,
             )
         }
@@ -130,6 +148,14 @@ class GoogleDriveChatBackupManager(
 
     suspend fun setAutoCleanRelayEnabled(uid: String, enabled: Boolean) {
         appContext.chatDriveDataStore.edit { it[keyAutoCleanRelay(uid)] = enabled }
+    }
+
+    suspend fun setIncludePhotosAndGifs(uid: String, enabled: Boolean) {
+        appContext.chatDriveDataStore.edit { it[keyIncludePhotos(uid)] = enabled }
+    }
+
+    suspend fun setIncludeVoiceNotes(uid: String, enabled: Boolean) {
+        appContext.chatDriveDataStore.edit { it[keyIncludeVoice(uid)] = enabled }
     }
 
     suspend fun markDriveConnected(uid: String, connected: Boolean) {
@@ -190,6 +216,7 @@ class GoogleDriveChatBackupManager(
                     fileName = GoogleDriveBackupCrypto.backupFileNameForUid(uid),
                     sizeBytes = sizeBytes,
                     modifiedTimeIso = Date(updatedAtMs).toString(),
+                    messageCount = messageCount,
                 ),
             )
         } catch (e: CancellationException) {
@@ -205,20 +232,27 @@ class GoogleDriveChatBackupManager(
         ownerUid: String,
         messages: List<ArchivedChatMessageEntity>,
         passphrase: String? = null,
+        includePhotosAndGifs: Boolean = true,
+        includeVoiceNotes: Boolean = true,
     ): Result<RemoteDriveBackupInfo> = withContext(Dispatchers.IO) {
         val docRef = backupDocRef(ownerUid)
         try {
             val uid = requireAuthorizedUid(ownerUid)
-            val (encodedBytes, exportedCount, payloadBase64) = encodeChatWithinLimit(messages, passphrase)
+            val (encoded, payloadBase64) = encodeChatWithinLimit(
+                messages = messages,
+                passphrase = passphrase,
+                includePhotosAndGifs = includePhotosAndGifs,
+                includeVoiceNotes = includeVoiceNotes,
+            )
             val fileName = GoogleDriveBackupCrypto.backupFileNameForUid(uid)
             val isEncrypted = !passphrase.isNullOrBlank()
 
             val existingSnap = docRef.get().await()
             val mutableFields = hashMapOf<String, Any>(
-                "schemaVersion" to 1,
+                "schemaVersion" to 2,
                 "payloadBase64" to payloadBase64,
-                "sizeBytes" to encodedBytes.size.toLong().coerceIn(0L, 1_000_000L),
-                "itemCount" to exportedCount.coerceIn(0, 50_000),
+                "sizeBytes" to encoded.bytes.size.toLong().coerceIn(0L, 1_000_000L),
+                "itemCount" to encoded.messageCount.coerceIn(0, 50_000),
                 "historyCount" to 0,
                 "searchCount" to 0,
                 "favoriteCount" to 0,
@@ -242,8 +276,10 @@ class GoogleDriveChatBackupManager(
             appContext.chatDriveDataStore.edit { prefs ->
                 prefs[keyConnected(uid)] = true
                 prefs[keyLastBackupMs(uid)] = nowMs
-                prefs[keyLastBackupBytes(uid)] = encodedBytes.size.toLong()
-                prefs[keyLastBackupCount(uid)] = exportedCount
+                prefs[keyLastBackupBytes(uid)] = encoded.bytes.size.toLong()
+                prefs[keyLastBackupCount(uid)] = encoded.messageCount
+                prefs[keyLastBackupPhotos(uid)] = encoded.includedPhotoGifCount
+                prefs[keyLastBackupVoice(uid)] = encoded.includedVoiceCount
                 prefs[keyLastBackupEncrypted(uid)] = isEncrypted
             }
 
@@ -251,8 +287,11 @@ class GoogleDriveChatBackupManager(
                 RemoteDriveBackupInfo(
                     fileId = BACKUP_DOC_ID,
                     fileName = fileName,
-                    sizeBytes = encodedBytes.size.toLong(),
+                    sizeBytes = encoded.bytes.size.toLong(),
                     modifiedTimeIso = Date(nowMs).toString(),
+                    messageCount = encoded.messageCount,
+                    includedPhotoGifCount = encoded.includedPhotoGifCount,
+                    includedVoiceCount = encoded.includedVoiceCount,
                 ),
             )
         } catch (e: CancellationException) {
@@ -274,7 +313,7 @@ class GoogleDriveChatBackupManager(
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 return@withContext Result.failure(
-                    IllegalStateException("No JH Music chat backup was found in your Google Cloud yet."),
+                    IllegalStateException("No JH Music chat backup was found in your Cloud Backup yet."),
                 )
             }
 
@@ -292,12 +331,22 @@ class GoogleDriveChatBackupManager(
                 passphrase = passphrase,
             )
             val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
+            val restoredPhotoGifCount = decodedMessages.count {
+                val t = ChatMessageType.fromWire(it.type)
+                (t == ChatMessageType.PHOTO || t == ChatMessageType.GIF) &&
+                    (it.mediaBase64.isNotBlank() || it.mediaUrl.isNotBlank())
+            }
+            val restoredVoiceCount = decodedMessages.count {
+                ChatMessageType.fromWire(it.type) == ChatMessageType.VOICE && it.mediaBase64.isNotBlank()
+            }
 
             appContext.chatDriveDataStore.edit { prefs ->
                 prefs[keyConnected(uid)] = true
                 if (updatedAtMs > 0L) prefs[keyLastBackupMs(uid)] = updatedAtMs
                 prefs[keyLastBackupBytes(uid)] = downloadedBytes.size.toLong()
                 prefs[keyLastBackupCount(uid)] = decodedMessages.size
+                prefs[keyLastBackupPhotos(uid)] = restoredPhotoGifCount
+                prefs[keyLastBackupVoice(uid)] = restoredVoiceCount
                 prefs[keyLastBackupEncrypted(uid)] = wasEncrypted
             }
 
@@ -329,6 +378,8 @@ class GoogleDriveChatBackupManager(
                     prefs[keyLastBackupMs(uid)] = 0L
                     prefs[keyLastBackupBytes(uid)] = 0L
                     prefs[keyLastBackupCount(uid)] = 0
+                    prefs[keyLastBackupPhotos(uid)] = 0
+                    prefs[keyLastBackupVoice(uid)] = 0
                 }
                 return@withContext Result.success(false)
             }
@@ -338,6 +389,8 @@ class GoogleDriveChatBackupManager(
                 prefs[keyLastBackupMs(uid)] = 0L
                 prefs[keyLastBackupBytes(uid)] = 0L
                 prefs[keyLastBackupCount(uid)] = 0
+                prefs[keyLastBackupPhotos(uid)] = 0
+                prefs[keyLastBackupVoice(uid)] = 0
                 prefs[keyLastBackupEncrypted(uid)] = false
             }
             Result.success(true)
@@ -349,32 +402,81 @@ class GoogleDriveChatBackupManager(
         }
     }
 
+    /**
+     * Fits the backup cleanly within Firestore's document limit while prioritizing ALL text chat
+     * messages first, then keeping the newest photos/GIFs/voice notes that fit inside the limit.
+     */
     private fun encodeChatWithinLimit(
         messages: List<ArchivedChatMessageEntity>,
         passphrase: String?,
-    ): Triple<ByteArray, Int, String> {
-        var candidate = messages.sortedBy { it.createdAtMs }
-        for (attempt in 0 until 8) {
-            val (encodedBytes, exportedCount) = GoogleDriveBackupCrypto.encodeBackup(
-                messages = candidate,
-                passphrase = passphrase,
-            )
-            val base64 = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
-            if (base64.length <= MAX_BASE64_CHARS) {
-                return Triple(encodedBytes, exportedCount, base64)
-            }
-            if (candidate.size <= 1) break
-            // Keep the most recent messages so the cloud snapshot stays well under Firestore's 1 MiB limit
-            candidate = candidate.takeLast((candidate.size * 2 / 3).coerceAtLeast(1))
-        }
-        val (finalBytes, finalCount) = GoogleDriveBackupCrypto.encodeBackup(
+        includePhotosAndGifs: Boolean,
+        includeVoiceNotes: Boolean,
+    ): Pair<EncodedBackupResult, String> {
+        var candidate = messages.sortedBy { it.createdAtMs }.toMutableList()
+
+        // First try full selected payload
+        val initial = GoogleDriveBackupCrypto.encodeBackup(
             messages = candidate,
             passphrase = passphrase,
+            includePhotosAndGifs = includePhotosAndGifs,
+            includeVoiceNotes = includeVoiceNotes,
         )
-        val finalBase64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
-        if (finalBase64.length > MAX_BASE64_CHARS) {
+        val initialB64 = Base64.encodeToString(initial.bytes, Base64.NO_WRAP)
+        if (initialB64.length <= MAX_BASE64_CHARS) {
+            return initial to initialB64
+        }
+
+        // Phase 1: Preserve ALL text messages; strip raw mediaBase64 from the oldest media items first
+        val mediaIndices = candidate.indices.filter { idx -> candidate[idx].mediaBase64.isNotBlank() }
+        if (mediaIndices.isNotEmpty()) {
+            var strippedCount = 0
+            val step = (mediaIndices.size / 4).coerceAtLeast(1)
+            while (strippedCount < mediaIndices.size) {
+                val endIdx = (strippedCount + step).coerceAtMost(mediaIndices.size)
+                for (i in strippedCount until endIdx) {
+                    val mIdx = mediaIndices[i]
+                    candidate[mIdx] = candidate[mIdx].copy(mediaBase64 = "")
+                }
+                strippedCount = endIdx
+                val encoded = GoogleDriveBackupCrypto.encodeBackup(
+                    messages = candidate,
+                    passphrase = passphrase,
+                    includePhotosAndGifs = includePhotosAndGifs,
+                    includeVoiceNotes = includeVoiceNotes,
+                )
+                val b64 = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+                if (b64.length <= MAX_BASE64_CHARS) {
+                    return encoded to b64
+                }
+            }
+        }
+
+        // Phase 2: Fallback if even pure text exceeds 650 KB — keep newest messages
+        for (attempt in 0 until 6) {
+            if (candidate.size <= 1) break
+            candidate = candidate.takeLast((candidate.size * 2 / 3).coerceAtLeast(1)).toMutableList()
+            val encoded = GoogleDriveBackupCrypto.encodeBackup(
+                messages = candidate,
+                passphrase = passphrase,
+                includePhotosAndGifs = includePhotosAndGifs,
+                includeVoiceNotes = includeVoiceNotes,
+            )
+            val b64 = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+            if (b64.length <= MAX_BASE64_CHARS) {
+                return encoded to b64
+            }
+        }
+
+        val finalRes = GoogleDriveBackupCrypto.encodeBackup(
+            messages = candidate,
+            passphrase = passphrase,
+            includePhotosAndGifs = includePhotosAndGifs,
+            includeVoiceNotes = includeVoiceNotes,
+        )
+        val finalB64 = Base64.encodeToString(finalRes.bytes, Base64.NO_WRAP)
+        if (finalB64.length > MAX_BASE64_CHARS) {
             throw IllegalStateException("Chat backup exceeds cloud snapshot limit.")
         }
-        return Triple(finalBytes, finalCount, finalBase64)
+        return finalRes to finalB64
     }
 }
