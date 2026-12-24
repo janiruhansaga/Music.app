@@ -27,6 +27,9 @@ object SecureEndpointVault {
     val expectedReleaseSigningCertSha256: String
         get() = BuildConfig.RELEASE_SIGNING_CERT_SHA256.trim()
 
+    val updateManifestPublicKey: String
+        get() = BuildConfig.UPDATE_MANIFEST_PUBLIC_KEY.trim()
+
     fun isSafeHttpsUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return false

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,7 +38,8 @@ import javax.inject.Singleton
  * Real-time WhatsApp-style chat notification monitor for JH Music.
  * Listens to all joined chat rooms & communities whenever a user is signed in (both in foreground
  * on other tabs and while JH Music is in the background / playing music) and posts rich
- * NotificationCompat.MessagingStyle alerts respecting the user's privacy preview setting.
+ * NotificationCompat.MessagingStyle alerts respecting per-UID privacy preview settings and
+ * lock-screen redaction (`VISIBILITY_PRIVATE` + redacted `publicVersion`).
  */
 @Singleton
 class ChatNotificationMonitor @Inject constructor(
@@ -51,10 +53,10 @@ class ChatNotificationMonitor @Inject constructor(
 
     private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
-    private val lockManager = ChatLockManager(appContext)
     private val prefs by lazy {
         SecureStorageFactory.createEncryptedPrefs(appContext, PREFS_NAME)
     }
+    private val postedNotificationIds = ConcurrentHashMap.newKeySet<Int>()
 
     private var roomsListener: ListenerRegistration? = null
     private var attachedUid: String? = null
@@ -108,6 +110,22 @@ class ChatNotificationMonitor @Inject constructor(
 
     fun consumePendingOpenRoom() {
         _pendingOpenRoomId.value = null
+    }
+
+    @Synchronized
+    fun clearAllForSignOut() {
+        roomsListener?.remove()
+        roomsListener = null
+        attachedUid = null
+        initialSnapshotProcessed = false
+        activeOpenRoomId = null
+        _pendingOpenRoomId.value = null
+        val manager = NotificationManagerCompat.from(appContext)
+        postedNotificationIds.forEach { id ->
+            runCatching { manager.cancel(id) }
+        }
+        postedNotificationIds.clear()
+        runCatching { prefs.edit().clear().apply() }
     }
 
     @Synchronized
@@ -169,7 +187,9 @@ class ChatNotificationMonitor @Inject constructor(
                             if (room.lastMessageType == "system") return@forEach
                             if (isAppInForeground && activeOpenRoomId == room.id) return@forEach
 
-                            val hidePreview = lockManager.shouldHideNotificationPreview()
+                            val hidePreview = runCatching {
+                                ChatLockManager(appContext, uid).shouldHideNotificationPreview()
+                            }.getOrDefault(true)
                             postWhatsAppStyleNotification(
                                 room = room,
                                 currentUserId = uid,
@@ -237,6 +257,15 @@ class ChatNotificationMonitor @Inject constructor(
         }
         messagingStyle.addMessage(messageBody, timestampMs, senderPerson)
 
+        val publicRedactedNotification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("JH Music Chat")
+            .setContentText("New private message")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
+        val notifId = notificationIdForRoom(room.id)
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setStyle(messagingStyle)
@@ -245,17 +274,13 @@ class ChatNotificationMonitor @Inject constructor(
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setVisibility(
-                if (hidePreview) {
-                    NotificationCompat.VISIBILITY_PRIVATE
-                } else {
-                    NotificationCompat.VISIBILITY_PUBLIC
-                },
-            )
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicRedactedNotification)
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(appContext).notify(notificationIdForRoom(room.id), notification)
+            postedNotificationIds.add(notifId)
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
         }
     }
 

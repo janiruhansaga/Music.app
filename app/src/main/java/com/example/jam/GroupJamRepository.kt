@@ -1,6 +1,7 @@
 package com.example.jam
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.domain.model.Track
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -33,8 +34,12 @@ class GroupJamRepository(
 
     private fun handleFirestoreError(e: Exception, op: OperationType, path: String) {
         val code = (e as? FirebaseFirestoreException)?.code?.name ?: e.javaClass.simpleName
-        val uid = auth.currentUser?.uid ?: "unauthenticated"
-        Log.e(TAG, "FirestoreError op=$op path=$path uid=$uid code=$code msg=${e.message}", e)
+        if (BuildConfig.DEBUG) {
+            val uid = auth.currentUser?.uid ?: "unauthenticated"
+            Log.e(TAG, "FirestoreError op=$op path=$path uid=$uid code=$code msg=${e.message}", e)
+        } else {
+            Log.e(TAG, "FirestoreError op=$op code=$code")
+        }
     }
 
     private fun generateRoomCode(): String {
@@ -127,7 +132,11 @@ class GroupJamRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (error is CancellationException && firestoreError == null) throw error
-                Log.w(TAG, "observeSession($sessionId) failed: ${error.message}")
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "observeSession($sessionId) failed: ${error.message}")
+                } else {
+                    Log.w(TAG, "observeSession failed: ${error.javaClass.simpleName}")
+                }
                 emit(null)
             }
     }
@@ -195,6 +204,7 @@ class GroupJamRepository(
             "memberNames" to memberNames,
             "memberPhotos" to memberPhotos,
             "invitedUids" to invitedClean,
+            "kickedUids" to emptyList<String>(),
             "currentTrackId" to (onlineInitial?.id?.take(128) ?: ""),
             "currentTrackTitle" to (onlineInitial?.title?.trim()?.take(200) ?: ""),
             "currentTrackArtist" to (onlineInitial?.artist?.trim()?.take(150) ?: ""),
@@ -265,6 +275,9 @@ class GroupJamRepository(
 
         if (!session.active) {
             return Result.failure(IllegalStateException("This Group Jam session has already ended."))
+        }
+        if (session.kickedUids.contains(uid)) {
+            return Result.failure(IllegalStateException("You were removed from this Group Jam session by the host."))
         }
 
         if (session.memberUids.contains(uid)) {
@@ -474,13 +487,14 @@ class GroupJamRepository(
         emoji: String,
         senderName: String,
     ): Result<Unit> = try {
-        requireUserId()
+        val uid = requireUserId()
         val safeEmoji = emoji.trim().take(16).ifBlank { "🔥" }
         val safeSender = senderName.trim().take(60).ifBlank { "Friend" }
         sessionsCollection.document(sessionId).update(
             mapOf(
                 "lastReactionEmoji" to safeEmoji,
                 "lastReactionBy" to safeSender,
+                "lastReactionByUid" to uid,
                 "lastReactionAtMs" to System.currentTimeMillis(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ),
@@ -580,6 +594,7 @@ class GroupJamRepository(
         val updatedNames = session.memberNames.filterKeys { it != targetUid }
         val updatedPhotos = session.memberPhotos.filterKeys { it != targetUid }
         val updatedInvites = session.invitedUids.filterNot { it == targetUid }
+        val updatedKicked = (session.kickedUids + targetUid).distinct().take(100)
 
         sessionsCollection.document(session.id).update(
             mapOf(
@@ -587,6 +602,7 @@ class GroupJamRepository(
                 "memberNames" to updatedNames,
                 "memberPhotos" to updatedPhotos,
                 "invitedUids" to updatedInvites,
+                "kickedUids" to updatedKicked,
                 "updatedAt" to FieldValue.serverTimestamp(),
             ),
         ).await()

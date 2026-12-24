@@ -41,73 +41,102 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 -d > app/google-services.json
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
             else
-              echo "::error::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON in GitHub Actions Secrets (copy from app/google-services.json in AI Studio) so Google Sign-In builds cleanly."
+              echo "::error::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON in GitHub Actions Secrets."
               exit 1
             fi
           else
             echo "Found committed app/google-services.json"
           fi
 
-      - name: Restore consistent debug keystore for seamless Android updates
+      - name: Validate and restore dedicated Production Release Keystore (fail-closed)
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_SIGNING_CERT_SHA256: ${{ secrets.RELEASE_SIGNING_CERT_SHA256 }}
+          UPDATE_MANIFEST_PUBLIC_KEY: ${{ secrets.UPDATE_MANIFEST_PUBLIC_KEY }}
         run: |
           python3 - <<'PY'
           import base64, os, re, subprocess, sys
 
-          raw = os.environ.get("DEBUG_KEYSTORE_BASE64", "")
-          if not raw.strip() and os.path.exists("debug.keystore.base64"):
-              with open("debug.keystore.base64", "r", encoding="utf-8") as f:
-                  raw = f.read()
-
-          if raw.strip():
-              clean_lines = []
-              for line in raw.splitlines():
-                  s = line.strip()
-                  if not s:
-                      continue
-                  if re.fullmatch(r"[A-Za-z0-9+/=]+", s):
-                      clean_lines.append(s)
-              b64 = "".join(clean_lines)
-              try:
-                  data = base64.b64decode(b64, validate=True)
-                  with open("debug.keystore", "wb") as out:
-                      out.write(data)
-                  subprocess.run(
-                      ["keytool", "-list", "-keystore", "debug.keystore", "-storepass", "android"],
-                      check=True,
-                  )
-                  print("Successfully restored and verified debug.keystore")
-                  sys.exit(0)
-              except Exception as exc:
-                  print(f"::warning::Failed to decode DEBUG_KEYSTORE_BASE64 ({exc}); falling back to fresh keystore")
-                  if os.path.exists("debug.keystore"):
-                      os.remove("debug.keystore")
-
-          if not os.path.exists("debug.keystore"):
-              print("::warning::Generating temporary debug.keystore — set valid DEBUG_KEYSTORE_BASE64 in GitHub Secrets for in-place updates and Google Sign-In.")
-              subprocess.run(
-                  [
-                      "keytool", "-genkeypair", "-v",
-                      "-keystore", "debug.keystore",
-                      "-storepass", "android",
-                      "-alias", "androiddebugkey",
-                      "-keypass", "android",
-                      "-keyalg", "RSA",
-                      "-keysize", "2048",
-                      "-validity", "10000",
-                      "-dname", "CN=Android Debug,O=Android,C=US",
-                  ],
-                  check=True,
+          required = [
+              "RELEASE_KEYSTORE_BASE64",
+              "RELEASE_STORE_PASSWORD",
+              "RELEASE_KEY_PASSWORD",
+              "RELEASE_SIGNING_CERT_SHA256",
+              "UPDATE_MANIFEST_PUBLIC_KEY",
+          ]
+          missing = [name for name in required if not os.environ.get(name, "").strip()]
+          if missing:
+              print(
+                  "::error::Release build aborted (fail-closed). Missing required GitHub Actions secrets: "
+                  + ", ".join(missing)
+                  + ". Configure a dedicated production upload keystore (alias 'upload') and "
+                  + "Ed25519 UPDATE_MANIFEST_PUBLIC_KEY in GitHub Secrets. "
+                  + "Debug keystore signing and unsigned update builds are strictly prohibited for release."
               )
+              sys.exit(1)
 
-          info = subprocess.check_output(
-              ["keytool", "-list", "-v", "-keystore", "debug.keystore", "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android"],
+          pub_pem = os.environ["UPDATE_MANIFEST_PUBLIC_KEY"].strip()
+          pub_b64 = (
+              pub_pem.replace("-----BEGIN PUBLIC KEY-----", "")
+              .replace("-----END PUBLIC KEY-----", "")
+          )
+          pub_b64 = re.sub(r"\s+", "", pub_b64)
+          try:
+              pub_der = base64.b64decode(pub_b64, validate=True)
+          except Exception as exc:
+              print(f"::error::Invalid base64 in UPDATE_MANIFEST_PUBLIC_KEY: {exc}")
+              sys.exit(1)
+          ed25519_spki_prefix = bytes.fromhex("302a300506032b6570032100")
+          if len(pub_der) != 44 or not pub_der.startswith(ed25519_spki_prefix):
+              print(
+                  "::error::UPDATE_MANIFEST_PUBLIC_KEY must be a valid base64/PEM X.509 SPKI Ed25519 public key (44 bytes DER)."
+              )
+              sys.exit(1)
+
+          runner_temp = os.environ.get("RUNNER_TEMP", "/tmp")
+          keystore_path = os.path.join(runner_temp, "upload-release.jks")
+          b64 = re.sub(r"\s+", "", os.environ["RELEASE_KEYSTORE_BASE64"])
+          try:
+              data = base64.b64decode(b64, validate=True)
+          except Exception as exc:
+              print(f"::error::Invalid base64 in RELEASE_KEYSTORE_BASE64: {exc}")
+              sys.exit(1)
+
+          fd = os.open(keystore_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "wb") as out:
+              out.write(data)
+
+          env = os.environ.copy()
+          proc = subprocess.run(
+              [
+                  "keytool", "-list", "-v",
+                  "-keystore", keystore_path,
+                  "-alias", "upload",
+                  "-storepass:env", "RELEASE_STORE_PASSWORD",
+                  "-keypass:env", "RELEASE_KEY_PASSWORD",
+              ],
+              env=env,
+              capture_output=True,
               text=True,
           )
-          for line in info.splitlines():
-              if "SHA1:" in line or "SHA256:" in line:
-                  print("SIGNING_CERT:", line.strip())
+          if proc.returncode != 0:
+              print("::error::Failed to verify release keystore alias 'upload'. Check keystore and passwords.")
+              sys.exit(1)
+
+          sha256_match = re.search(r"SHA256:\s*([0-9A-Fa-f:]+)", proc.stdout)
+          if not sha256_match:
+              print("::error::Could not extract SHA-256 certificate fingerprint from release keystore.")
+              sys.exit(1)
+
+          actual_sha = sha256_match.group(1).replace(":", "").upper()
+          expected_sha = os.environ["RELEASE_SIGNING_CERT_SHA256"].replace(":", "").strip().upper()
+          if actual_sha != expected_sha:
+              print("::error::Release keystore SHA-256 does not match RELEASE_SIGNING_CERT_SHA256 secret.")
+              sys.exit(1)
+
+          print("Verified dedicated production release keystore (alias 'upload') and Ed25519 UPDATE_MANIFEST_PUBLIC_KEY.")
           PY
 
       - name: Set up Gradle 9.3.1
@@ -115,22 +144,22 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Prepare Release Keystore (same signing key for seamless in-place updates)
-        run: |
-          cp debug.keystore upload-release.jks
-          keytool -changealias \
-            -keystore upload-release.jks \
-            -storepass android \
-            -alias androiddebugkey \
-            -destalias upload \
-            -keypass android
+      - name: Run Security & Unit Tests
+        run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Build Production Release APK (non-debuggable for Firebase App Check reCAPTCHA)
+      - name: Build Production Release APK (signed with dedicated release keystore)
         env:
-          KEYSTORE_PATH: ${{ github.workspace }}/upload-release.jks
-          STORE_PASSWORD: android
-          KEY_PASSWORD: android
+          KEYSTORE_PATH: ${{ runner.temp }}/upload-release.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_SIGNING_CERT_SHA256: ${{ secrets.RELEASE_SIGNING_CERT_SHA256 }}
+          UPDATE_MANIFEST_PUBLIC_KEY: ${{ secrets.UPDATE_MANIFEST_PUBLIC_KEY }}
+          APPCHECK_RELEASE_PROVIDER: ${{ vars.APPCHECK_RELEASE_PROVIDER || 'recaptcha' }}
         run: gradle :app:assembleRelease --no-build-cache --stacktrace
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/upload-release.jks"
 
       - name: Prepare versioned APK
         id: version
@@ -140,7 +169,6 @@ jobs:
           LATEST_APK_NAME="JH-Music-latest.apk"
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           cp app/build/outputs/apk/release/app-release.apk "${LATEST_APK_NAME}"
-          rm -f upload-release.jks
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "latest_apk_name=${LATEST_APK_NAME}" >> "$GITHUB_OUTPUT"

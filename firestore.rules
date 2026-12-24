@@ -69,6 +69,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
              data.backupType is string && data.backupType in ['music_history', 'chat_archive'] &&
              data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10 &&
+             (!('backupFormatVersion' in data) || (data.backupFormatVersion is string && data.backupFormatVersion in ['JHE2', 'JHE1', 'JHB1'])) &&
              data.payloadBase64 is string && data.payloadBase64.size() >= 1 && data.payloadBase64.size() <= 700000 &&
              data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 1000000 &&
              data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 50000 &&
@@ -76,7 +77,24 @@ service cloud.firestore {
              data.searchCount is int && data.searchCount >= 0 && data.searchCount <= 50000 &&
              data.favoriteCount is int && data.favoriteCount >= 0 && data.favoriteCount <= 50000 &&
              data.playlistCount is int && data.playlistCount >= 0 && data.playlistCount <= 50000 &&
+             (!('photoGifCount' in data) || (data.photoGifCount is int && data.photoGifCount >= 0 && data.photoGifCount <= 50000)) &&
+             (!('voiceCount' in data) || (data.voiceCount is int && data.voiceCount >= 0 && data.voiceCount <= 50000)) &&
              data.encrypted is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatBackupMetadata(data) {
+      return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
+             data.backupType == 'chat_archive_meta' &&
+             data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10 &&
+             (!('backupFormatVersion' in data) || (data.backupFormatVersion is string && data.backupFormatVersion in ['JHE2', 'JHE1', 'JHB1'])) &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 1000000 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 50000 &&
+             data.photoGifCount is int && data.photoGifCount >= 0 && data.photoGifCount <= 50000 &&
+             data.voiceCount is int && data.voiceCount >= 0 && data.voiceCount <= 50000 &&
+             data.encrypted is bool &&
+             (!('integrityVerified' in data) || data.integrityVerified is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -96,6 +114,8 @@ service cloud.firestore {
     function isDeveloperUser() {
       return isSignedIn() &&
              ('email' in request.auth.token) &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
              request.auth.token.email == 'janiruhansaga2025@gmail.com';
     }
 
@@ -105,12 +125,227 @@ service cloud.firestore {
              ('officialCommunity' in roomData && roomData.officialCommunity == true && isDeveloperUser());
     }
 
+    function isSelfOnlyMapChange(ex, inc, field) {
+      return ((field in inc && inc[field] is map) ? inc[field] : {})
+        .diff((field in ex && ex[field] is map) ? ex[field] : {})
+        .affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    function isMapDiffInviteOnly(diffObj, memberUids) {
+      return diffObj.changedKeys().size() == 0 &&
+             diffObj.removedKeys().size() == 0 &&
+             diffObj.addedKeys().hasOnly(memberUids);
+    }
+
+    function isInviteOnlyMemberNamesChange(ex, inc) {
+      return isMapDiffInviteOnly(
+        (('memberNames' in inc && inc.memberNames is map) ? inc.memberNames : {})
+          .diff(('memberNames' in ex && ex.memberNames is map) ? ex.memberNames : {}),
+        inc.memberUids
+      );
+    }
+
+    function isChatRoomLastMessageUpdate(ex, inc, changed) {
+      return request.auth.uid in ex.memberUids &&
+             inc.lastSenderId == request.auth.uid &&
+             changed.hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'updatedAt']) &&
+             (!('onlyAdminsCanMessage' in ex && ex.onlyAdminsCanMessage == true) || isRoomAdmin(ex));
+    }
+
+    function isChatRoomAdminUpdate(changed) {
+      return changed.hasOnly(['name', 'description', 'memberUids', 'memberNames', 'memberTags', 'adminUids', 'onlyAdminsCanMessage', 'onlyAdminsCanEditInfo', 'membersCanInvite', 'publicJoin', 'updatedAt']);
+    }
+
+    function isChatRoomPublicSelfJoin(ex, inc, changed) {
+      return ('publicJoin' in ex && ex.publicJoin == true) &&
+             ('community' in ex && ex.community == true) &&
+             changed.hasOnly(['memberUids', 'memberNames', 'memberTags', 'updatedAt']) &&
+             request.auth.uid in inc.memberUids &&
+             inc.memberUids.size() == ex.memberUids.size() + 1 &&
+             inc.memberUids.hasAll(ex.memberUids) &&
+             (!('memberNames' in changed) || isSelfOnlyMapChange(ex, inc, 'memberNames')) &&
+             (!('memberTags' in changed) || isSelfOnlyMapChange(ex, inc, 'memberTags'));
+    }
+
+    function isChatRoomMemberInfoEdit(ex, changed) {
+      return changed.hasOnly(['name', 'description', 'updatedAt']) &&
+             !('onlyAdminsCanEditInfo' in ex && ex.onlyAdminsCanEditInfo == true);
+    }
+
+    function isChatRoomMemberSelfLeaveOrSync(ex, inc, changed) {
+      return changed.hasOnly(['memberUids', 'memberNames', 'memberTags', 'updatedAt']) &&
+             (
+               inc.memberUids == ex.memberUids ||
+               (!(request.auth.uid in inc.memberUids) &&
+                inc.memberUids.size() == ex.memberUids.size() - 1 &&
+                ex.memberUids.hasAll(inc.memberUids))
+             ) &&
+             (!('memberNames' in changed) || isSelfOnlyMapChange(ex, inc, 'memberNames')) &&
+             (!('memberTags' in changed) || isSelfOnlyMapChange(ex, inc, 'memberTags'));
+    }
+
+    function isChatRoomMemberInvite(ex, inc, changed) {
+      return ('membersCanInvite' in ex && ex.membersCanInvite == true) &&
+             changed.hasOnly(['memberUids', 'memberNames', 'updatedAt']) &&
+             inc.memberUids.hasAll(ex.memberUids) &&
+             (!('memberNames' in changed) || isInviteOnlyMemberNamesChange(ex, inc));
+    }
+
+    function isChatRoomActionDispatched(ex, inc, changed) {
+      return inc.groupChat == ex.groupChat &&
+             inc.createdBy == ex.createdBy &&
+             inc.createdAt == ex.createdAt &&
+             (!('community' in ex) || inc.community == ex.community) &&
+             (!('officialCommunity' in ex) || inc.officialCommunity == ex.officialCommunity) &&
+             (
+               ('lastMessageText' in changed || 'lastMessageType' in changed || 'lastSenderId' in changed || ex.groupChat == false)
+                 ? isChatRoomLastMessageUpdate(ex, inc, changed)
+                 : !(request.auth.uid in ex.memberUids)
+                   ? (
+                       (isRoomAdmin(ex) && isChatRoomAdminUpdate(changed)) ||
+                       isChatRoomPublicSelfJoin(ex, inc, changed)
+                     )
+                   : isRoomAdmin(ex)
+                     ? isChatRoomAdminUpdate(changed)
+                     : ('name' in changed || 'description' in changed)
+                       ? isChatRoomMemberInfoEdit(ex, changed)
+                       : (inc.memberUids.size() > ex.memberUids.size())
+                         ? isChatRoomMemberInvite(ex, inc, changed)
+                         : (
+                             isChatRoomMemberSelfLeaveOrSync(ex, inc, changed) ||
+                             (inc.memberUids == ex.memberUids && isChatRoomMemberInvite(ex, inc, changed))
+                           )
+             );
+    }
+
+    function isChatRoomActionAllowed(ex, inc) {
+      return isChatRoomActionDispatched(ex, inc, inc.diff(ex).affectedKeys());
+    }
+
+    function isJamHostUpdate(changed) {
+      return changed.hasOnly([
+        'name', 'hostUid', 'hostName', 'active',
+        'guestsCanAdd', 'guestsCanControl',
+        'memberUids', 'memberNames', 'memberPhotos', 'invitedUids', 'kickedUids',
+        'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+        'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
+        'playing', 'positionMs', 'playbackUpdatedAtMs',
+        'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionByUid', 'lastReactionAtMs',
+        'updatedAt'
+      ]);
+    }
+
+    function isJamSelfJoin(ex, inc, changed) {
+      return changed.hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt']) &&
+             !('kickedUids' in ex && request.auth.uid in ex.kickedUids) &&
+             request.auth.uid in inc.memberUids &&
+             inc.memberUids.size() == ex.memberUids.size() + 1 &&
+             inc.memberUids.hasAll(ex.memberUids) &&
+             (!('memberNames' in changed) || isSelfOnlyMapChange(ex, inc, 'memberNames')) &&
+             (!('memberPhotos' in changed) || isSelfOnlyMapChange(ex, inc, 'memberPhotos'));
+    }
+
+    function isJamGuestLeave(ex, inc, changed) {
+      return changed.hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt']) &&
+             !(request.auth.uid in inc.memberUids) &&
+             inc.memberUids.size() == ex.memberUids.size() - 1 &&
+             ex.memberUids.hasAll(inc.memberUids) &&
+             (!('memberNames' in changed) || isSelfOnlyMapChange(ex, inc, 'memberNames')) &&
+             (!('memberPhotos' in changed) || isSelfOnlyMapChange(ex, inc, 'memberPhotos'));
+    }
+
+    function isJamGuestQueueEdit(ex, inc, changed) {
+      return ex.guestsCanAdd == true &&
+             changed.hasOnly(['queue', 'updatedAt']) &&
+             (
+               (inc.queue.size() == ex.queue.size() + 1)
+                 ? (
+                     inc.queue.hasAll(ex.queue) &&
+                     inc.queue[ex.queue.size()] is map &&
+                     inc.queue[ex.queue.size()].addedByUid == request.auth.uid
+                   )
+                 : (
+                     ex.queue.size() >= 1 &&
+                     inc.queue.size() == ex.queue.size() - 1 &&
+                     ex.queue.hasAll(inc.queue) &&
+                     (ex.queue.size() > 1 || ex.queue[0].addedByUid == request.auth.uid) &&
+                     (ex.currentQueueIndex < 0 ||
+                      ex.currentQueueIndex >= ex.queue.size() ||
+                      ex.queue[ex.currentQueueIndex].addedByUid == request.auth.uid ||
+                      ex.queue[ex.currentQueueIndex] in inc.queue)
+                   )
+             );
+    }
+
+    function isJamGuestReaction(inc, changed) {
+      return changed.hasOnly(['lastReactionEmoji', 'lastReactionBy', 'lastReactionByUid', 'lastReactionAtMs', 'updatedAt']) &&
+             'lastReactionByUid' in inc &&
+             inc.lastReactionByUid == request.auth.uid;
+    }
+
+    function isJamGuestPlaybackControl(ex, changed) {
+      return ex.guestsCanControl == true &&
+             changed.hasOnly([
+               'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+               'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
+               'playing', 'positionMs', 'playbackUpdatedAtMs', 'updatedAt'
+             ]);
+    }
+
+    function isJamGuestUpdate(ex, inc, changed) {
+      return ('memberUids' in changed || 'memberNames' in changed || 'memberPhotos' in changed)
+        ? isJamGuestLeave(ex, inc, changed)
+        : ('queue' in changed)
+          ? isJamGuestQueueEdit(ex, inc, changed)
+          : ('lastReactionEmoji' in changed || 'lastReactionBy' in changed || 'lastReactionByUid' in changed || 'lastReactionAtMs' in changed)
+            ? isJamGuestReaction(inc, changed)
+            : isJamGuestPlaybackControl(ex, changed);
+    }
+
+    function isJamActionDispatched(ex, inc, changed) {
+      return ex.active == true &&
+             inc.createdBy == ex.createdBy &&
+             inc.roomCode == ex.roomCode &&
+             inc.createdAt == ex.createdAt &&
+             (
+               ex.hostUid == request.auth.uid
+                 ? isJamHostUpdate(changed)
+                 : !(request.auth.uid in ex.memberUids)
+                   ? isJamSelfJoin(ex, inc, changed)
+                   : isJamGuestUpdate(ex, inc, changed)
+             );
+    }
+
+    function isJamActionAllowed(ex, inc) {
+      return isJamActionDispatched(ex, inc, inc.diff(ex).affectedKeys());
+    }
+
+    function isLiveRoomMember(roomId) {
+      return exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids;
+    }
+
+    function isLivePublicCommunity(roomId) {
+      return exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
+             'publicJoin' in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data &&
+             get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.publicJoin == true;
+    }
+
     function isValidChatUser(data) {
+      let emailHidden = ('hideEmail' in data && data.hideEmail == true);
+      let hasTokenEmail = ('email' in request.auth.token && request.auth.token.email is string);
       return data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              (!('nickname' in data) || data.nickname == null || (data.nickname is string && data.nickname.size() <= 40)) &&
              (!('memberTag' in data) || data.memberTag == null || (data.memberTag is string && data.memberTag.size() <= 24)) &&
-             data.emailLower is string && data.emailLower.size() >= 3 && data.emailLower.size() <= 254 &&
+             data.emailLower is string &&
+             (
+               (emailHidden && data.emailLower == '') ||
+               (!emailHidden &&
+                data.emailLower.size() >= 3 &&
+                data.emailLower.size() <= 254 &&
+                (!hasTokenEmail || data.emailLower == request.auth.token.email.lower()))
+             ) &&
              (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              data.discoverable is bool &&
              (!('hideEmail' in data) || data.hideEmail is bool) &&
@@ -124,10 +359,10 @@ service cloud.firestore {
              data.toUid is string && isValidId(data.toUid) &&
              data.fromUid != data.toUid &&
              data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 100 &&
-             data.fromEmail is string && data.fromEmail.size() >= 3 && data.fromEmail.size() <= 254 &&
+             data.fromEmail is string && data.fromEmail.size() <= 254 &&
              (!('fromPhotoUrl' in data) || data.fromPhotoUrl == null || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 500)) &&
              data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 100 &&
-             data.toEmail is string && data.toEmail.size() >= 3 && data.toEmail.size() <= 254 &&
+             data.toEmail is string && data.toEmail.size() <= 254 &&
              (!('toPhotoUrl' in data) || data.toPhotoUrl == null || (data.toPhotoUrl is string && data.toPhotoUrl.size() <= 500)) &&
              data.participantUids is list && data.participantUids.size() == 2 &&
              data.fromUid in data.participantUids && data.toUid in data.participantUids &&
@@ -141,10 +376,10 @@ service cloud.firestore {
              data.userBId is string && isValidId(data.userBId) &&
              data.userAId < data.userBId &&
              data.userAName is string && data.userAName.size() >= 1 && data.userAName.size() <= 100 &&
-             data.userAEmail is string && data.userAEmail.size() >= 3 && data.userAEmail.size() <= 254 &&
+             data.userAEmail is string && data.userAEmail.size() <= 254 &&
              (!('userAPhotoUrl' in data) || data.userAPhotoUrl == null || (data.userAPhotoUrl is string && data.userAPhotoUrl.size() <= 500)) &&
              data.userBName is string && data.userBName.size() >= 1 && data.userBName.size() <= 100 &&
-             data.userBEmail is string && data.userBEmail.size() >= 3 && data.userBEmail.size() <= 254 &&
+             data.userBEmail is string && data.userBEmail.size() <= 254 &&
              (!('userBPhotoUrl' in data) || data.userBPhotoUrl == null || (data.userBPhotoUrl is string && data.userBPhotoUrl.size() <= 500)) &&
              data.memberUids is list && data.memberUids.size() == 2 &&
              data.memberUids[0] == data.userAId && data.memberUids[1] == data.userBId &&
@@ -193,7 +428,7 @@ service cloud.firestore {
              (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 300)) &&
              (!('mentionedUids' in data) || (data.mentionedUids is list && data.mentionedUids.size() <= 30)) &&
              data.mediaBase64 is string && data.mediaBase64.size() <= 400000 &&
-             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && (data.mediaUrl == '' || (data.mediaUrl.size() <= 600 && data.mediaUrl.matches('^https://.*'))))) &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && (data.mediaUrl == '' || (data.mediaUrl.size() <= 600 && data.mediaUrl.matches('^https://(fonts\\.gstatic\\.com/s/e/notoemoji/|upload\\.wikimedia\\.org/wikipedia/).*'))))) &&
              data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 60000 &&
              data.oneTime is bool &&
              data.consumed is bool &&
@@ -214,17 +449,18 @@ service cloud.firestore {
              (!(request.auth.uid in next) || (next[request.auth.uid] is string && next[request.auth.uid].size() >= 1 && next[request.auth.uid].size() <= 16));
     }
 
-    function isValidChatMessageUpdate(ex, inc) {
+    function isValidChatMessageUpdate(roomId, ex, inc) {
       let changed = inc.diff(ex).affectedKeys();
-      let isMemberOrPublic = (request.auth.uid in ex.memberUids) ||
-                             ('publicCommunity' in ex && ex.publicCommunity == true);
+      let isLivePrivateMember = (request.auth.uid in ex.memberUids) && isLiveRoomMember(roomId);
+      let isLiveMemberOrPublic = isLivePrivateMember ||
+                                 ('publicCommunity' in ex && ex.publicCommunity == true && isLivePublicCommunity(roomId));
       return inc.updatedAt is timestamp &&
              inc.updatedAt <= request.time &&
              (
                // Action 1: Recipient consumes a View-Once photo and wipes mediaBase64 permanently
                (
                  changed.hasOnly(['consumed', 'viewedBy', 'mediaBase64', 'updatedAt']) &&
-                 isMemberOrPublic &&
+                 isLiveMemberOrPublic &&
                  request.auth.uid != ex.senderId &&
                  ex.oneTime == true &&
                  ex.consumed == false &&
@@ -236,7 +472,7 @@ service cloud.firestore {
                // Action 2: Private chat member acknowledges saving non-one-time message locally / to Google Drive
                (
                  changed.hasOnly(['archivedBy', 'updatedAt']) &&
-                 request.auth.uid in ex.memberUids &&
+                 isLivePrivateMember &&
                  !('publicCommunity' in ex && ex.publicCommunity == true) &&
                  ex.oneTime == false &&
                  'archivedBy' in inc &&
@@ -249,7 +485,7 @@ service cloud.firestore {
                // Action 3: Room member toggles ONLY their own emoji reaction on a message
                (
                  changed.hasOnly(['reactions', 'updatedAt']) &&
-                 isMemberOrPublic &&
+                 isLiveMemberOrPublic &&
                  'reactions' in inc &&
                  isValidReactionUpdate(ex, inc)
                )
@@ -285,6 +521,7 @@ service cloud.firestore {
              data.tracks is list && data.tracks.size() <= 200 && data.tracks.size() == data.trackCount &&
              (data.tracks.size() == 0 || (data.tracks[0] is map && data.tracks[0].title is string && data.tracks[0].artist is string)) &&
              (!('likedByUids' in data) || (data.likedByUids is list && data.likedByUids.size() <= 500 && (data.likedByUids.size() == 0 || data.likedByUids[0] is string))) &&
+             (!('savedByUids' in data) || (data.savedByUids is list && data.savedByUids.size() <= 500 && (data.savedByUids.size() == 0 || data.savedByUids[0] is string))) &&
              (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000)) &&
              (!('savesCount' in data) || (data.savesCount is int && data.savesCount >= 0 && data.savesCount <= 100000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -322,7 +559,9 @@ service cloud.firestore {
              data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
              data.releaseNotes is string && data.releaseNotes.size() <= 1000 &&
              data.downloadUrl is string && data.downloadUrl.size() >= 10 && data.downloadUrl.size() <= 500 &&
-             data.downloadUrl.matches('^https://.*') &&
+             data.downloadUrl.matches('^https://(github\\.com/janiruhansaga/Music\\.app/releases/|objects\\.githubusercontent\\.com/|release-assets\\.githubusercontent\\.com/|janiruhansaga\\.com/|www\\.janiruhansaga\\.com/).*') &&
+             (!('sha256' in data) || (data.sha256 is string && (data.sha256 == '' || data.sha256.matches('^[a-fA-F0-9]{64}$')))) &&
+             (!('signature' in data) || (data.signature is string && data.signature.size() <= 512)) &&
              data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -344,6 +583,7 @@ service cloud.firestore {
              (!('memberPhotos' in data) || data.memberPhotos == null || (data.memberPhotos is map && data.memberPhotos.size() <= 30)) &&
              data.invitedUids is list && data.invitedUids.size() <= 50 &&
              (data.invitedUids.size() == 0 || data.invitedUids[0] is string) &&
+             (!('kickedUids' in data) || (data.kickedUids is list && data.kickedUids.size() <= 100 && (data.kickedUids.size() == 0 || data.kickedUids[0] is string))) &&
              data.currentTrackId is string && data.currentTrackId.size() <= 128 &&
              data.currentTrackTitle is string && data.currentTrackTitle.size() <= 200 &&
              data.currentTrackArtist is string && data.currentTrackArtist.size() <= 150 &&
@@ -357,6 +597,7 @@ service cloud.firestore {
              (data.queue.size() == 0 || data.queue[0] is map) &&
              (!('lastReactionEmoji' in data) || data.lastReactionEmoji == null || (data.lastReactionEmoji is string && data.lastReactionEmoji.size() <= 16)) &&
              (!('lastReactionBy' in data) || data.lastReactionBy == null || (data.lastReactionBy is string && data.lastReactionBy.size() <= 60)) &&
+             (!('lastReactionByUid' in data) || data.lastReactionByUid == null || (data.lastReactionByUid is string && isValidId(data.lastReactionByUid))) &&
              (!('lastReactionAtMs' in data) || data.lastReactionAtMs == null || (data.lastReactionAtMs is int && data.lastReactionAtMs >= 0)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -429,29 +670,50 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(playlistId);
       }
 
-      // Subcollection: /users/{userId}/backups/{backupId} (Private Auto-Backup & Reinstall Restore)
+      // Subcollection: /users/{userId}/backups/{backupId} (Private Auto-Backup, Lightweight Metadata & Reinstall Restore)
       match /backups/{backupId} {
-        allow get: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive'];
+        allow get: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive', 'chat_archive_meta'];
         allow list: if isOwner(userId) && isValidId(userId);
 
         allow create: if isOwner(userId) &&
                          isValidId(userId) &&
-                         backupId in ['music_history', 'chat_archive'] &&
-                         isValidUserCloudBackup(incoming()) &&
-                         incoming().backupType == backupId &&
-                         incoming().keys().hasAll(['userId', 'backupType', 'schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'backupType', 'schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'createdAt', 'updatedAt']);
+                         (
+                           (
+                             backupId in ['music_history', 'chat_archive'] &&
+                             isValidUserCloudBackup(incoming()) &&
+                             incoming().backupType == backupId &&
+                             incoming().keys().hasAll(['userId', 'backupType', 'schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'createdAt', 'updatedAt']) &&
+                             incoming().keys().hasOnly(['userId', 'backupType', 'schemaVersion', 'backupFormatVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'photoGifCount', 'voiceCount', 'encrypted', 'createdAt', 'updatedAt'])
+                           ) ||
+                           (
+                             backupId == 'chat_archive_meta' &&
+                             isValidChatBackupMetadata(incoming()) &&
+                             incoming().keys().hasAll(['userId', 'backupType', 'schemaVersion', 'sizeBytes', 'itemCount', 'photoGifCount', 'voiceCount', 'encrypted', 'createdAt', 'updatedAt']) &&
+                             incoming().keys().hasOnly(['userId', 'backupType', 'schemaVersion', 'backupFormatVersion', 'sizeBytes', 'itemCount', 'photoGifCount', 'voiceCount', 'encrypted', 'integrityVerified', 'createdAt', 'updatedAt'])
+                           )
+                         );
 
         allow update: if isOwner(userId) &&
                          isValidId(userId) &&
-                         backupId in ['music_history', 'chat_archive'] &&
-                         isValidUserCloudBackup(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().backupType == existing().backupType &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'encrypted', 'updatedAt']);
+                         // Server-side anti-downgrade: once encrypted, a backup can NEVER be overwritten with plaintext
+                         (!('encrypted' in existing()) || existing().encrypted != true || incoming().encrypted == true) &&
+                         (
+                           (
+                             backupId in ['music_history', 'chat_archive'] &&
+                             isValidUserCloudBackup(incoming()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'backupFormatVersion', 'payloadBase64', 'sizeBytes', 'itemCount', 'historyCount', 'searchCount', 'favoriteCount', 'playlistCount', 'photoGifCount', 'voiceCount', 'encrypted', 'updatedAt'])
+                           ) ||
+                           (
+                             backupId == 'chat_archive_meta' &&
+                             isValidChatBackupMetadata(incoming()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'backupFormatVersion', 'sizeBytes', 'itemCount', 'photoGifCount', 'voiceCount', 'encrypted', 'integrityVerified', 'updatedAt'])
+                           )
+                         );
 
-        allow delete: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive'];
+        allow delete: if isOwner(userId) && isValidId(userId) && backupId in ['music_history', 'chat_archive', 'chat_archive_meta'];
       }
 
       // Subcollection: /users/{userId}/devices/{deviceId} (Multi-Device Session Registry — up to 2 linked devices)
@@ -569,7 +831,10 @@ service cloud.firestore {
                        isValidChatRoom(incoming()) &&
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
-                       (!('officialCommunity' in incoming() && incoming().officialCommunity == true) || roomId == 'jh_music_official_community') &&
+                       (
+                         (!('officialCommunity' in incoming() && incoming().officialCommunity == true) && roomId != 'jh_music_official_community') ||
+                         (roomId == 'jh_music_official_community' && isDeveloperUser())
+                       ) &&
                        incoming().keys().hasAll(['groupChat', 'name', 'createdBy', 'memberUids', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['groupChat', 'community', 'officialCommunity', 'publicJoin', 'name', 'description', 'createdBy', 'memberUids', 'memberNames', 'memberTags', 'adminUids', 'onlyAdminsCanMessage', 'onlyAdminsCanEditInfo', 'membersCanInvite', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'createdAt', 'updatedAt']) &&
                        (
@@ -584,77 +849,24 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(roomId) &&
-                       isValidChatRoom(incoming()) &&
-                       incoming().groupChat == existing().groupChat &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
-                       (!('community' in existing()) || incoming().community == existing().community) &&
-                       (!('officialCommunity' in existing()) || incoming().officialCommunity == existing().officialCommunity) &&
-                       (
-                         // Action 1: Allowed member updates last-message preview metadata
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           (!('onlyAdminsCanMessage' in existing() && existing().onlyAdminsCanMessage == true) || isRoomAdmin(existing())) &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().name == existing().name &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'updatedAt'])
-                         ) ||
-                         // Action 2: Room admin manages name, description, permissions, admins, tags, and members
-                         (
-                           existing().groupChat == true &&
-                           isRoomAdmin(existing()) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'memberNames', 'memberTags', 'adminUids', 'onlyAdminsCanMessage', 'onlyAdminsCanEditInfo', 'membersCanInvite', 'publicJoin', 'updatedAt'])
-                         ) ||
-                         // Action 3: Any signed-in user self-joins a public-join Community (adds ONLY self)
-                         (
-                           ('community' in existing() && existing().community == true) &&
-                           ('publicJoin' in existing() && existing().publicJoin == true) &&
-                           !(request.auth.uid in existing().memberUids) &&
-                           request.auth.uid in incoming().memberUids &&
-                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberTags', 'updatedAt'])
-                         ) ||
-                         // Action 4: Member leaves group/community (removes ONLY self) or syncs own display name/tag
-                         (
-                           existing().groupChat == true &&
-                           request.auth.uid in existing().memberUids &&
-                           (
-                             incoming().memberUids == existing().memberUids ||
-                             (!(request.auth.uid in incoming().memberUids) &&
-                              incoming().memberUids.size() == existing().memberUids.size() - 1 &&
-                              existing().memberUids.hasAll(incoming().memberUids))
-                           ) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberTags', 'updatedAt'])
-                         ) ||
-                         // Action 5: Member edits group/community name/description when onlyAdminsCanEditInfo is false
-                         (
-                           existing().groupChat == true &&
-                           request.auth.uid in existing().memberUids &&
-                           !('onlyAdminsCanEditInfo' in existing() && existing().onlyAdminsCanEditInfo == true) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt'])
-                         ) ||
-                         // Action 6: Member invites new friends when membersCanInvite is true
-                         (
-                           existing().groupChat == true &&
-                           request.auth.uid in existing().memberUids &&
-                           ('membersCanInvite' in existing() && existing().membersCanInvite == true) &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
-                         )
-                       );
+                       isChatRoomActionAllowed(resource.data, request.resource.data) &&
+                       isValidChatRoom(request.resource.data);
 
-      allow delete: if isSignedIn() && isValidId(roomId) && (existing().createdBy == request.auth.uid || isRoomAdmin(existing()));
+      allow delete: if isSignedIn() && isValidId(roomId) && (
+        (('officialCommunity' in existing() && existing().officialCommunity == true) || roomId == 'jh_music_official_community')
+          ? isDeveloperUser()
+          : (existing().createdBy == request.auth.uid || isRoomAdmin(existing()))
+      );
 
       // Subcollection: /chat_rooms/{roomId}/messages/{messageId}
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && (
-          request.auth.uid in existing().memberUids ||
-          ('publicCommunity' in existing() && existing().publicCommunity == true)
+          (request.auth.uid in existing().memberUids && isLiveRoomMember(roomId)) ||
+          ('publicCommunity' in existing() && existing().publicCommunity == true && isLivePublicCommunity(roomId))
         );
-        allow list: if isSignedIn() && (
-          request.auth.uid in existing().memberUids ||
-          ('publicCommunity' in existing() && existing().publicCommunity == true)
+        allow list: if isSignedIn() && isValidId(roomId) && (
+          (request.auth.uid in existing().memberUids && isLiveRoomMember(roomId)) ||
+          ('publicCommunity' in existing() && existing().publicCommunity == true && isLivePublicCommunity(roomId))
         );
 
         allow create: if isSignedIn() &&
@@ -694,16 +906,17 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(messageId) &&
-                         isValidChatMessageUpdate(existing(), incoming());
+                         isValidChatMessageUpdate(roomId, existing(), incoming());
 
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && (
-          existing().senderId == request.auth.uid ||
+          (existing().senderId == request.auth.uid && (isLiveRoomMember(roomId) || ('publicCommunity' in existing() && existing().publicCommunity == true && isLivePublicCommunity(roomId)))) ||
           (
             // Relay auto-cleanup: non-public, non-one-time message already archived by every other member;
-            // the final member deletes the temporary relay copy after saving it locally / to Google Drive.
+            // the final active member deletes the temporary relay copy after saving it locally / to Google Drive.
             !('publicCommunity' in existing() && existing().publicCommunity == true) &&
             existing().oneTime == false &&
             request.auth.uid in existing().memberUids &&
+            isLiveRoomMember(roomId) &&
             'archivedBy' in existing() &&
             existing().archivedBy.size() >= existing().memberUids.size() - 1 &&
             (
@@ -740,7 +953,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['trackTitle', 'artistName', 'lyricsText', 'synced', 'contributorName', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(lyricsId) && existing().contributorUid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(lyricsId) && (existing().contributorUid == request.auth.uid || isDeveloperUser());
     }
 
     // --- Collection: /public_playlists/{playlistId} (YouTube Music-style Community Public Playlists) ---
@@ -755,10 +968,11 @@ service cloud.firestore {
                        isValidPublicPlaylist(incoming()) &&
                        incoming().creatorUid == request.auth.uid &&
                        (!('likedByUids' in incoming()) || incoming().likedByUids.size() == 0) &&
+                       (!('savedByUids' in incoming()) || incoming().savedByUids.size() == 0) &&
                        (!('likesCount' in incoming()) || incoming().likesCount == 0) &&
                        (!('savesCount' in incoming()) || incoming().savesCount == 0) &&
                        incoming().keys().hasAll(['creatorUid', 'creatorName', 'localPlaylistId', 'name', 'publicPlaylist', 'trackCount', 'tracks', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['creatorUid', 'creatorName', 'creatorPhotoUrl', 'localPlaylistId', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'likedByUids', 'likesCount', 'savesCount', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['creatorUid', 'creatorName', 'creatorPhotoUrl', 'localPlaylistId', 'name', 'description', 'coverUrl', 'publicPlaylist', 'trackCount', 'tracks', 'likedByUids', 'savedByUids', 'likesCount', 'savesCount', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(playlistId) &&
@@ -795,12 +1009,17 @@ service cloud.firestore {
                              )
                            )
                          ) ||
-                         // Action 3: Any signed-in user increments savesCount by exactly +1 when saving to library
+                         // Action 3: Any signed-in user records a single unique save (deduplicated via savedByUids)
                          (
                            existing().publicPlaylist == true &&
+                           'savedByUids' in incoming() &&
                            'savesCount' in incoming() &&
+                           (!('savedByUids' in existing()) || !(request.auth.uid in existing().savedByUids)) &&
+                           request.auth.uid in incoming().savedByUids &&
+                           (!('savedByUids' in existing()) || incoming().savedByUids.hasAll(existing().savedByUids)) &&
+                           incoming().savedByUids.size() == (('savedByUids' in existing()) ? existing().savedByUids.size() + 1 : 1) &&
                            incoming().savesCount == (('savesCount' in existing()) ? existing().savesCount + 1 : 1) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['savesCount', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['savedByUids', 'savesCount', 'updatedAt'])
                          )
                        );
 
@@ -862,21 +1081,23 @@ service cloud.firestore {
                        configId == 'latest_release' &&
                        isValidAppReleaseConfig(incoming()) &&
                        incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'sha256', 'signature', 'updatedByUid', 'createdAt', 'updatedAt']);
 
       allow update: if isDeveloperUser() &&
                        configId == 'latest_release' &&
                        isValidAppReleaseConfig(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'updatedByUid', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'releaseNotes', 'downloadUrl', 'sha256', 'signature', 'updatedByUid', 'updatedAt']);
 
       allow delete: if false;
     }
 
     // --- Collection: /jam_sessions/{sessionId} (Real-Time Collaborative Group Jam Sessions) ---
     match /jam_sessions/{sessionId} {
-      // Direct get allowed for active rooms (secret 6-char roomCode embedded in sessionId = jam_<CODE>) or existing members/host
-      allow get: if isSignedIn() && isValidId(sessionId) && (
+      // Direct get allowed for active rooms (secret 6-char roomCode embedded in sessionId = jam_<CODE>) or existing members/host,
+      // strictly blocking kicked users.
+      allow get: if isSignedIn() && isValidId(sessionId) &&
+                    !('kickedUids' in existing() && request.auth.uid in existing().kickedUids) && (
         existing().active == true ||
         request.auth.uid in existing().memberUids ||
         request.auth.uid == existing().hostUid
@@ -898,6 +1119,7 @@ service cloud.firestore {
                        incoming().active == true &&
                        incoming().memberUids.size() == 1 &&
                        request.auth.uid in incoming().memberUids &&
+                       (!('kickedUids' in incoming()) || incoming().kickedUids.size() == 0) &&
                        incoming().keys().hasAll([
                          'roomCode', 'name', 'createdBy', 'hostUid', 'hostName',
                          'active', 'guestsCanAdd', 'guestsCanControl',
@@ -910,81 +1132,18 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'roomCode', 'name', 'createdBy', 'hostUid', 'hostName',
                          'active', 'guestsCanAdd', 'guestsCanControl',
-                         'memberUids', 'memberNames', 'memberPhotos', 'invitedUids',
+                         'memberUids', 'memberNames', 'memberPhotos', 'invitedUids', 'kickedUids',
                          'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
                          'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
                          'playing', 'positionMs', 'playbackUpdatedAtMs',
-                         'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs',
+                         'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionByUid', 'lastReactionAtMs',
                          'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
                        isValidId(sessionId) &&
-                       isValidJamSession(incoming()) &&
-                       existing().active == true &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().roomCode == existing().roomCode &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         // Action 1: Host full control (playback, queue, permissions, invites, kick, transfer host, end session, reactions)
-                         (
-                           existing().hostUid == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'hostUid', 'hostName', 'active',
-                             'guestsCanAdd', 'guestsCanControl',
-                             'memberUids', 'memberNames', 'memberPhotos', 'invitedUids',
-                             'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
-                             'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
-                             'playing', 'positionMs', 'playbackUpdatedAtMs',
-                             'queue', 'lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs',
-                             'updatedAt'
-                           ])
-                         ) ||
-                         // Action 2: Self-join an active Group Jam by room code or invite
-                         (
-                           !(request.auth.uid in existing().memberUids) &&
-                           request.auth.uid in incoming().memberUids &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                           incoming().hostUid == existing().hostUid &&
-                           incoming().active == true &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt'])
-                         ) ||
-                         // Action 3: Non-host member leaves the Group Jam cleanly
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           request.auth.uid != existing().hostUid &&
-                           !(request.auth.uid in incoming().memberUids) &&
-                           existing().memberUids.hasAll(incoming().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
-                           incoming().hostUid == existing().hostUid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'memberPhotos', 'updatedAt'])
-                         ) ||
-                         // Action 4: Joined guest collaboratively updates the shared group song queue (when guestsCanAdd == true)
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           existing().guestsCanAdd == true &&
-                           incoming().hostUid == existing().hostUid &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['queue', 'updatedAt'])
-                         ) ||
-                         // Action 5: Joined member sends a live emoji reaction
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['lastReactionEmoji', 'lastReactionBy', 'lastReactionAtMs', 'updatedAt'])
-                         ) ||
-                         // Action 6: Joined guest co-DJ controls playback (only when Host enabled guestsCanControl)
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           existing().guestsCanControl == true &&
-                           incoming().hostUid == existing().hostUid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
-                             'currentTrackThumbnailUrl', 'currentTrackDurationMs', 'currentQueueIndex',
-                             'playing', 'positionMs', 'playbackUpdatedAtMs', 'updatedAt'
-                           ])
-                         )
-                       );
+                       isJamActionAllowed(resource.data, request.resource.data) &&
+                       isValidJamSession(request.resource.data);
 
       allow delete: if isSignedIn() && isValidId(sessionId) && existing().hostUid == request.auth.uid;
     }

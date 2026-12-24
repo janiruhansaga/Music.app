@@ -18,7 +18,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.data.remote.NewPipeStreamExtractor
@@ -1230,13 +1230,12 @@ class StoryVideoExporter @Inject constructor(
         if (url.isNullOrBlank()) return null
         return runCatching {
             val normalized = ArtworkUrlNormalizer.normalize(url, maxDimension = 512)
-            val loader = ImageLoader(appContext)
             val request = ImageRequest.Builder(appContext)
                 .data(normalized)
                 .size(512, 512)
                 .allowHardware(false)
                 .build()
-            val result = loader.execute(request) as? SuccessResult ?: return@runCatching null
+            val result = appContext.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
             result.drawable.toBitmap(512, 512, Bitmap.Config.ARGB_8888)
         }.getOrNull()
     }

@@ -14,6 +14,23 @@
 .externalNativeBuild
 .cxx
 local.properties
-.env
-debug.keystore
 *-debug.log
+
+# Secrets, environment files, keystores, and signing credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.keystore.base64
+*.p12
+*.pfx
+*.pem
+*.key
+upload-release.jks
+my-upload-key.jks
+debug.keystore
+debug.keystore.base64
+service-account*.json
+firebase-adminsdk*.json
+google-play-service-account*.json

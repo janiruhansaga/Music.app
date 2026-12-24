@@ -94,6 +94,7 @@ import com.example.chat.OFFICIAL_COMMUNITY_DESC
 import com.example.chat.OFFICIAL_COMMUNITY_ID
 import com.example.chat.OFFICIAL_COMMUNITY_NAME
 import com.example.data.cloud.ListeningPresence
+import com.example.security.SecureScreenEffect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,6 +143,7 @@ fun ChatHubScreen(
     onOpenProfilePrivacy: () -> Unit,
     onLockNow: () -> Unit,
 ) {
+    SecureScreenEffect(enabled = true)
     val currentUserId = currentUser.userId
     var showCreateGroupDialog by remember { mutableStateOf(false) }
 

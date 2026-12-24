@@ -108,6 +108,7 @@ import com.example.jam.JamReactionBurst
 import com.example.jam.JamSession
 import com.example.jam.JamUiState
 import com.example.player.PlaybackUiState
+import com.example.security.SensitiveClipboardHelper
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.delay
@@ -1598,8 +1599,7 @@ private fun formatJamDuration(ms: Long): String {
 }
 
 private fun copyJamCode(context: Context, code: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText("JH Music Group Jam Code", code))
+    SensitiveClipboardHelper.copySensitive(context, "JH Music Group Jam Code", code)
 }
 
 private fun shareJamInvite(context: Context, roomName: String, code: String) {

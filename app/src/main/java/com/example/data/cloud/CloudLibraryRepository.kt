@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.local.PlaylistWithSongs
 import com.example.domain.model.Track
+import com.example.security.SafeUrlValidator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -78,10 +79,11 @@ class CloudLibraryRepository(
             db.collection("users").document(userId).collection("favorites")
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudFavoriteTrack::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(CloudFavoriteTrack::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -107,10 +109,11 @@ class CloudLibraryRepository(
             db.collection("users").document(userId).collection("playlists")
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudPlaylist::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(CloudPlaylist::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -319,10 +322,11 @@ class CloudLibraryRepository(
                 .whereEqualTo("publicPlaylist", true)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        PublicPlaylist::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedWith(
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PublicPlaylist::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedWith(
                         compareByDescending<PublicPlaylist> { it.trendingScore() }
                             .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
                     )
@@ -407,6 +411,7 @@ class CloudLibraryRepository(
                     "trackCount" to onlineTracks.size.toLong(),
                     "tracks" to onlineTracks,
                     "likedByUids" to emptyList<String>(),
+                    "savedByUids" to emptyList<String>(),
                     "likesCount" to 0L,
                     "savesCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -487,18 +492,32 @@ class CloudLibraryRepository(
     }
 
     /**
-     * Increments the savesCount on a community Public Playlist by +1 when a user saves a copy.
+     * Atomically records a unique save on a community Public Playlist (deduplicated per UID via savedByUids).
      */
     suspend fun incrementPublicPlaylistSaves(playlistDocId: String): Result<Unit> {
         val docRef = db.collection("public_playlists").document(playlistDocId)
         return try {
-            requireUserId()
-            docRef.update(
-                mapOf(
-                    "savesCount" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
+            val uid = requireUserId()
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction
+                val currentSaved = (snap.get("savedByUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.distinct()
+                    .orEmpty()
+                if (uid in currentSaved || currentSaved.size >= 500) {
+                    return@runTransaction
+                }
+                val currentSaves = (snap.getLong("savesCount") ?: 0L).coerceAtLeast(0L)
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "savedByUids" to (currentSaved + uid),
+                        "savesCount" to (currentSaves + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -521,10 +540,11 @@ class CloudLibraryRepository(
                 .whereArrayContains("friendUids", currentUserId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ListeningPresence::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ListeningPresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -633,10 +653,11 @@ class CloudLibraryRepository(
                 .whereEqualTo("active", true)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        AppPresence::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(AppPresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -664,10 +685,11 @@ class CloudLibraryRepository(
             db.collection("users").document(userId).collection("devices")
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        UserDeviceSession::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(UserDeviceSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -878,9 +900,10 @@ class CloudLibraryRepository(
             .document(CloudAppRelease.LATEST_RELEASE_DOC_ID)
         return try {
             val uid = requireUserId()
-            val email = auth.currentUser?.email.orEmpty()
-            if (!email.equals(CloudAppRelease.DEVELOPER_EMAIL, ignoreCase = true)) {
-                return Result.failure(SecurityException("Only the JH Music developer can broadcast app updates."))
+            val currentUser = auth.currentUser
+            val email = currentUser?.email.orEmpty()
+            if (currentUser?.isEmailVerified != true || !email.equals(CloudAppRelease.DEVELOPER_EMAIL, ignoreCase = true)) {
+                return Result.failure(SecurityException("Only the verified JH Music developer can broadcast app updates."))
             }
 
             val safeVersionCode = versionCode.coerceIn(1, 999_999)
@@ -890,8 +913,10 @@ class CloudLibraryRepository(
             }
             val safeNotes = releaseNotes.trim().take(1000)
             val safeUrl = downloadUrl.trim().take(500)
-            if (!safeUrl.startsWith("https://", ignoreCase = true) || safeUrl.length < 10) {
-                return Result.failure(IllegalArgumentException("Download URL must be a valid https:// link."))
+            if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(safeUrl)) {
+                return Result.failure(
+                    IllegalArgumentException("Download URL must point to an official JH Music GitHub Releases or janiruhansaga.com HTTPS link."),
+                )
             }
 
             val existing = docRef.get().await()

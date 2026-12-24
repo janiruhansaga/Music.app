@@ -19,7 +19,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
@@ -99,13 +99,12 @@ object CardImageExporter {
     suspend fun loadArtworkBitmap(context: Context, url: String?): Bitmap? = withContext(Dispatchers.IO) {
         if (url.isNullOrBlank()) return@withContext null
         runCatching {
-            val loader = ImageLoader(context)
             val request = ImageRequest.Builder(context)
                 .data(url)
                 .size(320, 320)
                 .allowHardware(false)
                 .build()
-            val result = loader.execute(request) as? SuccessResult ?: return@runCatching null
+            val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
             result.drawable.toBitmap(320, 320, Bitmap.Config.ARGB_8888)
         }.getOrNull()
     }

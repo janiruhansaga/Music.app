@@ -3,6 +3,7 @@ package com.example.data.update
 import androidx.compose.runtime.Immutable
 import com.example.BuildConfig
 import com.example.data.cloud.CloudAppRelease
+import com.example.security.SafeUrlValidator
 import com.example.security.SecureEndpointVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -11,7 +12,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -27,6 +27,8 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     val downloadUrl: String,
     val isUpdateAvailable: Boolean,
+    val isSignatureVerified: Boolean = false,
+    val sha256: String = "",
 )
 
 sealed interface UpdateCheckResult {
@@ -39,37 +41,90 @@ sealed interface UpdateCheckResult {
 }
 
 /**
- * Policy-safe In-App Update Checker for JH Music.
- * Automatically checks:
- * 1. Live Firebase Firestore release broadcast (`/app_config/latest_release`)
- * 2. Primary repository manifest (`update/version.json`)
- * 3. GitHub Releases API (`api.github.com/repos/janiruhansaga/Music.app/releases/latest`)
- * 4. Website fallback manifest (`https://janiruhansaga.com/version.json`)
+ * Policy-safe In-App Update Checker for JH Music with fail-closed Ed25519 manifest enforcement.
  *
- * Opens the verified download URL safely in the device browser via `Intent.ACTION_VIEW`
- * (no `REQUEST_INSTALL_PACKAGES` required).
+ * Security invariants:
+ * - Production builds (`!isDebugBuild`) ALWAYS fail closed when `UPDATE_MANIFEST_PUBLIC_KEY` is
+ *   missing or when any candidate (Firestore broadcast, JSON manifest, or GitHub Releases) lacks
+ *   a valid Ed25519 signature over `"$versionCode\n$versionName\n$downloadUrl\n$sha256"` and a
+ *   valid 64-hex SHA-256 digest.
+ * - Whenever `UPDATE_MANIFEST_PUBLIC_KEY` is configured (even in debug builds), unsigned
+ *   candidates from every source (including GitHub Releases and Firestore) are strictly rejected.
+ * - All update feed HTTP requests enforce strict HTTPS allowlisting, manual redirect validation
+ *   (max 5 hops), and strict response body byte limits (`MAX_MANIFEST_BYTES`,
+ *   `MAX_GITHUB_RELEASE_BYTES`).
+ * - Unsigned updates are permitted ONLY via an explicitly isolated debug/testing override when
+ *   `isDebugBuild == true` AND `UPDATE_MANIFEST_PUBLIC_KEY` is blank.
  */
 @Singleton
-class AppUpdateChecker @Inject constructor(
+class AppUpdateChecker internal constructor(
     private val okHttpClient: OkHttpClient,
+    private val manifestPublicKeyProvider: () -> String,
+    private val isDebugBuildProvider: () -> Boolean,
+    private val allowUnsignedDevUpdates: Boolean,
+    private val currentVersionCodeProvider: () -> Int,
+    private val currentVersionNameProvider: () -> String,
+    private val enforcePublicDnsOnRedirects: Boolean = true,
 ) {
+    @Inject
+    constructor(okHttpClient: OkHttpClient) : this(
+        okHttpClient = okHttpClient,
+        manifestPublicKeyProvider = { SecureEndpointVault.updateManifestPublicKey },
+        isDebugBuildProvider = { BuildConfig.DEBUG },
+        allowUnsignedDevUpdates = false,
+        currentVersionCodeProvider = { BuildConfig.VERSION_CODE },
+        currentVersionNameProvider = { BuildConfig.VERSION_NAME },
+        enforcePublicDnsOnRedirects = true,
+    )
+
+    internal fun isUnsignedDevModeAllowed(): Boolean {
+        // Production builds NEVER allow unsigned updates under any circumstance.
+        if (!isDebugBuildProvider()) return false
+        // If a public key is configured, signature enforcement is unconditional even in debug builds.
+        if (manifestPublicKeyProvider().trim().isNotEmpty()) return false
+        return allowUnsignedDevUpdates
+    }
+
+    internal fun isSignatureRequired(): Boolean = !isUnsignedDevModeAllowed()
+
     fun evaluateCloudRelease(cloudRelease: CloudAppRelease?): AppUpdateInfo? {
         if (cloudRelease == null) return null
         val versionName = cloudRelease.latestVersionName.trim()
-        val rawUrl = cloudRelease.downloadUrl.trim().ifBlank { OFFICIAL_UPDATE_URL }
-        if (versionName.isBlank() && cloudRelease.latestVersionCode <= 0) return null
-        if (!SecureEndpointVault.isSafeHttpsUrl(rawUrl)) return null
-        val downloadUrl = normalizeDestinationUrl(rawUrl)
+        val rawUrl = cloudRelease.downloadUrl.trim()
+        if (versionName.isBlank() || cloudRelease.latestVersionCode <= 0) return null
+        if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(rawUrl)) return null
 
-        val isNewer = cloudRelease.latestVersionCode > BuildConfig.VERSION_CODE ||
-            (versionName.isNotBlank() && compareSemVer(versionName, BuildConfig.VERSION_NAME) > 0)
+        val currentCode = currentVersionCodeProvider()
+        val currentName = currentVersionNameProvider()
+        val verification = UpdateManifestVerifier.verify(
+            versionCode = cloudRelease.latestVersionCode,
+            versionName = versionName,
+            downloadUrl = rawUrl,
+            sha256 = cloudRelease.sha256,
+            signatureBase64 = cloudRelease.signature,
+            configuredPublicKeyBase64 = manifestPublicKeyProvider(),
+            currentVersionCode = currentCode,
+            requireUpgrade = false,
+            allowUnsignedInDev = isUnsignedDevModeAllowed(),
+        )
+        if (verification is UpdateManifestVerifier.VerificationResult.Rejected) {
+            return null
+        }
+
+        val downloadUrl = normalizeDestinationUrl(rawUrl)
+        if (downloadUrl.isBlank()) return null
+
+        val isNewer = cloudRelease.latestVersionCode > currentCode ||
+            compareSemVer(versionName, currentName) > 0
 
         return AppUpdateInfo(
             latestVersionCode = cloudRelease.latestVersionCode,
-            latestVersionName = versionName.ifBlank { BuildConfig.VERSION_NAME },
+            latestVersionName = versionName,
             releaseNotes = cloudRelease.releaseNotes.ifBlank { "New JH Music update available." },
             downloadUrl = downloadUrl,
             isUpdateAvailable = isNewer,
+            isSignatureVerified = verification is UpdateManifestVerifier.VerificationResult.VerifiedSigned,
+            sha256 = cloudRelease.sha256.trim().lowercase(),
         )
     }
 
@@ -101,9 +156,19 @@ class AppUpdateChecker @Inject constructor(
     }
 
     fun pickHighestUpdate(candidates: List<AppUpdateInfo>): AppUpdateInfo? {
+        val requireSigned = isSignatureRequired()
+        val hasPublicKey = manifestPublicKeyProvider().trim().isNotEmpty()
+        // Fail closed when signature verification is required and no public key is configured.
+        if (requireSigned && !hasPublicKey) return null
+
         var best: AppUpdateInfo? = null
         for (info in candidates) {
             if (!info.isUpdateAvailable || info.downloadUrl.isBlank()) continue
+            if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(info.downloadUrl)) continue
+            if (requireSigned) {
+                if (!info.isSignatureVerified) continue
+                if (!UpdateManifestVerifier.isValidSha256(info.sha256)) continue
+            }
             val currentBest = best
             if (currentBest == null || isHigherVersion(info, currentBest)) {
                 best = info
@@ -117,35 +182,44 @@ class AppUpdateChecker @Inject constructor(
         cloudRelease: CloudAppRelease? = null,
     ): UpdateCheckResult =
         withContext(Dispatchers.IO) {
+            // Fail closed immediately if signature enforcement is required and public key is missing.
+            if (isSignatureRequired() && manifestPublicKeyProvider().trim().isEmpty()) {
+                return@withContext UpdateCheckResult.Error(
+                    "Update verification key is not configured for this build.",
+                )
+            }
+
             var anySourceSucceeded = false
             val validUpdates = mutableListOf<AppUpdateInfo>()
 
-            // 1. Evaluate live Firestore Cloud Broadcast as ONE candidate (do NOT return early,
-            // so a stale Firestore broadcast can never mask a newer update in update/version.json)
+            // 1. Evaluate live Firestore Cloud Broadcast (strictly verified against manifest policy)
             val cloudInfo = evaluateCloudRelease(cloudRelease)
             if (cloudInfo != null) {
                 anySourceSucceeded = true
                 if (cloudInfo.isUpdateAvailable && cloudInfo.downloadUrl.isNotBlank()) {
-                    val directUrl = resolveDirectDownloadUrlBlocking(cloudInfo.downloadUrl)
-                    validUpdates += cloudInfo.copy(downloadUrl = directUrl)
+                    validUpdates += cloudInfo
                 }
             }
 
             val candidates = buildList {
                 val primary = feedInput.trim().ifBlank { SecureEndpointVault.updateFeedUrl }
                 if (primary.isNotBlank()) add(primary)
-                if ("janiruhansaga/Music.app" !in this) add("janiruhansaga/Music.app")
                 DEFAULT_FALLBACK_SOURCES.forEach { src ->
                     if (src !in this) add(src)
+                }
+                // Only query unsigned GitHub Releases API in explicitly isolated dev/testing mode
+                if (isUnsignedDevModeAllowed() && "janiruhansaga/Music.app" !in this) {
+                    add("janiruhansaga/Music.app")
                 }
             }
 
             var sawNetworkOffline = false
             var sawSslError = false
             var sawHttp404 = false
+            var sawSecurityRejection = false
             var lastErrorDetail: String? = null
 
-            // 2. Query all remote update feeds in parallel and pick strictly the SINGLE highest version
+            // 2. Query remote update feeds in parallel and pick strictly the SINGLE highest verified version
             val results = coroutineScope {
                 candidates.map { source ->
                     async {
@@ -166,6 +240,10 @@ class AppUpdateChecker @Inject constructor(
                         }
                         is SSLException -> {
                             sawSslError = true
+                            lastErrorDetail = err.message
+                        }
+                        is SecurityException -> {
+                            sawSecurityRejection = true
                             lastErrorDetail = err.message
                         }
                         else -> {
@@ -189,9 +267,11 @@ class AppUpdateChecker @Inject constructor(
             }
 
             if (anySourceSucceeded) {
-                UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
+                UpdateCheckResult.UpToDate(currentVersionNameProvider())
             } else {
                 val friendlyError = when {
+                    sawSecurityRejection ->
+                        "Update verification failed (${lastErrorDetail ?: "invalid manifest signature"})."
                     sawHttp404 ->
                         "Update feed not reachable (HTTP 404). Make sure the GitHub repo is public or broadcast an update in Cloud Settings."
                     sawSslError ->
@@ -205,9 +285,14 @@ class AppUpdateChecker @Inject constructor(
             }
         }
 
-    private fun fetchFromSource(cleanInput: String): AppUpdateInfo {
+    internal fun fetchFromSource(cleanInput: String): AppUpdateInfo {
         val githubRepo = extractGitHubRepo(cleanInput)
         return if (githubRepo != null && !cleanInput.endsWith(".json", ignoreCase = true)) {
+            if (!githubRepo.first.equals("janiruhansaga", ignoreCase = true) ||
+                !githubRepo.second.equals("Music.app", ignoreCase = true)
+            ) {
+                throw SecurityException("Rejected untrusted GitHub update repository.")
+            }
             fetchFromGitHubReleases(githubRepo.first, githubRepo.second)
         } else {
             val normalized = if (cleanInput.startsWith("https://", ignoreCase = true)) {
@@ -217,66 +302,79 @@ class AppUpdateChecker @Inject constructor(
             } else {
                 "https://$cleanInput"
             }
-            if (!SecureEndpointVault.isSafeHttpsUrl(normalized)) {
-                throw SecurityException("Rejected unsafe update feed URL.")
+            if (!SafeUrlValidator.isAllowedUpdateFeedUrl(normalized)) {
+                throw SecurityException("Rejected untrusted update feed URL.")
             }
             fetchFromVersionJson(normalized)
         }
     }
 
-    private fun fetchFromVersionJson(url: String): AppUpdateInfo {
+    internal fun fetchFromVersionJson(url: String): AppUpdateInfo {
         val separator = if (url.contains("?")) "&" else "?"
         val cacheBustedUrl = "${url}${separator}t=${System.currentTimeMillis()}"
-        val request = Request.Builder()
-            .url(cacheBustedUrl)
-            .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache, no-store")
-            .header("Pragma", "no-cache")
-            .build()
+        val bodyStr = SafeUrlValidator.fetchAllowlistedUpdateFeed(
+            baseClient = okHttpClient,
+            initialRawUrl = cacheBustedUrl,
+            headers = mapOf(
+                "Accept" to "application/json",
+                "Cache-Control" to "no-cache, no-store",
+                "Pragma" to "no-cache",
+            ),
+            maxBodyBytes = MAX_MANIFEST_BYTES,
+            enforcePublicDns = enforcePublicDnsOnRedirects,
+        )
 
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Update server returned HTTP ${response.code}")
-            }
-            val json = JSONObject(response.body?.string().orEmpty())
-            val latestCode = json.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
-            val latestName = json.optString("latestVersionName", BuildConfig.VERSION_NAME)
-            val notes = json.optString("releaseNotes", "Bug fixes and improvements.")
-            val rawDownloadUrl = json.optString("downloadUrl", "")
-                .ifBlank { DEFAULT_APK_DOWNLOAD_URL }
+        val json = JSONObject(bodyStr)
+        val currentCode = currentVersionCodeProvider()
+        val currentName = currentVersionNameProvider()
+        val latestCode = json.optInt("latestVersionCode", 0)
+        val latestName = json.optString("latestVersionName", "").trim()
+        val notes = json.optString("releaseNotes", "Bug fixes and improvements.")
+        val rawDownloadUrl = json.optString("downloadUrl", "").trim()
+        val sha256 = json.optString("sha256", "").trim()
+        val signature = json.optString("signature", "").trim()
 
-            val isNewer = latestCode > BuildConfig.VERSION_CODE ||
-                compareSemVer(latestName, BuildConfig.VERSION_NAME) > 0
-
-            // Enforce HTTPS-only update destination URLs and never redirect users to GitHub.
-            val resolvedUrl = if (!isNewer) {
-                ""
-            } else {
-                normalizeDestinationUrl(rawDownloadUrl)
-            }
-
-            return AppUpdateInfo(
-                latestVersionCode = latestCode,
-                latestVersionName = latestName,
-                releaseNotes = notes,
-                downloadUrl = resolvedUrl,
-                isUpdateAvailable = isNewer && resolvedUrl.isNotBlank(),
-            )
+        val verification = UpdateManifestVerifier.verify(
+            versionCode = latestCode,
+            versionName = latestName,
+            downloadUrl = rawDownloadUrl,
+            sha256 = sha256,
+            signatureBase64 = signature,
+            configuredPublicKeyBase64 = manifestPublicKeyProvider(),
+            currentVersionCode = currentCode,
+            requireUpgrade = false,
+            allowUnsignedInDev = isUnsignedDevModeAllowed(),
+        )
+        if (verification is UpdateManifestVerifier.VerificationResult.Rejected) {
+            throw SecurityException(verification.reason)
         }
+
+        val isNewer = latestCode > currentCode || compareSemVer(latestName, currentName) > 0
+        val resolvedUrl = if (!isNewer) {
+            ""
+        } else {
+            normalizeDestinationUrl(rawDownloadUrl)
+        }
+
+        return AppUpdateInfo(
+            latestVersionCode = latestCode,
+            latestVersionName = latestName,
+            releaseNotes = notes,
+            downloadUrl = resolvedUrl,
+            isUpdateAvailable = isNewer && resolvedUrl.isNotBlank(),
+            isSignatureVerified = verification is UpdateManifestVerifier.VerificationResult.VerifiedSigned,
+            sha256 = sha256.lowercase(),
+        )
     }
 
     suspend fun resolveDirectDownloadUrl(rawUrl: String): String = withContext(Dispatchers.IO) {
         normalizeDestinationUrl(rawUrl)
     }
 
-    private fun resolveDirectDownloadUrlBlocking(rawUrl: String): String {
-        return normalizeDestinationUrl(rawUrl)
-    }
-
     private fun normalizeDestinationUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
-        if (trimmed.isBlank() || !SecureEndpointVault.isSafeHttpsUrl(trimmed)) {
-            return OFFICIAL_UPDATE_URL
+        if (trimmed.isBlank() || !SafeUrlValidator.isAllowedUpdateDownloadUrl(trimmed)) {
+            return ""
         }
         // Prevent redirecting end-users to GitHub pages/releases; route them to the official website.
         if (isGitHubHostUrl(trimmed)) {
@@ -286,68 +384,68 @@ class AppUpdateChecker @Inject constructor(
     }
 
     private fun isGitHubHostUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return lower.contains("://github.com/") ||
-            lower.contains("://www.github.com/") ||
-            lower.contains("://raw.githubusercontent.com/") ||
-            lower.contains("://objects.githubusercontent.com/") ||
-            lower.contains("://api.github.com/")
+        val host = SafeUrlValidator.parseCanonicalHttpsUrl(url)?.host?.lowercase().orEmpty()
+        return host == "github.com" ||
+            host == "www.github.com" ||
+            host == "raw.githubusercontent.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com" ||
+            host == "api.github.com"
     }
 
-    private fun isUrlReachable(url: String): Boolean {
-        return runCatching {
-            val headRequest = Request.Builder()
-                .url(url)
-                .head()
-                .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
-                .build()
-            val headCode = okHttpClient.newCall(headRequest).execute().use { it.code }
-            if (headCode in 200..399) return@runCatching true
-            if (headCode != 405) return@runCatching false
-
-            val rangeRequest = Request.Builder()
-                .url(url)
-                .get()
-                .header("Range", "bytes=0-0")
-                .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
-                .build()
-            okHttpClient.newCall(rangeRequest).execute().use { resp ->
-                resp.code in 200..399
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo {
+    internal fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo {
         val apiUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
-        val request = Request.Builder()
-            .url(apiUrl)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "JH-Music-Android/${BuildConfig.VERSION_NAME}")
-            .build()
+        val bodyStr = SafeUrlValidator.fetchAllowlistedUpdateFeed(
+            baseClient = okHttpClient,
+            initialRawUrl = apiUrl,
+            headers = mapOf(
+                "Accept" to "application/vnd.github+json",
+                "User-Agent" to "JH-Music-Android/${currentVersionNameProvider()}",
+            ),
+            maxBodyBytes = MAX_GITHUB_RELEASE_BYTES,
+            enforcePublicDns = enforcePublicDnsOnRedirects,
+        )
 
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("GitHub Releases returned HTTP ${response.code}")
-            }
-            val json = JSONObject(response.body?.string().orEmpty())
-            val tagName = json.optString("tag_name")
-                .removePrefix("v")
-                .removePrefix("V")
-                .ifBlank { BuildConfig.VERSION_NAME }
-            val notes = json.optString("body").ifBlank { "New JH Music release available." }
+        val json = JSONObject(bodyStr)
+        val currentCode = currentVersionCodeProvider()
+        val currentName = currentVersionNameProvider()
+        val tagName = json.optString("tag_name")
+            .removePrefix("v")
+            .removePrefix("V")
+            .trim()
+            .ifBlank { currentName }
+        val notes = json.optString("body").ifBlank { "New JH Music release available." }
+        val isNewer = compareSemVer(tagName, currentName) > 0
+        val candidateCode = if (isNewer) currentCode + 1 else currentCode
+        val downloadUrl = OFFICIAL_UPDATE_URL
 
-            // Always route update action to the official website instead of GitHub Releases
-            val downloadUrl = OFFICIAL_UPDATE_URL
-
-            val isNewer = compareSemVer(tagName, BuildConfig.VERSION_NAME) > 0
-            return AppUpdateInfo(
-                latestVersionCode = if (isNewer) BuildConfig.VERSION_CODE + 1 else BuildConfig.VERSION_CODE,
-                latestVersionName = tagName,
-                releaseNotes = notes,
-                downloadUrl = downloadUrl,
-                isUpdateAvailable = isNewer,
-            )
+        // GitHub Releases API responses do not carry an authenticated Ed25519 manifest signature.
+        // Passing through UpdateManifestVerifier guarantees unsigned GitHub release candidates are
+        // ALWAYS rejected in production and whenever UPDATE_MANIFEST_PUBLIC_KEY is configured.
+        val verification = UpdateManifestVerifier.verify(
+            versionCode = candidateCode,
+            versionName = tagName,
+            downloadUrl = downloadUrl,
+            sha256 = "",
+            signatureBase64 = "",
+            configuredPublicKeyBase64 = manifestPublicKeyProvider(),
+            currentVersionCode = currentCode,
+            requireUpgrade = false,
+            allowUnsignedInDev = isUnsignedDevModeAllowed(),
+        )
+        if (verification is UpdateManifestVerifier.VerificationResult.Rejected) {
+            throw SecurityException(verification.reason)
         }
+
+        return AppUpdateInfo(
+            latestVersionCode = candidateCode,
+            latestVersionName = tagName,
+            releaseNotes = notes,
+            downloadUrl = downloadUrl,
+            isUpdateAvailable = isNewer,
+            isSignatureVerified = false,
+            sha256 = "",
+        )
     }
 
     private fun extractGitHubRepo(input: String): Pair<String, String>? {
@@ -378,11 +476,12 @@ class AppUpdateChecker @Inject constructor(
     companion object {
         const val OFFICIAL_UPDATE_URL = "https://janiruhansaga.com"
         const val DEFAULT_APK_DOWNLOAD_URL = OFFICIAL_UPDATE_URL
+        internal const val MAX_MANIFEST_BYTES = 128 * 1024
+        internal const val MAX_GITHUB_RELEASE_BYTES = 256 * 1024
         private val DEFAULT_FALLBACK_SOURCES = listOf(
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
             "https://janiruhansaga.com/version.json",
-            "janiruhansaga/Music.app",
         )
     }
 }

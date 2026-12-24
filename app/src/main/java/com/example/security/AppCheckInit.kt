@@ -6,9 +6,6 @@ import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
-import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 
 private const val TAG = "AppCheckInit"
 
@@ -35,9 +32,6 @@ data class AppCheckState(
 @Volatile
 private var currentAppCheckState: AppCheckState = AppCheckState()
 
-@Volatile
-private var lastAppliedDebugToken: String? = null
-
 private val initLock = Any()
 
 fun getAppCheckState(): AppCheckState = currentAppCheckState
@@ -45,16 +39,10 @@ fun getAppCheckState(): AppCheckState = currentAppCheckState
 /**
  * Configures Firebase App Check before any Compose UI, ViewModel, or Firebase AI Logic call.
  *
- * - Debug builds (`BuildConfig.DEBUG == true`): ALWAYS install [DebugAppCheckProviderFactory].
- *   When `FIREBASE_APPCHECK_DEBUG_TOKEN` is delivered via launch Intent extra (e.g., AI Studio
- *   emulator / CI / ADB), it is persisted synchronously using `.commit()` before installing the
- *   debug provider. When no Intent extra is passed (local device/emulator debug APK), any
- *   SDK-generated persistent debug secret is preserved so registering that UUID in Firebase
- *   Console -> App Check -> Manage debug tokens stays valid across launches.
- * - Release builds (`BuildConfig.DEBUG == false`): Uses [RecaptchaAppCheckProviderFactory]
- *   (Fraud Defense / reCAPTCHA Enterprise) by default to match the project's registered
- *   Firebase Console provider, or [PlayIntegrityAppCheckProviderFactory] when built with
- *   `APPCHECK_RELEASE_PROVIDER=play_integrity` (or if `recaptcha_site_key` is unavailable).
+ * Variant-specific provider installation is separated by build type:
+ * - `src/debug/AppCheckProviderInstaller.kt` installs `DebugAppCheckProviderFactory` (never shipped in release).
+ * - `src/release/AppCheckProviderInstaller.kt` installs `RecaptchaAppCheckProviderFactory` or
+ *   `PlayIntegrityAppCheckProviderFactory` with zero debug provider references.
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
     synchronized(initLock) {
@@ -68,102 +56,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 return
             }
 
-            val persistenceKey = firebaseApp.persistenceKey
-            val appId = firebaseApp.options.applicationId
             val appCheck = FirebaseAppCheck.getInstance(firebaseApp)
-
-            if (BuildConfig.DEBUG) {
-                val debugToken = intent?.getStringExtra(APP_CHECK_DEBUG_TOKEN_EXTRA)?.trim()
-                if (!debugToken.isNullOrEmpty()) {
-                    persistDebugSecretSynchronously(
-                        context = appContext,
-                        persistenceKey = persistenceKey,
-                        debugToken = debugToken,
-                    )
-                    Log.d(TAG, "App Check debug secret persisted synchronously from launch Intent.")
-                } else {
-                    Log.w(
-                        TAG,
-                        "No FIREBASE_APPCHECK_DEBUG_TOKEN extra found; DebugAppCheckProviderFactory " +
-                            "will use/generate a local debug secret. Check Logcat for " +
-                            "'DebugAppCheckProvider' / 'LocalDebugAppCheckProvider' and register that " +
-                            "UUID in Firebase Console -> App Check -> Manage debug tokens.",
-                    )
-                }
-
-                val shouldInstall = currentAppCheckState.mode != AppCheckProviderMode.DEBUG ||
-                    (!debugToken.isNullOrEmpty() && lastAppliedDebugToken != debugToken)
-                if (shouldInstall) {
-                    appCheck.installAppCheckProviderFactory(
-                        DebugAppCheckProviderFactory.getInstance(),
-                    )
-                    appCheck.setTokenAutoRefreshEnabled(true)
-                    if (!debugToken.isNullOrEmpty()) {
-                        lastAppliedDebugToken = debugToken
-                    }
-                    currentAppCheckState = AppCheckState(
-                        mode = AppCheckProviderMode.DEBUG,
-                        isDebugBuild = true,
-                        firebaseAppId = appId,
-                        lastInitError = null,
-                    )
-                    Log.d(TAG, "DebugAppCheckProviderFactory installed for appId=$appId.")
-                }
-            } else {
-                if (currentAppCheckState.mode == AppCheckProviderMode.RECAPTCHA_ENTERPRISE ||
-                    currentAppCheckState.mode == AppCheckProviderMode.PLAY_INTEGRITY
-                ) {
-                    return
-                }
-
-                val siteKey = readRecaptchaSiteKey(appContext)
-                val targetMode = resolveReleaseProviderMode(
-                    configuredProvider = BuildConfig.APPCHECK_RELEASE_PROVIDER,
-                    hasRecaptchaSiteKey = !siteKey.isNullOrBlank(),
-                )
-
-                when (targetMode) {
-                    AppCheckProviderMode.PLAY_INTEGRITY -> {
-                        appCheck.installAppCheckProviderFactory(
-                            PlayIntegrityAppCheckProviderFactory.getInstance(),
-                        )
-                        appCheck.setTokenAutoRefreshEnabled(true)
-                        currentAppCheckState = AppCheckState(
-                            mode = AppCheckProviderMode.PLAY_INTEGRITY,
-                            isDebugBuild = false,
-                            firebaseAppId = appId,
-                            lastInitError = null,
-                        )
-                        Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed for appId=$appId.")
-                    }
-
-                    AppCheckProviderMode.RECAPTCHA_ENTERPRISE -> {
-                        val validSiteKey = siteKey.orEmpty()
-                        appCheck.installAppCheckProviderFactory(
-                            RecaptchaAppCheckProviderFactory.getInstance(validSiteKey),
-                        )
-                        appCheck.setTokenAutoRefreshEnabled(true)
-                        currentAppCheckState = AppCheckState(
-                            mode = AppCheckProviderMode.RECAPTCHA_ENTERPRISE,
-                            isDebugBuild = false,
-                            firebaseAppId = appId,
-                            lastInitError = null,
-                        )
-                        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for appId=$appId.")
-                    }
-
-                    else -> {
-                        val msg = "No valid release App Check provider could be resolved."
-                        Log.e(TAG, msg)
-                        currentAppCheckState = AppCheckState(
-                            mode = AppCheckProviderMode.UNINITIALIZED,
-                            isDebugBuild = false,
-                            firebaseAppId = appId,
-                            lastInitError = msg,
-                        )
-                    }
-                }
-            }
+            currentAppCheckState = installVariantAppCheckProvider(
+                appContext = appContext,
+                firebaseApp = firebaseApp,
+                appCheck = appCheck,
+                intent = intent,
+                currentState = currentAppCheckState,
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize Firebase App Check", e)
             currentAppCheckState = currentAppCheckState.copy(
@@ -174,9 +74,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 }
 
 /**
- * Safety net invoked by shared Firebase AI services if an AI call is somehow triggered
- * before Activity initialization completes (for example, from a background worker).
- * Does not overwrite an already-configured provider.
+ * Safety net invoked by shared Firebase AI services or background entrypoints if an AI or
+ * Firebase call is triggered before Activity initialization completes.
+ * Never overwrites an already-configured provider.
  */
 fun ensureAppCheckConfigured(context: Context) {
     if (currentAppCheckState.mode == AppCheckProviderMode.UNINITIALIZED) {
@@ -223,22 +123,7 @@ internal fun resolveReleaseProviderMode(
     }
 }
 
-internal fun resetAppCheckStateForTests() {
-    synchronized(initLock) {
-        currentAppCheckState = AppCheckState()
-        lastAppliedDebugToken = null
-    }
-}
-
-private fun ensureFirebaseAppInitialized(context: Context): FirebaseApp? {
-    val existing = FirebaseApp.getApps(context)
-    if (existing.isNotEmpty()) {
-        return FirebaseApp.getInstance()
-    }
-    return FirebaseApp.initializeApp(context)
-}
-
-private fun readRecaptchaSiteKey(context: Context): String? {
+internal fun readRecaptchaSiteKey(context: Context): String? {
     val resId = context.resources.getIdentifier(
         APP_CHECK_RECAPTCHA_SITE_KEY_RES,
         "string",
@@ -254,4 +139,19 @@ private fun readRecaptchaSiteKey(context: Context): String? {
         return null
     }
     return siteKey
+}
+
+internal fun resetAppCheckStateForTests() {
+    synchronized(initLock) {
+        currentAppCheckState = AppCheckState()
+        resetVariantAppCheckStateForTests()
+    }
+}
+
+private fun ensureFirebaseAppInitialized(context: Context): FirebaseApp? {
+    val existing = FirebaseApp.getApps(context)
+    if (existing.isNotEmpty()) {
+        return FirebaseApp.getInstance()
+    }
+    return FirebaseApp.initializeApp(context)
 }

@@ -3,6 +3,7 @@ package com.example.commute
 import android.content.Context
 import android.location.Geocoder
 import com.example.BuildConfig
+import com.example.security.SafeUrlValidator
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -199,13 +200,14 @@ class PlaceSearchClient @Inject constructor(
             return@withContext reverseGeocodeStop(lat, lng)
         }
 
-        // 2. Extract any URL (e.g. https://maps.app.goo.gl/... or https://goo.gl/maps/...) and follow redirects
+        // 2. Extract allowlisted Google Maps URL (maps.app.goo.gl, goo.gl/maps, google.com/maps)
+        //    and resolve redirects safely (private IP blocking, max 5 hops, 24 KiB bounded read).
         val urlRegex = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
         val foundUrl = urlRegex.find(trimmed)?.value?.trimEnd('.', ',', ')', ']')
-        if (foundUrl != null) {
-            val resolvedUrl = followRedirectUrl(foundUrl)
-            if (resolvedUrl != null) {
-                parseCoordinatesFromText(resolvedUrl)?.let { (lat, lng) ->
+        if (foundUrl != null && SafeUrlValidator.isAllowedGoogleMapsUrl(foundUrl)) {
+            val resolvedText = followRedirectUrl(foundUrl)
+            if (resolvedText != null) {
+                parseCoordinatesFromText(resolvedText)?.let { (lat, lng) ->
                     return@withContext reverseGeocodeStop(lat, lng)
                 }
             }
@@ -223,27 +225,20 @@ class PlaceSearchClient @Inject constructor(
     }
 
     private fun followRedirectUrl(url: String): String? {
+        if (!SafeUrlValidator.isAllowedGoogleMapsUrl(url)) return null
         return runCatching {
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                )
-                .build()
-            okHttpClient.newCall(request).execute().use { resp ->
-                val finalUrl = resp.request.url.toString()
-                if (parseCoordinatesFromText(finalUrl) != null) {
-                    return@use finalUrl
-                }
-                // Some Google Maps shortlinks embed coordinates in meta/HTML redirect body
-                val bodyPreview = resp.body?.string()?.take(24_000).orEmpty()
-                if (parseCoordinatesFromText(bodyPreview) != null) {
-                    bodyPreview
-                } else {
-                    finalUrl
-                }
+            val result = SafeUrlValidator.resolveAllowlistedMapsUrl(
+                baseClient = okHttpClient,
+                initialRawUrl = url,
+                userAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            ) ?: return@runCatching null
+            if (parseCoordinatesFromText(result.finalUrl) != null) {
+                return@runCatching result.finalUrl
+            }
+            if (parseCoordinatesFromText(result.bodySnippet) != null) {
+                result.bodySnippet
+            } else {
+                result.finalUrl
             }
         }.getOrNull()
     }

@@ -101,6 +101,7 @@ import com.example.chat.ChatUser
 import com.example.chat.Friendship
 import com.example.data.cloud.ListeningPresence
 import com.example.security.SecureScreenEffect
+import com.example.security.SensitiveClipboardHelper
 
 @Composable
 fun ChatRoomScreen(
@@ -1051,7 +1052,7 @@ fun ChatRoomScreen(
             onSelectReaction = { emoji -> onToggleReaction(target, emoji) },
             onReply = { onSetReplyingTo(target) },
             onCopyText = if (target.text.isNotBlank()) {
-                { clipboardManager.setText(AnnotatedString(target.text)) }
+                { SensitiveClipboardHelper.copySensitive(context, "JH Chat Message", target.text) }
             } else {
                 null
             },

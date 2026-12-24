@@ -25,9 +25,11 @@ import androidx.media3.session.MediaSessionService
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import android.os.Process
 import com.example.MainActivity
 import com.example.chat.ChatNotificationMonitor
 import com.example.domain.model.Track
+import com.example.security.ensureAppCheckConfigured
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
@@ -68,6 +70,7 @@ class JHMusicPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        runCatching { ensureAppCheckConfigured(applicationContext) }
         runCatching { chatNotificationMonitor.ensureStarted() }
 
         val audioAttributes = AudioAttributes.Builder()
@@ -138,31 +141,56 @@ class JHMusicPlaybackService : MediaSessionService() {
         val safeBitmapLoader = SafeMediaBitmapLoader(applicationContext, executor)
 
         val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                if (controller.uid == Process.myUid()) {
+                    return base
+                }
+                // External controllers (Bluetooth, Wear, System UI, 3rd-party apps) may control
+                // playback transport only and CANNOT inject arbitrary media items or URIs.
+                val restrictedPlayerCommands = base.availablePlayerCommands.buildUpon()
+                    .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                    .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(base.availableSessionCommands)
+                    .setAvailablePlayerCommands(restrictedPlayerCommands)
+                    .build()
+            }
+
             override fun onAddMediaItems(
                 mediaSession: MediaSession,
                 controller: MediaSession.ControllerInfo,
                 mediaItems: MutableList<MediaItem>,
             ): ListenableFuture<MutableList<MediaItem>> {
-                val resolved = mediaItems.map { item ->
+                if (controller.uid != Process.myUid()) {
+                    return Futures.immediateFuture(mutableListOf())
+                }
+                val resolved = mediaItems.mapNotNull { item ->
                     if (item.localConfiguration != null) {
-                        item
+                        val existingUri = item.localConfiguration?.uri
+                        if (existingUri != null && isAllowedPlaybackUri(existingUri)) item else null
                     } else {
                         val extras = item.mediaMetadata.extras
                         val isLocal = extras?.getBoolean("jhmusic_is_local", false) ?: false
                         val localUri = extras?.getString("jhmusic_local_uri")
+                        val safeMediaId = item.mediaId.takeIf { isValidMediaId(it) }
                         val uri = item.requestMetadata.mediaUri
                             ?: when {
                                 isLocal && !localUri.isNullOrBlank() -> Uri.parse(localUri)
-                                item.mediaId.isNotBlank() -> Uri.parse("${Track.YT_SCHEME_PREFIX}${item.mediaId}")
+                                !safeMediaId.isNullOrBlank() -> Uri.parse("${Track.YT_SCHEME_PREFIX}$safeMediaId")
                                 else -> null
                             }
-                        if (uri != null) {
+                        if (uri != null && isAllowedPlaybackUri(uri)) {
                             item.buildUpon()
                                 .setUri(uri)
-                                .setCustomCacheKey(if (isLocal) null else item.mediaId.ifBlank { null })
+                                .setCustomCacheKey(if (isLocal) null else safeMediaId)
                                 .build()
                         } else {
-                            item
+                            null
                         }
                     }
                 }.toMutableList()
@@ -211,6 +239,23 @@ class JHMusicPlaybackService : MediaSessionService() {
         runCatching { bitmapExecutor?.shutdownNow() }
         bitmapExecutor = null
         super.onDestroy()
+    }
+
+    private fun isValidMediaId(mediaId: String): Boolean {
+        return mediaId.length in 1..64 && MEDIA_ID_REGEX.matches(mediaId)
+    }
+
+    private fun isAllowedPlaybackUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        return when (scheme) {
+            "https", "content", "android.resource" -> true
+            "jhmusic" -> uri.toString().startsWith(Track.YT_SCHEME_PREFIX)
+            else -> false
+        }
+    }
+
+    companion object {
+        private val MEDIA_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 
     /**

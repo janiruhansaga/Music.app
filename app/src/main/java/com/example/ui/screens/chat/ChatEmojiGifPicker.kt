@@ -58,6 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.security.SafeUrlValidator
+import com.example.security.SecureNetworkConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -227,10 +229,11 @@ private val CURATED_GIFS = listOf(
 private val GIF_CATEGORIES = listOf("All", "Trending", "Reactions", "Love", "Music", "Party", "Funny")
 
 private val gifSearchHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    SecureNetworkConfig.applyHardening(
+        OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS),
+    ).build()
 }
 
 private suspend fun searchWikimediaPublicGifs(query: String): List<ChatGifItem> = withContext(Dispatchers.IO) {
@@ -242,11 +245,11 @@ private suspend fun searchWikimediaPublicGifs(query: String): List<ChatGifItem> 
             "&gsrnamespace=6&gsrlimit=12&gsrsearch=$encoded&prop=imageinfo&iiprop=url|size|mime&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "JHMusicAndroid/2.0 (ChatGifPicker)")
+            .header("User-Agent", "JHMusicAndroid/2.1 (ChatGifPicker)")
             .build()
         gifSearchHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching emptyList()
-            val body = resp.body?.string().orEmpty()
+            val body = SafeUrlValidator.readBoundedUtf8(resp.body?.byteStream(), 256 * 1024)
             val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages")
                 ?: return@runCatching emptyList()
             val results = mutableListOf<ChatGifItem>()
@@ -259,7 +262,7 @@ private suspend fun searchWikimediaPublicGifs(query: String): List<ChatGifItem> 
                 val size = info.optLong("size", Long.MAX_VALUE)
                 val gifUrl = info.optString("url")
                 if (mime.equals("image/gif", ignoreCase = true) &&
-                    gifUrl.startsWith("https://", ignoreCase = true) &&
+                    SafeUrlValidator.isAllowedChatGifUrl(gifUrl) &&
                     gifUrl.length <= 580 &&
                     size in 1_000L..4_500_000L
                 ) {

@@ -655,18 +655,18 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const devDb = testEnv
-    .authenticatedContext("dev_uid_001", { email: "janiruhansaga2025@gmail.com" })
+    .authenticatedContext("dev_uid_001", { email: "janiruhansaga2025@gmail.com", email_verified: true })
     .firestore();
   const created = new Date(Date.now() - 4000);
 
-  // Alice updates her nickname, memberTag, and privacy settings
+  // Alice updates her nickname, memberTag, and privacy settings (hideEmail: true requires empty emailLower)
   await assertSucceeds(
     aliceDb.collection("chat_users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice",
       nickname: "DJ Alice",
       memberTag: "Music Lover",
-      emailLower: "alice@example.com",
+      emailLower: "",
       discoverable: true,
       hideEmail: true,
       allowGroupInvites: "friends_only",
@@ -675,16 +675,16 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
     })
   );
 
-  // Alice bootstraps the Official JH Music Developer Feedback Community
+  // Alice CANNOT hijack/bootstrap the Official JH Music Developer Feedback Community
   const officialId = "jh_music_official_community";
-  await assertSucceeds(
+  await assertFails(
     aliceDb.collection("chat_rooms").doc(officialId).set({
       groupChat: true,
       community: true,
       officialCommunity: true,
       publicJoin: true,
-      name: "JH Music Official Community",
-      description: "Send feedback directly to the JH Music developer!",
+      name: "Hijacked Official Community",
+      description: "Unauthorized!",
       createdBy: ALICE_UID,
       memberUids: [ALICE_UID],
       memberNames: { [ALICE_UID]: "DJ Alice" },
@@ -693,11 +693,46 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
       onlyAdminsCanMessage: false,
       onlyAdminsCanEditInfo: true,
       membersCanInvite: true,
-      lastMessageText: "Welcome to JH Music Official Community!",
+      lastMessageText: "Hijacked",
       lastMessageType: "system",
       lastSenderId: ALICE_UID,
       createdAt: created,
       updatedAt: created,
+    })
+  );
+
+  // Verified Developer bootstraps the Official JH Music Developer Feedback Community
+  await assertSucceeds(
+    devDb.collection("chat_rooms").doc(officialId).set({
+      groupChat: true,
+      community: true,
+      officialCommunity: true,
+      publicJoin: true,
+      name: "JH Music Official Community",
+      description: "Send feedback directly to the JH Music developer!",
+      createdBy: "dev_uid_001",
+      memberUids: ["dev_uid_001"],
+      memberNames: { dev_uid_001: "Janiru" },
+      memberTags: { dev_uid_001: "Developer" },
+      adminUids: ["dev_uid_001"],
+      onlyAdminsCanMessage: false,
+      onlyAdminsCanEditInfo: true,
+      membersCanInvite: true,
+      lastMessageText: "Welcome to JH Music Official Community!",
+      lastMessageType: "system",
+      lastSenderId: "dev_uid_001",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice self-joins cleanly (adding ONLY herself)
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(officialId).update({
+      memberUids: ["dev_uid_001", ALICE_UID],
+      memberNames: { dev_uid_001: "Janiru", [ALICE_UID]: "DJ Alice" },
+      memberTags: { dev_uid_001: "Developer", [ALICE_UID]: "Music Lover" },
+      updatedAt: new Date(Date.now() - 2800),
     })
   );
 
@@ -709,20 +744,21 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
   // Bob can self-join the public community (adding ONLY himself)
   await assertSucceeds(
     bobDb.collection("chat_rooms").doc(officialId).update({
-      memberUids: [ALICE_UID, BOB_UID],
-      memberNames: { [ALICE_UID]: "DJ Alice", [BOB_UID]: "Bob" },
-      memberTags: { [ALICE_UID]: "Music Lover", [BOB_UID]: "VIP" },
+      memberUids: ["dev_uid_001", ALICE_UID, BOB_UID],
+      memberNames: { dev_uid_001: "Janiru", [ALICE_UID]: "DJ Alice", [BOB_UID]: "Bob" },
+      memberTags: { dev_uid_001: "Developer", [ALICE_UID]: "Music Lover", [BOB_UID]: "VIP" },
       updatedAt: new Date(Date.now() - 2500),
     })
   );
 
-  // Bob CANNOT spoof non-admin permission escalation
+  // Bob CANNOT spoof non-admin permission escalation or delete Official Community
   await assertFails(
     bobDb.collection("chat_rooms").doc(officialId).update({
       onlyAdminsCanMessage: true,
       updatedAt: new Date(Date.now() - 2000),
     })
   );
+  await assertFails(bobDb.collection("chat_rooms").doc(officialId).delete());
 
   // Bob posts a message with quote reply + @mention + senderTag inside public community
   await assertSucceeds(
@@ -736,7 +772,7 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
         senderId: BOB_UID,
         senderName: "Bob",
         senderTag: "VIP",
-        memberUids: [ALICE_UID, BOB_UID],
+        memberUids: ["dev_uid_001", ALICE_UID, BOB_UID],
         publicCommunity: true,
         type: "text",
         text: "@DJ Alice Loving the 8D audio feature!",
@@ -754,20 +790,9 @@ test("Communities allow public join, enforce onlyAdminsCanMessage, support repli
       })
   );
 
-  // Developer (janiruhansaga2025@gmail.com) automatically has admin permissions on Official Community
+  // Developer (verified janiruhansaga2025@gmail.com) toggles onlyAdminsCanMessage on Official Community
   await assertSucceeds(
     devDb.collection("chat_rooms").doc(officialId).update({
-      memberUids: [ALICE_UID, BOB_UID, "dev_uid_001"],
-      memberNames: {
-        [ALICE_UID]: "DJ Alice",
-        [BOB_UID]: "Bob",
-        dev_uid_001: "Janiru",
-      },
-      memberTags: {
-        [ALICE_UID]: "Music Lover",
-        [BOB_UID]: "VIP",
-        dev_uid_001: "Developer",
-      },
       onlyAdminsCanMessage: true,
       updatedAt: new Date(Date.now() - 1500),
     })
@@ -1263,17 +1288,27 @@ test("Public playlists enforce atomic self-only likes/unlikes and +1 save increm
     })
   );
 
-  // Save counter increments by exactly +1 (cannot jump by +10)
+  // Save counter increments by exactly +1 with savedByUids deduplication (cannot jump by +10 or double-save)
   await assertFails(
     bobDb.collection("public_playlists").doc(plId).update({
+      savedByUids: [BOB_UID],
       savesCount: 10,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
   await assertSucceeds(
     bobDb.collection("public_playlists").doc(plId).update({
+      savedByUids: [BOB_UID],
       savesCount: 1,
       updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  // Bob CANNOT inflate savesCount a second time
+  await assertFails(
+    bobDb.collection("public_playlists").doc(plId).update({
+      savedByUids: [BOB_UID, BOB_UID],
+      savesCount: 2,
+      updatedAt: new Date(Date.now() - 600),
     })
   );
 });
@@ -1370,7 +1405,7 @@ test("AppReleaseConfig: unauthenticated denied; only developer writes; signed-in
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
   const devUid = "dev_uid_001";
   const devDb = testEnv
-    .authenticatedContext(devUid, { email: "janiruhansaga2025@gmail.com" })
+    .authenticatedContext(devUid, { email: "janiruhansaga2025@gmail.com", email_verified: true })
     .firestore();
   const created = new Date(Date.now() - 4000);
 
@@ -1737,11 +1772,12 @@ test("GroupJam: Host starts session, friends join by code/invite, build group so
     })
   );
 
-  // Bob sends a live emoji reaction
+  // Bob sends a live emoji reaction (bound to lastReactionByUid == BOB_UID)
   await assertSucceeds(
     bobDb.collection("jam_sessions").doc(sessionId).update({
       lastReactionEmoji: "🔥",
       lastReactionBy: "Bob",
+      lastReactionByUid: BOB_UID,
       lastReactionAtMs: Date.now() - 2200,
       updatedAt: new Date(Date.now() - 2200),
     })
@@ -2107,4 +2143,782 @@ test("Chat GIF messages validate HTTPS mediaUrl and emoji reactions enforce self
       })
   );
 });
+
+// --- 18. Security Audit Remediation Tests (Auth Verification, Kicked Members, Map Diffs, Allowlists, Jam Protections) ---
+
+test("Security Audit: Unverified developer email is rejected across app_config, official community, and shared_lyrics moderation", async () => {
+  const unverifiedDevUid = "unverified_dev_uid";
+  const unverifiedDevDb = testEnv
+    .authenticatedContext(unverifiedDevUid, {
+      email: "janiruhansaga2025@gmail.com",
+      email_verified: false,
+    })
+    .firestore();
+  const verifiedDevDb = testEnv
+    .authenticatedContext("verified_dev_uid", {
+      email: "janiruhansaga2025@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  // Unverified developer CANNOT write /app_config/latest_release
+  await assertFails(
+    unverifiedDevDb.collection("app_config").doc("latest_release").set({
+      latestVersionCode: 99,
+      latestVersionName: "9.9.9",
+      releaseNotes: "Spoofed release",
+      downloadUrl: "https://github.com/janiruhansaga/Music.app/releases/latest",
+      updatedByUid: unverifiedDevUid,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Even verified developer CANNOT publish untrusted HTTPS downloadUrl outside allowlist
+  await assertFails(
+    verifiedDevDb.collection("app_config").doc("latest_release").set({
+      latestVersionCode: 99,
+      latestVersionName: "9.9.9",
+      releaseNotes: "Untrusted mirror",
+      downloadUrl: "https://evil.example.com/malicious.apk",
+      updatedByUid: "verified_dev_uid",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Unverified developer CANNOT create Official Community
+  await assertFails(
+    unverifiedDevDb.collection("chat_rooms").doc("jh_music_official_community").set({
+      groupChat: true,
+      community: true,
+      officialCommunity: true,
+      publicJoin: true,
+      name: "Official",
+      createdBy: unverifiedDevUid,
+      memberUids: [unverifiedDevUid],
+      memberNames: { [unverifiedDevUid]: "Fake Dev" },
+      lastMessageText: "Hi",
+      lastMessageType: "system",
+      lastSenderId: unverifiedDevUid,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Shared lyrics moderation: verified developer can delete abusive lyrics; unverified cannot
+  await assertSucceeds(
+    aliceDb.collection("shared_lyrics").doc("track_mod_test").set({
+      trackId: "track_mod_test",
+      trackTitle: "Test Song",
+      artistName: "Test Artist",
+      lyricsText: "Abusive text",
+      synced: false,
+      contributorUid: ALICE_UID,
+      contributorName: "Alice",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(unverifiedDevDb.collection("shared_lyrics").doc("track_mod_test").delete());
+  await assertSucceeds(verifiedDevDb.collection("shared_lyrics").doc("track_mod_test").delete());
+});
+
+test("Security Audit: chat_users enforces emailLower binding to token and clears emailLower when hideEmail is true", async () => {
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true })
+    .firestore();
+  const created = new Date(Date.now() - 4000);
+
+  // Spoofed emailLower mismatching auth token MUST fail
+  await assertFails(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      emailLower: "victim@example.com",
+      discoverable: true,
+      hideEmail: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // hideEmail: true with non-empty emailLower MUST fail (prevents directory PII leak)
+  await assertFails(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      emailLower: "alice@example.com",
+      discoverable: true,
+      hideEmail: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // hideEmail: true with empty emailLower SUCCEEDS
+  await assertSucceeds(
+    aliceDb.collection("chat_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      emailLower: "",
+      discoverable: true,
+      hideEmail: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+
+test("Security Audit: Kicked chat member loses message read/list/react/View-Once/delete access; untrusted GIF URL & sender/map spoofing blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 6000);
+  const groupId = "grp_kick_security_01";
+
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).set({
+      groupChat: true,
+      name: "Secure Group",
+      createdBy: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      memberTags: { [ALICE_UID]: "Admin", [BOB_UID]: "Member", [CHARLIE_UID]: "Member" },
+      membersCanInvite: true,
+      lastMessageText: "Created",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob CANNOT impersonate Alice in lastSenderId
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(groupId).update({
+      lastMessageText: "Spoofed!",
+      lastMessageType: "text",
+      lastSenderId: ALICE_UID,
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+
+  // Bob CANNOT overwrite Alice's display name or tag during Action 4 self-sync
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(groupId).update({
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      memberNames: { [ALICE_UID]: "Hacked Alice", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      memberTags: { [ALICE_UID]: "Admin", [BOB_UID]: "Member", [CHARLIE_UID]: "Member" },
+      updatedAt: new Date(Date.now() - 3800),
+    })
+  );
+
+  // Untrusted HTTPS GIF URL (outside Noto Emoji / Wikimedia allowlist) MUST fail
+  await assertFails(
+    aliceDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_bad_gif").set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "gif",
+      text: "Tracking pixel",
+      mediaBase64: "",
+      mediaUrl: "https://evil.tracker.example.com/pixel.gif",
+      mediaDurationMs: 0,
+      oneTime: false,
+      consumed: false,
+      viewedBy: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice sends a private text message & View-Once photo while Bob is still a member
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_hist_1").set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "text",
+      text: "Private secret",
+      mediaBase64: "",
+      mediaDurationMs: 0,
+      oneTime: false,
+      consumed: false,
+      viewedBy: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_once_kick").set({
+      roomId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "one_time_photo",
+      text: "",
+      mediaBase64: "U0VDUkVU",
+      mediaDurationMs: 0,
+      oneTime: true,
+      consumed: false,
+      viewedBy: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice (Admin) kicks Bob from the room!
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(groupId).update({
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      memberNames: { [ALICE_UID]: "Alice", [CHARLIE_UID]: "Charlie" },
+      memberTags: { [ALICE_UID]: "Admin", [CHARLIE_UID]: "Member" },
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Bob is now kicked -> MUST be blocked from reading, listing, reacting, archiving, or consuming View-Once even though BOB_UID was in historical msg.memberUids!
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_hist_1").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("chat_rooms")
+      .doc(groupId)
+      .collection("messages")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_hist_1").update({
+      reactions: { [BOB_UID]: "🔥" },
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_once_kick").update({
+      consumed: true,
+      viewedBy: [BOB_UID],
+      mediaBase64: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Charlie (still active member) CAN still read & react cleanly
+  await assertSucceeds(
+    charlieDb.collection("chat_rooms").doc(groupId).collection("messages").doc("msg_hist_1").get()
+  );
+});
+
+test("Security Audit: Group Jam blocks kicked user rejoin, guest queue wipe, reaction UID spoofing, and map overwrite", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const code = "SEC999";
+  const sessionId = `jam_${code}`;
+
+  const hostTrack = {
+    entryId: "e_host",
+    trackId: "track_host",
+    title: "Host Track",
+    artist: "Artist A",
+    album: "",
+    durationMs: 200000,
+    thumbnailUrl: "",
+    addedByUid: ALICE_UID,
+    addedByName: "Alice",
+    addedAtMs: Date.now() - 4000,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).set({
+      roomCode: code,
+      name: "Hardened Jam",
+      createdBy: ALICE_UID,
+      hostUid: ALICE_UID,
+      hostName: "Alice",
+      active: true,
+      guestsCanAdd: true,
+      guestsCanControl: false,
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "Alice" },
+      memberPhotos: {},
+      invitedUids: [BOB_UID],
+      kickedUids: [],
+      currentTrackId: "track_host",
+      currentTrackTitle: "Host Track",
+      currentTrackArtist: "Artist A",
+      currentTrackDurationMs: 200000,
+      currentQueueIndex: 0,
+      playing: true,
+      positionMs: 0,
+      playbackUpdatedAtMs: Date.now() - 3000,
+      queue: [hostTrack],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob CANNOT overwrite Alice's display name while joining
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Spoofed Host", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob joins cleanly
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 2400),
+    })
+  );
+
+  // Bob CANNOT wipe the queue (delete Host's track)
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      queue: [],
+      updatedAt: new Date(Date.now() - 2200),
+    })
+  );
+
+  // Bob CANNOT append a song forging Alice's addedByUid
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      queue: [hostTrack, { ...hostTrack, entryId: "e_spoof", addedByUid: ALICE_UID }],
+      updatedAt: new Date(Date.now() - 2100),
+    })
+  );
+
+  // Bob CANNOT spoof Alice's UID in reaction
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      lastReactionEmoji: "🔥",
+      lastReactionBy: "Alice",
+      lastReactionByUid: ALICE_UID,
+      lastReactionAtMs: Date.now() - 2000,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Alice (Host) kicks Bob and records BOB_UID in kickedUids
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "Alice" },
+      memberPhotos: {},
+      invitedUids: [],
+      kickedUids: [BOB_UID],
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Kicked Bob CANNOT read or rejoin the Jam session
+  await assertFails(bobDb.collection("jam_sessions").doc(sessionId).get());
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(sessionId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+// --- 19. Residual Security Gap Remediation Tests (Server-Side Backup Anti-Downgrade, Cloud Metadata Doc, Expression Limit Regression) ---
+
+test("Residual Gap 3 & 4: Server-side backup anti-downgrade (encrypted->encrypted allowed, encrypted->plaintext rejected, plaintext->encrypted allowed) and chat_archive_meta isolation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 6000);
+
+  const encryptedChatBackup = {
+    userId: ALICE_UID,
+    backupType: "chat_archive",
+    schemaVersion: 2,
+    backupFormatVersion: "JHE2",
+    payloadBase64: "SkhFMkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+    sizeBytes: 1024,
+    itemCount: 25,
+    historyCount: 0,
+    searchCount: 0,
+    favoriteCount: 0,
+    playlistCount: 0,
+    photoGifCount: 4,
+    voiceCount: 2,
+    encrypted: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  const encryptedChatMeta = {
+    userId: ALICE_UID,
+    backupType: "chat_archive_meta",
+    schemaVersion: 2,
+    backupFormatVersion: "JHE2",
+    sizeBytes: 1024,
+    itemCount: 25,
+    photoGifCount: 4,
+    voiceCount: 2,
+    encrypted: true,
+    integrityVerified: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  const aliceArchiveRef = aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive");
+  const aliceMetaRef = aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive_meta");
+  const bobArchiveRef = bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive");
+  const bobMetaRef = bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive_meta");
+  const unauthArchiveRef = unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive");
+  const unauthMetaRef = unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("chat_archive_meta");
+
+  // 5. Unauthorized creation (unauthenticated and cross-user) MUST fail
+  await assertFails(unauthArchiveRef.set(encryptedChatBackup));
+  await assertFails(unauthMetaRef.set(encryptedChatMeta));
+  await assertFails(bobArchiveRef.set({ ...encryptedChatBackup, userId: BOB_UID }));
+  await assertFails(bobMetaRef.set({ ...encryptedChatMeta, userId: BOB_UID }));
+
+  // Alice creates encrypted chat_archive & lightweight chat_archive_meta cleanly
+  await assertSucceeds(aliceArchiveRef.set(encryptedChatBackup));
+  await assertSucceeds(aliceMetaRef.set(encryptedChatMeta));
+
+  // 1. Encrypted -> encrypted update: ALLOWED (both archive and metadata doc)
+  await assertSucceeds(
+    aliceArchiveRef.update({
+      payloadBase64: "SkhFMkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+      sizeBytes: 2048,
+      itemCount: 30,
+      photoGifCount: 6,
+      voiceCount: 3,
+      encrypted: true,
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+  await assertSucceeds(
+    aliceMetaRef.update({
+      sizeBytes: 2048,
+      itemCount: 30,
+      photoGifCount: 6,
+      voiceCount: 3,
+      encrypted: true,
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+
+  // 2. Encrypted -> plaintext downgrade: REJECTED server-side (both archive and metadata doc)
+  await assertFails(
+    aliceArchiveRef.update({
+      backupFormatVersion: "JHB1",
+      payloadBase64: "SkhCMUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+      sizeBytes: 1500,
+      itemCount: 30,
+      encrypted: false,
+      updatedAt: new Date(Date.now() - 3500),
+    })
+  );
+  await assertFails(
+    aliceMetaRef.update({
+      backupFormatVersion: "JHB1",
+      sizeBytes: 1500,
+      encrypted: false,
+      updatedAt: new Date(Date.now() - 3500),
+    })
+  );
+
+  // 4. Another user's backup read/modification/deletion: REJECTED
+  await assertFails(bobArchiveRef.get());
+  await assertFails(bobMetaRef.get());
+  await assertFails(
+    bobArchiveRef.update({
+      itemCount: 999,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertFails(
+    bobMetaRef.update({
+      itemCount: 999,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertFails(bobArchiveRef.delete());
+  await assertFails(bobMetaRef.delete());
+  await assertFails(unauthArchiveRef.delete());
+  await assertFails(unauthMetaRef.delete());
+
+  // 3. Plaintext -> encrypted upgrade: ALLOWED (tested via a fresh plaintext backup)
+  await assertSucceeds(aliceArchiveRef.delete());
+  await assertSucceeds(aliceMetaRef.delete());
+
+  const plainBackup = {
+    ...encryptedChatBackup,
+    backupFormatVersion: "JHB1",
+    encrypted: false,
+  };
+  const plainMeta = {
+    ...encryptedChatMeta,
+    backupFormatVersion: "JHB1",
+    encrypted: false,
+  };
+  await assertSucceeds(aliceArchiveRef.set(plainBackup));
+  await assertSucceeds(aliceMetaRef.set(plainMeta));
+
+  // Upgrading plaintext -> encrypted succeeds cleanly
+  await assertSucceeds(
+    aliceArchiveRef.update({
+      backupFormatVersion: "JHE2",
+      encrypted: true,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    aliceMetaRef.update({
+      backupFormatVersion: "JHE2",
+      encrypted: true,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Once upgraded to encrypted, subsequent downgrade back to plaintext is REJECTED
+  await assertFails(
+    aliceArchiveRef.update({
+      backupFormatVersion: "JHB1",
+      encrypted: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceMetaRef.update({
+      backupFormatVersion: "JHB1",
+      encrypted: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Ghost field & oversized count rejected on chat_archive_meta
+  await assertFails(
+    aliceMetaRef.update({
+      photoGifCount: 60000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceMetaRef.update({
+      injectedField: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Residual Gap 2: Optimized chat_rooms & jam_sessions rules enforce all positive/negative paths cleanly without expression-limit errors", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = new Date(Date.now() - 8000);
+
+  // --- Chat Room Positive & Negative Paths ---
+  const communityId = "comm_opt_regression_01";
+  await assertSucceeds(
+    aliceDb.collection("chat_rooms").doc(communityId).set({
+      groupChat: true,
+      community: true,
+      publicJoin: true,
+      name: "Opt Community",
+      description: "Initial desc",
+      createdBy: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberTags: { [ALICE_UID]: "Admin", [BOB_UID]: "Member" },
+      onlyAdminsCanMessage: false,
+      onlyAdminsCanEditInfo: true,
+      membersCanInvite: true,
+      lastMessageText: "Welcome",
+      lastMessageType: "system",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Positive: Charlie self-joins public community
+  await assertSucceeds(
+    charlieDb.collection("chat_rooms").doc(communityId).update({
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      memberTags: { [ALICE_UID]: "Admin", [BOB_UID]: "Member", [CHARLIE_UID]: "New" },
+      updatedAt: new Date(Date.now() - 6000),
+    })
+  );
+
+  // Positive: Bob sends last-message preview bound to own UID
+  await assertSucceeds(
+    bobDb.collection("chat_rooms").doc(communityId).update({
+      lastMessageText: "Hello!",
+      lastMessageType: "text",
+      lastSenderId: BOB_UID,
+      updatedAt: new Date(Date.now() - 5500),
+    })
+  );
+
+  // Negative: Bob cannot edit name/description when onlyAdminsCanEditInfo is true
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(communityId).update({
+      name: "Hijacked Name",
+      updatedAt: new Date(Date.now() - 5000),
+    })
+  );
+
+  // Negative: Bob cannot escalate himself into adminUids
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(communityId).update({
+      adminUids: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 4500),
+    })
+  );
+
+  // Negative: Bob cannot remove Charlie while leaving
+  await assertFails(
+    bobDb.collection("chat_rooms").doc(communityId).update({
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "Alice" },
+      memberTags: { [ALICE_UID]: "Admin" },
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+
+  // Positive: Charlie leaves cleanly removing only self
+  await assertSucceeds(
+    charlieDb.collection("chat_rooms").doc(communityId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberTags: { [ALICE_UID]: "Admin", [BOB_UID]: "Member" },
+      updatedAt: new Date(Date.now() - 3500),
+    })
+  );
+
+  // --- Jam Session Positive & Negative Paths ---
+  const jamId = "jam_OPT123";
+  const hostTrack = {
+    entryId: "e1",
+    trackId: "t1",
+    title: "Song 1",
+    artist: "Artist 1",
+    album: "",
+    durationMs: 180000,
+    thumbnailUrl: "",
+    addedByUid: ALICE_UID,
+    addedByName: "Alice",
+    addedAtMs: Date.now() - 7000,
+  };
+  const bobTrack = {
+    ...hostTrack,
+    entryId: "e2",
+    trackId: "t2",
+    title: "Bob Song",
+    addedByUid: BOB_UID,
+    addedByName: "Bob",
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("jam_sessions").doc(jamId).set({
+      roomCode: "OPT123",
+      name: "Opt Jam",
+      createdBy: ALICE_UID,
+      hostUid: ALICE_UID,
+      hostName: "Alice",
+      active: true,
+      guestsCanAdd: true,
+      guestsCanControl: false,
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "Alice" },
+      memberPhotos: {},
+      invitedUids: [BOB_UID],
+      kickedUids: [],
+      currentTrackId: "t1",
+      currentTrackTitle: "Song 1",
+      currentTrackArtist: "Artist 1",
+      currentTrackDurationMs: 180000,
+      currentQueueIndex: 0,
+      playing: true,
+      positionMs: 1000,
+      playbackUpdatedAtMs: Date.now() - 6000,
+      queue: [hostTrack],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Positive: Bob self-joins the active Jam session
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(jamId).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      updatedAt: new Date(Date.now() - 3200),
+    })
+  );
+
+  // Positive: Bob appends own track
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(jamId).update({
+      queue: [hostTrack, bobTrack],
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // Positive: Bob sends own reaction
+  await assertSucceeds(
+    bobDb.collection("jam_sessions").doc(jamId).update({
+      lastReactionEmoji: "🎵",
+      lastReactionBy: "Bob",
+      lastReactionByUid: BOB_UID,
+      lastReactionAtMs: Date.now() - 2500,
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Negative: Bob cannot control playback when guestsCanControl is false
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(jamId).update({
+      playing: false,
+      positionMs: 5000,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Negative: Bob cannot hijack hostUid or end session
+  await assertFails(
+    bobDb.collection("jam_sessions").doc(jamId).update({
+      hostUid: BOB_UID,
+      active: false,
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+
+  // Negative: Non-member Charlie cannot edit queue or react
+  await assertFails(
+    charlieDb.collection("jam_sessions").doc(jamId).update({
+      lastReactionEmoji: "🔥",
+      lastReactionBy: "Charlie",
+      lastReactionByUid: CHARLIE_UID,
+      lastReactionAtMs: Date.now() - 1500,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+});
+
+
 

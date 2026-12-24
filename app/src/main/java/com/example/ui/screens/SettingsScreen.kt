@@ -177,6 +177,11 @@ fun SettingsScreen(
     onToggleDriveBackupWifiOnly: (Boolean) -> Unit = {},
     onToggleDriveIncludeSearchHistory: (Boolean) -> Unit = {},
     onToggleDriveIncludePlaylistsAndFavorites: (Boolean) -> Unit = {},
+    chatBackupLastEpochMs: Long = 0L,
+    chatBackupMessageCount: Int = 0,
+    chatBackupEncrypted: Boolean = false,
+    chatLocalArchivedCount: Int = 0,
+    onOpenChatBackupRestore: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -648,6 +653,50 @@ fun SettingsScreen(
                     onToggleIncludeSearchHistory = onToggleDriveIncludeSearchHistory,
                     onToggleIncludePlaylistsAndFavorites = onToggleDriveIncludePlaylistsAndFavorites,
                 )
+            }
+
+            // 0.6 Account-Isolated Chat Cloud Backup & Manual Restore
+            if (isSignedIn) {
+                item(key = "chat_cloud_backup_section") {
+                    SettingsSectionCard(title = "Chat Cloud Backup & Restore") {
+                        val lastChatBackupText = remember(chatBackupLastEpochMs) {
+                            if (chatBackupLastEpochMs <= 0L) {
+                                "No cloud chat backup checked yet"
+                            } else {
+                                "Last backup: " + java.text.SimpleDateFormat(
+                                    "MMM d, yyyy • h:mm a",
+                                    java.util.Locale.getDefault(),
+                                ).format(java.util.Date(chatBackupLastEpochMs))
+                            }
+                        }
+                        Text(
+                            text = lastChatBackupText + if (chatBackupEncrypted) " • AES-256-GCM" else "",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "On this phone: $chatLocalArchivedCount archived msgs" +
+                                if (chatBackupMessageCount > 0) " • Cloud: $chatBackupMessageCount msgs" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Backups stay linked to your signed-in account across reinstalls, phone changes, and sign-outs. View-Once photos are never backed up.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FilledTonalButton(
+                            onClick = onOpenChatBackupRestore,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_chat_backup_restore_button"),
+                        ) {
+                            Text("Manage & Restore Chat Backup")
+                        }
+                    }
+                }
             }
 
             // 1. Appearance — Apple Liquid Glass UI & Snowfall Effect
@@ -1476,14 +1525,15 @@ fun SettingsScreen(
                         )
                     }
 
+                    val keystoreActive = com.example.security.SecureStorageFactory.isHardwareBackedEncryptionActive
                     SecurityStatusRow(
                         label = "Keystore AES-256 Encrypted Storage",
-                        status = "Active",
-                        isSafe = true,
+                        status = if (keystoreActive) "Active" else "Unavailable",
+                        isSafe = keystoreActive,
                     )
                     SecurityStatusRow(
-                        label = "HTTPS-Only & SSL Certificate Pinning",
-                        status = "Active",
+                        label = "HTTPS-Only & Google/YT Cert Pinning",
+                        status = "TLS 1.2+ / Pinned",
                         isSafe = true,
                     )
                     SecurityStatusRow(
@@ -1502,14 +1552,19 @@ fun SettingsScreen(
                             status = if (securityReport.isEmulator) "Emulator" else "Physical Device",
                             isSafe = !securityReport.isEmulator,
                         )
+                        val sigStatus = when {
+                            securityReport.isTampered || securityReport.isHookOrDebuggerDetected -> "Alert"
+                            securityReport.isSigningVerified -> "Verified"
+                            securityReport.isDebugBuild -> "Debug Build"
+                            else -> "Cert Pin Unconfigured"
+                        }
+                        val sigSafe = !securityReport.isTampered &&
+                            !securityReport.isHookOrDebuggerDetected &&
+                            (securityReport.isSigningVerified || securityReport.isDebugBuild)
                         SecurityStatusRow(
                             label = "APK Signature & Hook Integrity",
-                            status = if (securityReport.isTampered || securityReport.isHookOrDebuggerDetected) {
-                                "Alert"
-                            } else {
-                                "Verified"
-                            },
-                            isSafe = !securityReport.isTampered && !securityReport.isHookOrDebuggerDetected,
+                            status = sigStatus,
+                            isSafe = sigSafe,
                         )
                     }
                 }
@@ -1689,13 +1744,10 @@ fun SettingsScreen(
                         ) {
                             FilledTonalButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                        as? android.content.ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        android.content.ClipData.newPlainText(
-                                            "JH Music Crash Log",
-                                            lastCrashReport.orEmpty(),
-                                        ),
+                                    com.example.security.SensitiveClipboardHelper.copySensitive(
+                                        context = context,
+                                        label = "JH Music Crash Log",
+                                        text = lastCrashReport.orEmpty(),
                                     )
                                     copied = true
                                 },

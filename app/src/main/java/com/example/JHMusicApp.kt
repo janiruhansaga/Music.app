@@ -10,6 +10,7 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.chat.ChatMediaHelper
 import com.example.data.remote.OkHttpNewPipeDownloader
 import com.example.player.JHMusicDownloadService
 import com.example.util.CrashLogStore
@@ -30,6 +31,7 @@ class JHMusicApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         CrashLogStore.install(this)
+        runCatching { ChatMediaHelper.sweepOrphanedVoiceCache(this) }
         runCatching {
             NewPipe.init(
                 OkHttpNewPipeDownloader(okHttpClient),
@@ -42,6 +44,7 @@ class JHMusicApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .okHttpClient(okHttpClient)
             .components {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     add(ImageDecoderDecoder.Factory())

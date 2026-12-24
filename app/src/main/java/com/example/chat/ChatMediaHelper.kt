@@ -172,6 +172,43 @@ object ChatMediaHelper {
                 b64
             }
         }
+
+    /**
+     * Overwrites and deletes any orphaned temporary voice-note recording or playback files
+     * left in app cacheDir after a crash, cancel, or sign-out.
+     */
+    fun sweepOrphanedVoiceCache(context: Context) {
+        runCatching {
+            val cacheDir = context.applicationContext.cacheDir
+            cacheDir.listFiles { file ->
+                file.isFile &&
+                    (file.name.startsWith("jh_voice_") || file.name.startsWith("jh_play_voice_")) &&
+                    file.name.endsWith(".m4a")
+            }?.forEach { file ->
+                secureDeleteFile(file)
+            }
+        }
+    }
+
+    internal fun secureDeleteFile(file: File?) {
+        if (file == null || !file.exists()) return
+        runCatching {
+            val length = file.length()
+            if (length in 1L..(10L * 1024L * 1024L)) {
+                java.io.RandomAccessFile(file, "rws").use { raf ->
+                    raf.seek(0L)
+                    val zeros = ByteArray(4096)
+                    var remaining = length
+                    while (remaining > 0L) {
+                        val toWrite = minOf(zeros.size.toLong(), remaining).toInt()
+                        raf.write(zeros, 0, toWrite)
+                        remaining -= toWrite
+                    }
+                }
+            }
+        }
+        runCatching { file.delete() }
+    }
 }
 
 /**
@@ -229,7 +266,7 @@ class VoiceNoteRecorder(private val appContext: Context) {
                 runCatching { mr.release() }
             }
             val bytes = file.readBytes()
-            file.delete()
+            ChatMediaHelper.secureDeleteFile(file)
             check(bytes.size >= 128) { "Voice message was too short." }
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             check(b64.length <= ChatMediaHelper.MAX_VOICE_BASE64_CHARS) {
@@ -237,7 +274,7 @@ class VoiceNoteRecorder(private val appContext: Context) {
             }
             b64 to durationMs
         }.onFailure {
-            file?.delete()
+            ChatMediaHelper.secureDeleteFile(file)
         }
     }
 
@@ -251,7 +288,7 @@ class VoiceNoteRecorder(private val appContext: Context) {
             runCatching { mr.reset() }
             runCatching { mr.release() }
         }
-        file?.delete()
+        ChatMediaHelper.secureDeleteFile(file)
     }
 }
 
@@ -318,7 +355,7 @@ class VoiceNotePlayer(private val appContext: Context) {
             runCatching { mp.reset() }
             runCatching { mp.release() }
         }
-        tempFile?.delete()
+        ChatMediaHelper.secureDeleteFile(tempFile)
         tempFile = null
     }
 }

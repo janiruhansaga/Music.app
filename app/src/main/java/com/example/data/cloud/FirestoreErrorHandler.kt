@@ -1,6 +1,8 @@
 package com.example.data.cloud
 
 import android.util.Log
+import com.example.BuildConfig
+import com.example.util.CrashLogStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -28,30 +30,46 @@ fun handleFirestoreError(
         ?: exception
 
     val currentUser = Firebase.auth.currentUser
+    val isDebug = BuildConfig.DEBUG
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
-            put("email", provider.email)
+            if (isDebug) {
+                put("email", provider.email)
+            }
         }
     } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
+        put("signedIn", currentUser != null)
         put("emailVerified", currentUser?.isEmailVerified)
-        put("tenantId", currentUser?.tenantId)
+        if (isDebug) {
+            put("userId", currentUser?.uid)
+            put("email", currentUser?.email)
+            put("tenantId", currentUser?.tenantId)
+        }
         put("providerInfo", JSONArray(providerInfoList))
     }
 
+    val safeErrorMessage = CrashLogStore.redactSensitiveText(
+        rootError.message ?: rootError.javaClass.simpleName,
+    )
+    val safePath = path?.let { CrashLogStore.redactSensitiveText(it) }
+
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("error", safeErrorMessage)
         put("operationType", operationType.value)
-        put("path", path)
+        put("path", safePath)
         put("authInfo", authInfoJson)
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    if (isDebug) {
+        Log.e("FirestoreError", "Firestore Error: $jsonString")
+    } else {
+        val code = (rootError as? FirebaseFirestoreException)?.code?.name ?: rootError.javaClass.simpleName
+        Log.e("FirestoreError", "Firestore ${operationType.value} failed ($code)")
+    }
     return jsonString
 }

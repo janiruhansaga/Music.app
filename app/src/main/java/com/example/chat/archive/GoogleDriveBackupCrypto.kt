@@ -1,6 +1,7 @@
 package com.example.chat.archive
 
 import com.example.chat.ChatMessageType
+import com.example.security.Pbkdf2Sha256
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -12,9 +13,7 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 class DriveBackupPassphraseRequiredException :
@@ -22,6 +21,18 @@ class DriveBackupPassphraseRequiredException :
 
 class DriveBackupWrongPassphraseException :
     Exception("Incorrect backup passphrase. Please check and try again.")
+
+class DriveBackupEncryptionDowngradeException :
+    Exception(
+        "Your existing cloud backup is end-to-end encrypted. Enter your backup passphrase to " +
+            "update it without downgrading encryption.",
+    )
+
+class DriveBackupWeakPassphraseException :
+    Exception("Backup passphrase must be at least 8 characters long.")
+
+class DriveBackupSizeLimitException :
+    Exception("Cloud backup archive exceeds the maximum safe decompression size.")
 
 @Serializable
 data class DriveBackupMessageDto(
@@ -66,23 +77,51 @@ data class EncodedBackupResult(
  * Compresses and optionally AES-256-GCM encrypts chat archives for storage inside the user's
  * personal cloud backup.
  *
- * Supports WhatsApp-style selective media inclusion (Photos & GIFs, Voice Notes).
- * SECURITY INVARIANT: View-Once (`one_time_photo`) messages are stripped during both encoding
- * and decoding so they can never enter or leave cloud backups.
+ * Security hardening:
+ * - Format `JHE2`: PBKDF2-HMAC-SHA256 (120,000 iterations, RFC 2898) + AES-256-GCM with AAD
+ *   binding format version, schema version, and authenticated Firebase UID.
+ * - Backward-compatible decryption of legacy `JHE1` (100,000 iterations, no AAD) and `JHB1` backups.
+ * - Bounded GZIP decompression (8 MiB max) preventing zip-bomb / OOM attacks.
+ * - Minimum passphrase length (>= 8 chars) for encrypted backups.
+ * - SECURITY INVARIANT: View-Once (`one_time_photo`) messages are stripped during both encoding
+ *   and decoding so they can never enter or leave cloud backups.
  */
 object GoogleDriveBackupCrypto {
 
     private val MAGIC_PLAIN_GZIP = byteArrayOf('J'.code.toByte(), 'H'.code.toByte(), 'B'.code.toByte(), '1'.code.toByte())
-    private val MAGIC_ENC_GCM = byteArrayOf('J'.code.toByte(), 'H'.code.toByte(), 'E'.code.toByte(), '1'.code.toByte())
+    private val MAGIC_ENC_GCM_V1 = byteArrayOf('J'.code.toByte(), 'H'.code.toByte(), 'E'.code.toByte(), '1'.code.toByte())
+    private val MAGIC_ENC_GCM_V2 = byteArrayOf('J'.code.toByte(), 'H'.code.toByte(), 'E'.code.toByte(), '2'.code.toByte())
 
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
-    private const val PBKDF2_ITERATIONS = 100_000
+    const val MIN_PASSPHRASE_LENGTH = 8
+    const val MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024 // 8 MiB zip-bomb guard
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
+    }
+
+    fun isEncryptedPayloadBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val header = bytes.copyOfRange(0, 4)
+        return header.contentEquals(MAGIC_ENC_GCM_V2) || header.contentEquals(MAGIC_ENC_GCM_V1)
+    }
+
+    fun hasValidBackupHeader(bytes: ByteArray): Boolean {
+        return detectBackupFormatVersion(bytes).isNotEmpty()
+    }
+
+    fun detectBackupFormatVersion(bytes: ByteArray): String {
+        if (bytes.size < 4) return ""
+        val header = bytes.copyOfRange(0, 4)
+        return when {
+            header.contentEquals(MAGIC_ENC_GCM_V2) -> "JHE2"
+            header.contentEquals(MAGIC_ENC_GCM_V1) -> "JHE1"
+            header.contentEquals(MAGIC_PLAIN_GZIP) -> "JHB1"
+            else -> ""
+        }
     }
 
     fun encodeBackup(
@@ -90,7 +129,13 @@ object GoogleDriveBackupCrypto {
         passphrase: String? = null,
         includePhotosAndGifs: Boolean = true,
         includeVoiceNotes: Boolean = true,
+        ownerUid: String = "",
     ): EncodedBackupResult {
+        val cleanPass = passphrase?.trim().orEmpty()
+        if (cleanPass.isNotEmpty() && cleanPass.length < MIN_PASSPHRASE_LENGTH) {
+            throw DriveBackupWeakPassphraseException()
+        }
+
         var photoGifIncluded = 0
         var voiceIncluded = 0
 
@@ -158,17 +203,17 @@ object GoogleDriveBackupCrypto {
         val rawJsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
         val gzipBytes = gzipCompress(rawJsonBytes)
 
-        val cleanPass = passphrase?.trim().orEmpty()
         val finalBytes = if (cleanPass.isNotEmpty()) {
             val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
             val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
-            val key = deriveAes256Key(cleanPass, salt)
+            val key = deriveAes256Key(cleanPass, salt, Pbkdf2Sha256.DEFAULT_ITERATIONS)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(v2Aad(ownerUid))
             val encrypted = cipher.doFinal(gzipBytes)
 
-            ByteArrayOutputStream(MAGIC_ENC_GCM.size + salt.size + iv.size + encrypted.size).use { out ->
-                out.write(MAGIC_ENC_GCM)
+            ByteArrayOutputStream(MAGIC_ENC_GCM_V2.size + salt.size + iv.size + encrypted.size).use { out ->
+                out.write(MAGIC_ENC_GCM_V2)
                 out.write(salt)
                 out.write(iv)
                 out.write(encrypted)
@@ -199,7 +244,7 @@ object GoogleDriveBackupCrypto {
         val header = bytes.copyOfRange(0, 4)
 
         val (gzipBytes, wasEncrypted) = when {
-            header.contentEquals(MAGIC_ENC_GCM) -> {
+            header.contentEquals(MAGIC_ENC_GCM_V2) -> {
                 val cleanPass = passphrase?.trim().orEmpty()
                 if (cleanPass.isEmpty()) throw DriveBackupPassphraseRequiredException()
                 require(bytes.size > 4 + SALT_BYTES + IV_BYTES) { "Encrypted backup file is truncated." }
@@ -208,16 +253,23 @@ object GoogleDriveBackupCrypto {
                 val iv = bytes.copyOfRange(4 + SALT_BYTES, 4 + SALT_BYTES + IV_BYTES)
                 val ciphertext = bytes.copyOfRange(4 + SALT_BYTES + IV_BYTES, bytes.size)
 
-                val key = deriveAes256Key(cleanPass, salt)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-                val decrypted = try {
-                    cipher.doFinal(ciphertext)
-                } catch (_: AEADBadTagException) {
-                    throw DriveBackupWrongPassphraseException()
-                } catch (_: Exception) {
-                    throw DriveBackupWrongPassphraseException()
-                }
+                val key = deriveAes256Key(cleanPass, salt, Pbkdf2Sha256.DEFAULT_ITERATIONS)
+                val decrypted = decryptGcm(key, iv, ciphertext, aad = v2Aad(ownerUid))
+                decrypted to true
+            }
+
+            header.contentEquals(MAGIC_ENC_GCM_V1) -> {
+                // Backward-compatible legacy JHE1 decryption (100,000 iterations, no AAD)
+                val cleanPass = passphrase?.trim().orEmpty()
+                if (cleanPass.isEmpty()) throw DriveBackupPassphraseRequiredException()
+                require(bytes.size > 4 + SALT_BYTES + IV_BYTES) { "Encrypted backup file is truncated." }
+
+                val salt = bytes.copyOfRange(4, 4 + SALT_BYTES)
+                val iv = bytes.copyOfRange(4 + SALT_BYTES, 4 + SALT_BYTES + IV_BYTES)
+                val ciphertext = bytes.copyOfRange(4 + SALT_BYTES + IV_BYTES, bytes.size)
+
+                val key = deriveAes256Key(cleanPass, salt, Pbkdf2Sha256.LEGACY_V1_ITERATIONS)
+                val decrypted = decryptGcm(key, iv, ciphertext, aad = null)
                 decrypted to true
             }
 
@@ -228,7 +280,7 @@ object GoogleDriveBackupCrypto {
             else -> throw IllegalArgumentException("Unrecognized JH Music backup format.")
         }
 
-        val jsonText = gzipDecompress(gzipBytes).toString(Charsets.UTF_8)
+        val jsonText = gzipDecompressBounded(gzipBytes, MAX_DECOMPRESSED_BYTES).toString(Charsets.UTF_8)
         val payload = json.decodeFromString<DriveBackupPayload>(jsonText)
 
         // Defense-in-depth: never restore View-Once photos even if tampered
@@ -272,18 +324,36 @@ object GoogleDriveBackupCrypto {
         return "jh_music_chat_backup_${hexPrefix}.jhb"
     }
 
-    private fun deriveAes256Key(passphrase: String, salt: ByteArray): SecretKeySpec {
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
-        val raw = try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } catch (_: Exception) {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var current = salt + passphrase.toByteArray(Charsets.UTF_8)
-            repeat(10_000) { current = digest.digest(current) }
-            current
-        } finally {
-            spec.clearPassword()
+    private fun v2Aad(ownerUid: String): ByteArray =
+        "JHE2|schema=2|uid=${ownerUid.trim()}".toByteArray(Charsets.UTF_8)
+
+    private fun decryptGcm(
+        key: SecretKeySpec,
+        iv: ByteArray,
+        ciphertext: ByteArray,
+        aad: ByteArray?,
+    ): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        if (aad != null) {
+            cipher.updateAAD(aad)
         }
+        return try {
+            cipher.doFinal(ciphertext)
+        } catch (_: AEADBadTagException) {
+            throw DriveBackupWrongPassphraseException()
+        } catch (_: Exception) {
+            throw DriveBackupWrongPassphraseException()
+        }
+    }
+
+    private fun deriveAes256Key(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
+        val raw = Pbkdf2Sha256.deriveKey(
+            password = passphrase.toCharArray(),
+            salt = salt,
+            iterations = iterations,
+            keyLengthBytes = Pbkdf2Sha256.KEY_LENGTH_32_BYTES,
+        )
         return SecretKeySpec(raw, "AES")
     }
 
@@ -293,7 +363,21 @@ object GoogleDriveBackupCrypto {
         return bos.toByteArray()
     }
 
-    private fun gzipDecompress(compressed: ByteArray): ByteArray {
-        return GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
+    internal fun gzipDecompressBounded(compressed: ByteArray, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var totalRead = 0
+        GZIPInputStream(ByteArrayInputStream(compressed)).use { gis ->
+            while (true) {
+                val read = gis.read(buffer)
+                if (read < 0) break
+                totalRead += read
+                if (totalRead > maxBytes) {
+                    throw DriveBackupSizeLimitException()
+                }
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
     }
 }

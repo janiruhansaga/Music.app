@@ -471,9 +471,11 @@ fun ChatSecuritySettingsDialog(
     biometricEnabled: Boolean,
     biometricAvailable: Boolean,
     onToggleBiometric: (Boolean) -> Unit,
-    onChangePasscode: (newPasscode: String, confirmPasscode: String, enableBiometric: Boolean) -> Unit,
+    onChangePasscode: (currentPasscode: String, newPasscode: String, confirmPasscode: String, enableBiometric: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SecureScreenEffect(enabled = true)
+    var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -495,7 +497,7 @@ fun ChatSecuritySettingsDialog(
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text("Fingerprint / Face Unlock", fontWeight = FontWeight.SemiBold, color = WaInfoTextPrimary)
                             Text(
-                                "Unlock JH Chat quickly with biometrics",
+                                "Unlock JH Chat quickly with strong biometrics",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WaInfoTextMuted,
                             )
@@ -517,6 +519,21 @@ fun ChatSecuritySettingsDialog(
                 )
 
                 OutlinedTextField(
+                    value = currentPin,
+                    onValueChange = {
+                        currentPin = it.take(32)
+                        localError = null
+                    },
+                    label = { Text("Current Password / PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = waOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_security_current_pin_input"),
+                )
+
+                OutlinedTextField(
                     value = newPin,
                     onValueChange = {
                         newPin = it.take(32)
@@ -526,7 +543,9 @@ fun ChatSecuritySettingsDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = waOutlinedFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_security_new_pin_input"),
                 )
 
                 OutlinedTextField(
@@ -539,7 +558,9 @@ fun ChatSecuritySettingsDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = waOutlinedFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_security_confirm_pin_input"),
                 )
 
                 if (!localError.isNullOrBlank()) {
@@ -554,13 +575,15 @@ fun ChatSecuritySettingsDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val trimmed = newPin.trim()
+                    val trimmedCurrent = currentPin.trim()
+                    val trimmedNew = newPin.trim()
                     when {
-                        trimmed.isEmpty() -> onDismiss()
-                        trimmed.length < 4 -> localError = "Use at least 4 characters."
-                        trimmed != confirmPin.trim() -> localError = "Passwords do not match."
+                        trimmedNew.isEmpty() -> onDismiss()
+                        trimmedCurrent.isEmpty() -> localError = "Enter your current password / PIN first."
+                        trimmedNew.length < 4 -> localError = "Use at least 4 characters."
+                        trimmedNew != confirmPin.trim() -> localError = "Passwords do not match."
                         else -> {
-                            onChangePasscode(trimmed, confirmPin.trim(), biometricEnabled)
+                            onChangePasscode(trimmedCurrent, trimmedNew, confirmPin.trim(), biometricEnabled)
                             onDismiss()
                         }
                     }

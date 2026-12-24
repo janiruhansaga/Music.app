@@ -514,13 +514,21 @@ fun ChatGoogleDriveBackupDialog(
                             )
                         }
 
-                        AnimatedVisibility(visible = showEncryptionSection) {
+                        AnimatedVisibility(visible = showEncryptionSection || cfg.lastBackupEncrypted) {
                             Column(modifier = Modifier.padding(top = 10.dp)) {
                                 OutlinedTextField(
                                     value = encryptionPassphrase,
                                     onValueChange = { encryptionPassphrase = it.take(64) },
-                                    label = { Text("Backup Passphrase (Optional)") },
-                                    placeholder = { Text("Enter passphrase to encrypt/decrypt") },
+                                    label = {
+                                        Text(
+                                            if (cfg.lastBackupEncrypted) {
+                                                "Backup Passphrase (Required for encrypted backup)"
+                                            } else {
+                                                "Backup Passphrase (Optional, min 8 chars)"
+                                            },
+                                        )
+                                    },
+                                    placeholder = { Text("Min 8 characters for AES-256-GCM") },
                                     visualTransformation = PasswordVisualTransformation(),
                                     leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                                     singleLine = true,

@@ -160,7 +160,10 @@ import com.example.chat.ChatViewModel
 import com.example.jam.GroupJamRepository
 import com.example.jam.GroupJamViewModel
 import com.example.jam.JamUiState
+import com.example.security.AccountSessionLifecycleManager
 import com.example.ui.components.GroupJamOverlay
+import com.example.ui.screens.chat.ChatGoogleDriveBackupDialog
+import com.example.ui.screens.chat.ChatRestoreAvailableDialog
 import com.example.ui.screens.chat.ChatRoomScreen
 import com.example.ui.screens.chat.GuestChatSignInPrompt
 import com.example.ui.screens.chat.OneTimePhotoViewer
@@ -233,7 +236,7 @@ fun JHMusicRootScreen(
                     ChatViewModel(
                         appContext = app.applicationContext,
                         repository = ChatRepository(db),
-                        lockManager = ChatLockManager(app.applicationContext),
+                        lockManager = ChatLockManager(app.applicationContext, currentUserId),
                         currentUserId = currentUserId,
                         initialFirebaseUser = currentUser,
                         onActiveRoomChanged = { roomId ->
@@ -396,6 +399,7 @@ fun JHMusicRootScreen(
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
+                    chatViewModel?.onAppBackgrounded()
                     if (currentUser != null) {
                         cvm?.setAppPresenceActive(
                             active = false,
@@ -473,6 +477,7 @@ fun JHMusicRootScreen(
     }
     var showYouTubeImportDialog by remember { mutableStateOf(false) }
     var showUpdatePopupManual by remember { mutableStateOf(false) }
+    var showSettingsChatBackupDialog by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var showQuickCreatePlaylist by remember { mutableStateOf(false) }
@@ -540,6 +545,11 @@ fun JHMusicRootScreen(
 
     val chatUiState = if (chatViewModel != null) {
         chatViewModel.uiState.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val chatDriveBackupState = if (chatViewModel != null) {
+        chatViewModel.driveBackupState.collectAsStateWithLifecycle().value
     } else {
         null
     }
@@ -655,12 +665,45 @@ fun JHMusicRootScreen(
         }
     }
 
-    // Automatically keep any local Public Playlists synced to Firestore when tracks or details change
+    // Keep local Public Playlists synced to Firestore ONLY for the account that owns them
+    // (never auto-republish another account's local Room playlists when switching Google accounts).
     val lastSyncedPublicSignatures = remember(currentUser?.uid) { mutableMapOf<Long, String>() }
+    var baselineSeededForUid by remember(currentUser?.uid) { mutableStateOf(false) }
     LaunchedEffect(currentUser?.uid, libraryState.playlists, currentChatUser?.effectiveName) {
         val user = currentUser ?: return@LaunchedEffect
         val cvm = cloudViewModel ?: return@LaunchedEffect
         val displayNameOverride = currentChatUser?.effectiveName?.takeIf { it.isNotBlank() }
+        val ownerPrefs = context.getSharedPreferences("jh_account_isolation_meta", android.content.Context.MODE_PRIVATE)
+        val previousOwnerUid = ownerPrefs.getString("last_public_playlist_owner_uid", null)
+        val isAccountSwitch = !previousOwnerUid.isNullOrBlank() && previousOwnerUid != user.uid
+
+        if (isAccountSwitch && !baselineSeededForUid) {
+            // Seed baseline without auto-publishing prior account's local playlists
+            libraryState.playlists.forEach { entry ->
+                if (entry.playlist.isPublic) {
+                    val signature = buildString {
+                        append(displayNameOverride.orEmpty())
+                        append('|')
+                        append(entry.playlist.name)
+                        append('|')
+                        append(entry.playlist.description)
+                        append('|')
+                        append(entry.playlist.coverUrl.orEmpty())
+                        append('|')
+                        append(entry.songs.joinToString(",") { it.id })
+                    }
+                    lastSyncedPublicSignatures[entry.playlist.playlistId] = signature
+                }
+            }
+            baselineSeededForUid = true
+            ownerPrefs.edit().putString("last_public_playlist_owner_uid", user.uid).apply()
+            return@LaunchedEffect
+        }
+        if (previousOwnerUid.isNullOrBlank()) {
+            ownerPrefs.edit().putString("last_public_playlist_owner_uid", user.uid).apply()
+        }
+        baselineSeededForUid = true
+
         libraryState.playlists.forEach { entry ->
             val pid = entry.playlist.playlistId
             if (entry.playlist.isPublic) {
@@ -1109,6 +1152,11 @@ fun JHMusicRootScreen(
                                                 cloudViewModel?.markAppPresenceInactiveBeforeSignOut(
                                                     currentDeviceId = currentDeviceId.takeIf { it.isNotBlank() },
                                                 )
+                                                AccountSessionLifecycleManager.performSignOutTeardown(
+                                                    appContext = context.applicationContext,
+                                                    chatViewModel = chatViewModel,
+                                                    chatNotificationMonitor = chatNotificationMonitor,
+                                                )
                                                 signOutGoogle(
                                                     credentialManager = credentialManager,
                                                     scope = coroutineScope,
@@ -1197,6 +1245,14 @@ fun JHMusicRootScreen(
                                         onToggleDriveBackupWifiOnly = viewModel::setDriveBackupWifiOnly,
                                         onToggleDriveIncludeSearchHistory = viewModel::setDriveIncludeSearchHistory,
                                         onToggleDriveIncludePlaylistsAndFavorites = viewModel::setDriveIncludePlaylistsAndFavorites,
+                                        chatBackupLastEpochMs = chatDriveBackupState?.config?.lastBackupEpochMs ?: 0L,
+                                        chatBackupMessageCount = chatDriveBackupState?.config?.lastBackupMessageCount ?: 0,
+                                        chatBackupEncrypted = chatDriveBackupState?.config?.lastBackupEncrypted ?: false,
+                                        chatLocalArchivedCount = chatDriveBackupState?.localArchivedMessageCount ?: 0,
+                                        onOpenChatBackupRestore = {
+                                            chatViewModel?.clearDriveFeedback()
+                                            showSettingsChatBackupDialog = true
+                                        },
                                     )
                                 }
                             }
@@ -1860,6 +1916,36 @@ fun JHMusicRootScreen(
             ReinstallDriveRestoreDialog(
                 onRestoreClick = viewModel::confirmReinstallRestoreFromPrompt,
                 onSkipClick = viewModel::dismissReinstallRestorePrompt,
+            )
+        }
+
+        // Automatic Post-Sign-In Account-Based Chat Backup Restore Available Prompt
+        val availableChatBackup = chatDriveBackupState?.availableRestoreBackup
+        if (availableChatBackup != null && currentUser != null && chatViewModel != null) {
+            ChatRestoreAvailableDialog(
+                backupInfo = availableChatBackup,
+                userEmail = currentUser.email.orEmpty(),
+                isRestoring = chatDriveBackupState.isRestoringFromPrompt,
+                errorMessage = chatDriveBackupState.restorePromptError,
+                onRestoreNow = chatViewModel::restoreFromAvailablePrompt,
+                onNotNow = chatViewModel::dismissRestoreAvailablePrompt,
+            )
+        }
+
+        // Manual Chat Backup & Restore Dialog launched from Settings
+        if (showSettingsChatBackupDialog && currentUser != null && chatViewModel != null && chatDriveBackupState != null) {
+            ChatGoogleDriveBackupDialog(
+                state = chatDriveBackupState,
+                userEmail = currentUser.email.orEmpty(),
+                onConnectDrive = chatViewModel::connectGoogleDrive,
+                onBackupNow = chatViewModel::backupChatsToGoogleDrive,
+                onRestoreNow = chatViewModel::restoreChatsFromGoogleDrive,
+                onDeleteRemoteBackup = chatViewModel::deleteGoogleDriveBackup,
+                onToggleAutoBackup = chatViewModel::toggleDriveAutoBackup,
+                onToggleIncludePhotosAndGifs = chatViewModel::toggleBackupIncludePhotosAndGifs,
+                onToggleIncludeVoiceNotes = chatViewModel::toggleBackupIncludeVoiceNotes,
+                onToggleAutoCleanRelay = chatViewModel::toggleRelayAutoCleanup,
+                onDismiss = { showSettingsChatBackupDialog = false },
             )
         }
 

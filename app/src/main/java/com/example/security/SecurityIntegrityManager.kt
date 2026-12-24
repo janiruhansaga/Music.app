@@ -23,6 +23,8 @@ data class SecurityIntegrityReport(
     val isHookOrDebuggerDetected: Boolean,
     val isDebugBuild: Boolean,
     val activeCertSha256: String,
+    val isCertPinConfigured: Boolean = false,
+    val isSigningVerified: Boolean = false,
     val rootSignals: List<String> = emptyList(),
     val emulatorSignals: List<String> = emptyList(),
     val tamperSignals: List<String> = emptyList(),
@@ -62,6 +64,15 @@ class SecurityIntegrityManager @Inject constructor(
         val tamperSignals = detectTamperSignals(activeCert)
         val hookOrDebugger = detectHookOrDebugger()
 
+        val expectedHash = SecureEndpointVault.expectedReleaseSigningCertSha256
+            .replace(":", "")
+            .uppercase()
+        val isCertPinConfigured = expectedHash.isNotBlank()
+        val actualNormalized = activeCert.replace(":", "").uppercase()
+        val isSigningVerified = isCertPinConfigured &&
+            actualNormalized.isNotBlank() &&
+            actualNormalized == expectedHash
+
         return SecurityIntegrityReport(
             isRooted = rootSignals.isNotEmpty(),
             isEmulator = emulatorSignals.isNotEmpty(),
@@ -69,6 +80,8 @@ class SecurityIntegrityManager @Inject constructor(
             isHookOrDebuggerDetected = hookOrDebugger,
             isDebugBuild = BuildConfig.DEBUG,
             activeCertSha256 = activeCert,
+            isCertPinConfigured = isCertPinConfigured,
+            isSigningVerified = isSigningVerified,
             rootSignals = rootSignals,
             emulatorSignals = emulatorSignals,
             tamperSignals = tamperSignals,

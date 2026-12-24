@@ -28,8 +28,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,27 +45,60 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.chat.ChatMediaHelper
 import com.example.chat.ChatMessage
 import com.example.security.SecureScreenEffect
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Full-screen View-Once photo viewer hardened with Android `WindowManager.LayoutParams.FLAG_SECURE`
  * so screenshots and screen recordings are blocked at the OS window level.
- * Closing or pressing Back permanently deletes the photo payload from Firestore.
+ * Closing, pressing Back, backgrounding (`ON_STOP`), or disposing permanently consumes and deletes
+ * the photo payload from Firestore.
  */
 @Composable
 fun OneTimePhotoViewer(
     message: ChatMessage,
     onCloseAndConsume: () -> Unit,
 ) {
-    BackHandler(onBack = onCloseAndConsume)
+    val latestCloseAndConsume by rememberUpdatedState(onCloseAndConsume)
+    val consumedOnce = remember(message.id) { AtomicBoolean(false) }
+    val consumeIdempotently = remember(message.id) {
+        {
+            if (consumedOnce.compareAndSet(false, true)) {
+                latestCloseAndConsume()
+            }
+        }
+    }
+
+    BackHandler(onBack = consumeIdempotently)
 
     // Enforce reference-counted OS-level screenshot & screen-recording block while View-Once photo is open
     SecureScreenEffect(enabled = true)
 
+    // Auto-close and consume View-Once photo if user backgrounds the app or switches tasks
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, message.id) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                consumeIdempotently()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            consumeIdempotently()
+        }
+    }
+
+    var isDecoding by remember(message.id) { mutableStateOf(true) }
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = message.mediaBase64) {
+        isDecoding = true
         value = ChatMediaHelper.decodeBase64Bitmap(message.mediaBase64)
+        isDecoding = false
     }
 
     Box(
@@ -75,15 +113,27 @@ fun OneTimePhotoViewer(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = "View-Once protected photo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                CircularProgressIndicator(color = Color(0xFF00A884))
+            when {
+                bitmap != null -> {
+                    Image(
+                        bitmap = bitmap!!.asImageBitmap(),
+                        contentDescription = "View-Once protected photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                isDecoding -> {
+                    CircularProgressIndicator(color = Color(0xFF00A884))
+                }
+                else -> {
+                    Text(
+                        text = "This View-Once photo is unavailable or has already expired.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    )
+                }
             }
         }
 
@@ -120,7 +170,7 @@ fun OneTimePhotoViewer(
             }
 
             IconButton(
-                onClick = onCloseAndConsume,
+                onClick = consumeIdempotently,
                 modifier = Modifier.testTag("one_time_photo_close_button"),
             ) {
                 Icon(

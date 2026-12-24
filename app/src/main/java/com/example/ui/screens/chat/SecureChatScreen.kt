@@ -159,7 +159,7 @@ fun SecureChatTabContent(
                 biometricEnabled = uiState.lockConfig.biometricEnabled,
                 biometricAvailable = uiState.biometricAvailable,
                 onToggleBiometric = chatViewModel::toggleBiometricPreference,
-                onChangePasscode = chatViewModel::createPasscode,
+                onChangePasscode = chatViewModel::changePasscode,
                 onDismiss = { showSecurityDialog = false },
             )
         }

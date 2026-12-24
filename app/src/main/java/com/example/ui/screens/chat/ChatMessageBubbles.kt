@@ -70,6 +70,7 @@ import coil.compose.AsyncImage
 import com.example.chat.ChatMediaHelper
 import com.example.chat.ChatMessage
 import com.example.chat.ChatMessageType
+import com.example.security.SafeUrlValidator
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -592,8 +593,11 @@ internal fun FullscreenMediaPreviewDialog(
     val decodedBytes by produceState<ByteArray?>(initialValue = null, key1 = message.mediaBase64) {
         value = if (message.mediaBase64.isNotBlank()) ChatMediaHelper.decodeBase64Bytes(message.mediaBase64) else null
     }
+    val safeMediaUrl = remember(message.mediaUrl) {
+        message.mediaUrl.takeIf { it.isNotBlank() && SafeUrlValidator.isAllowedChatGifUrl(it) }
+    }
     val model: Any? = when {
-        message.mediaUrl.isNotBlank() -> message.mediaUrl
+        safeMediaUrl != null -> safeMediaUrl
         decodedBytes != null -> decodedBytes
         else -> null
     }
@@ -808,23 +812,26 @@ private fun GifMessageBubbleContent(
     isMine: Boolean,
     timeLabel: String,
 ) {
-    if (message.mediaUrl.isBlank() && message.mediaBase64.isBlank()) {
+    val safeMediaUrl = remember(message.mediaUrl) {
+        message.mediaUrl.takeIf { it.isNotBlank() && SafeUrlValidator.isAllowedChatGifUrl(it) }
+    }
+    if (safeMediaUrl == null && message.mediaBase64.isBlank()) {
         ExcludedMediaPlaceholder(
             icon = Icons.Rounded.GifBox,
             title = "GIF",
-            subtitle = "Not included in backup",
+            subtitle = if (message.mediaUrl.isNotBlank()) "Blocked untrusted GIF host" else "Not included in backup",
         )
         return
     }
 
-    val gifBytes by produceState<ByteArray?>(initialValue = null, key1 = message.mediaBase64) {
-        value = if (message.mediaUrl.isBlank() && message.mediaBase64.isNotBlank()) {
+    val gifBytes by produceState<ByteArray?>(initialValue = null, key1 = message.mediaBase64, key2 = safeMediaUrl) {
+        value = if (safeMediaUrl == null && message.mediaBase64.isNotBlank()) {
             ChatMediaHelper.decodeBase64Bytes(message.mediaBase64)
         } else {
             null
         }
     }
-    val model: Any? = if (message.mediaUrl.isNotBlank()) message.mediaUrl else gifBytes
+    val model: Any? = safeMediaUrl ?: gifBytes
 
     Box(
         modifier = Modifier

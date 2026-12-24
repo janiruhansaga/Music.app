@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.cloud.OperationType
 import com.example.data.cloud.handleFirestoreError
+import com.example.security.SafeUrlValidator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -59,20 +60,21 @@ class ChatRepository(
             val safeName = (user.displayName?.trim()?.takeIf { it.isNotBlank() }
                 ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
                 ?: "JH Music User").take(100)
-            val safeEmail = (user.email?.trim()?.lowercase()?.takeIf { it.length >= 3 }
+            val rawEmail = (user.email?.trim()?.lowercase()?.takeIf { it.length >= 3 }
                 ?: "${uid.take(8)}@jhmusic.app").take(254)
             val safePhoto = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(500)
-            val isDeveloper = safeEmail.equals(DEVELOPER_EMAIL, ignoreCase = true)
+            val isDeveloper = user.isEmailVerified && rawEmail.equals(DEVELOPER_EMAIL, ignoreCase = true)
 
             val existingSnap = docRef.get().await()
             if (existingSnap.exists()) {
-                val existingUser = existingSnap.toObject(ChatUser::class.java)
+                val existingUser = runCatching { existingSnap.toObject(ChatUser::class.java) }.getOrNull()
                 val preservedNickname = existingUser?.nickname?.trim().orEmpty().take(40)
                 val preservedTag = existingUser?.memberTag?.trim().orEmpty()
                     .ifBlank { if (isDeveloper) "Developer" else "" }
                     .take(24)
                 val preservedDiscoverable = existingUser?.discoverable ?: true
                 val preservedHideEmail = existingUser?.hideEmail ?: false
+                val persistedEmail = if (preservedHideEmail) "" else rawEmail
                 val preservedInvites = existingUser?.allowGroupInvites
                     ?.takeIf { it == "everyone" || it == "friends_only" }
                     ?: "everyone"
@@ -81,7 +83,7 @@ class ChatRepository(
                     put("displayName", safeName)
                     put("nickname", preservedNickname)
                     put("memberTag", preservedTag)
-                    put("emailLower", safeEmail)
+                    put("emailLower", persistedEmail)
                     if (safePhoto != null) put("photoUrl", safePhoto)
                     put("discoverable", preservedDiscoverable)
                     put("hideEmail", preservedHideEmail)
@@ -96,7 +98,7 @@ class ChatRepository(
                         displayName = safeName,
                         nickname = preservedNickname,
                         memberTag = preservedTag,
-                        emailLower = safeEmail,
+                        emailLower = persistedEmail,
                         photoUrl = safePhoto,
                         discoverable = preservedDiscoverable,
                         hideEmail = preservedHideEmail,
@@ -110,7 +112,7 @@ class ChatRepository(
                     put("displayName", safeName)
                     put("nickname", "")
                     put("memberTag", defaultTag)
-                    put("emailLower", safeEmail)
+                    put("emailLower", rawEmail)
                     if (safePhoto != null) put("photoUrl", safePhoto)
                     put("discoverable", true)
                     put("hideEmail", false)
@@ -126,7 +128,7 @@ class ChatRepository(
                         displayName = safeName,
                         nickname = "",
                         memberTag = defaultTag,
-                        emailLower = safeEmail,
+                        emailLower = rawEmail,
                         photoUrl = safePhoto,
                         discoverable = true,
                         hideEmail = false,
@@ -158,11 +160,19 @@ class ChatRepository(
             val cleanNickname = nickname.trim().take(40)
             val cleanTag = memberTag.trim().take(24)
             val cleanInvites = if (allowGroupInvites == "friends_only") "friends_only" else "everyone"
+            val persistedEmail = if (hideEmail) {
+                ""
+            } else {
+                (auth.currentUser?.email?.trim()?.lowercase()?.takeIf { it.length >= 3 }
+                    ?: currentUser.emailLower.takeIf { it.length >= 3 }
+                    ?: "${uid.take(8)}@jhmusic.app").take(254)
+            }
 
             docRef.update(
                 mapOf(
                     "nickname" to cleanNickname,
                     "memberTag" to cleanTag,
+                    "emailLower" to persistedEmail,
                     "discoverable" to discoverable,
                     "hideEmail" to hideEmail,
                     "allowGroupInvites" to cleanInvites,
@@ -174,6 +184,7 @@ class ChatRepository(
                 currentUser.copy(
                     nickname = cleanNickname,
                     memberTag = cleanTag,
+                    emailLower = persistedEmail,
                     discoverable = discoverable,
                     hideEmail = hideEmail,
                     allowGroupInvites = cleanInvites,
@@ -198,10 +209,11 @@ class ChatRepository(
                 .whereEqualTo("discoverable", true)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatUser::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ChatUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                         .filter { it.userId.isNotBlank() && it.userId != currentUserId }
                         .sortedBy { it.effectiveName.lowercase() }
                 }
@@ -230,10 +242,11 @@ class ChatRepository(
                 .whereArrayContains("participantUids", currentUserId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        FriendRequest::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(FriendRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -260,10 +273,11 @@ class ChatRepository(
                 .whereArrayContains("memberUids", currentUserId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        Friendship::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedBy { it.friendName(currentUserId).lowercase() }
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(Friendship::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedBy { it.friendName(currentUserId).lowercase() }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -290,10 +304,11 @@ class ChatRepository(
                 .whereArrayContains("memberUids", currentUserId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatRoom::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -324,10 +339,11 @@ class ChatRepository(
                 .whereEqualTo("publicJoin", true)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatRoom::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                         .filter { it.community }
                         .sortedWith(
                             compareByDescending<ChatRoom> { it.officialCommunity }
@@ -369,10 +385,11 @@ class ChatRepository(
             query
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -437,10 +454,19 @@ class ChatRepository(
                 }
                 Result.success(room.copy(memberNames = updatedNames, memberTags = updatedTags))
             } else {
+                val isVerifiedDeveloper = auth.currentUser?.isEmailVerified == true &&
+                    auth.currentUser?.email.equals(DEVELOPER_EMAIL, ignoreCase = true)
+                if (!isVerifiedDeveloper) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "The Official Community is being initialized by the JH Music developer. Please try again shortly.",
+                        ),
+                    )
+                }
                 val memberNames = mapOf(uid to currentUser.effectiveName.take(100))
-                val initialTag = if (currentUser.isDeveloper) "Developer" else currentUser.effectiveTag.ifBlank { "Member" }
-                val memberTags = mapOf(uid to initialTag.take(24))
-                val adminUids = if (currentUser.isDeveloper) listOf(uid) else emptyList()
+                val initialTag = "Developer"
+                val memberTags = mapOf(uid to initialTag)
+                val adminUids = listOf(uid)
 
                 val payload = mapOf(
                     "groupChat" to true,
@@ -693,16 +719,27 @@ class ChatRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             } else if (room.membersCanInvite && memberUids.size > room.memberUids.size) {
+                val safeInviteNames = room.memberNames.toMutableMap().apply {
+                    memberNames.forEach { (k, v) ->
+                        if (!containsKey(k)) put(k, v)
+                    }
+                }
                 mapOf(
                     "memberUids" to memberUids.distinct(),
-                    "memberNames" to memberNames,
+                    "memberNames" to safeInviteNames,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             } else {
+                val selfNames = room.memberNames.toMutableMap().apply {
+                    memberNames[uid]?.let { put(uid, it) }
+                }
+                val selfTags = room.memberTags.toMutableMap().apply {
+                    memberTags[uid]?.let { put(uid, it) }
+                }
                 mapOf(
                     "memberUids" to room.memberUids,
-                    "memberNames" to memberNames,
-                    "memberTags" to memberTags,
+                    "memberNames" to selfNames,
+                    "memberTags" to selfTags,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             }
@@ -1025,8 +1062,8 @@ class ChatRepository(
             val safeText = text.trim().take(2000)
             val safeMediaUrl = mediaUrl.trim().take(600)
             if (safeMediaUrl.isNotEmpty()) {
-                check(safeMediaUrl.startsWith("https://", ignoreCase = true)) {
-                    "GIF URL must use HTTPS."
+                check(SafeUrlValidator.isAllowedChatGifUrl(safeMediaUrl)) {
+                    "GIF URL must be from an approved JH Music GIF provider."
                 }
             }
             if (type == ChatMessageType.TEXT && safeText.isBlank()) {

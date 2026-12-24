@@ -11,6 +11,8 @@ import com.example.chat.archive.ChatArchiveStore
 import com.example.chat.archive.ChatDriveBackupConfig
 import com.example.chat.archive.DriveAuthOutcome
 import com.example.chat.archive.GoogleDriveChatBackupManager
+import com.example.chat.archive.RemoteDriveBackupInfo
+import com.example.security.SafeUrlValidator
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -45,6 +47,9 @@ data class DriveBackupUiState(
     val lastError: String? = null,
     val lastSuccessNote: String? = null,
     val remoteBackupFoundBytes: Long? = null,
+    val availableRestoreBackup: RemoteDriveBackupInfo? = null,
+    val isRestoringFromPrompt: Boolean = false,
+    val restorePromptError: String? = null,
 )
 
 enum class ChatHubTab { CHATS, COMMUNITIES, PEOPLE, REQUESTS }
@@ -80,12 +85,13 @@ class ChatViewModel(
 
     private val voiceRecorder = VoiceNoteRecorder(appContext)
     private val voicePlayer = VoiceNotePlayer(appContext)
-    private val archiveStore = ChatArchiveStore(appContext)
+    private val archiveStore = ChatArchiveStore(appContext, currentUserId)
     private val driveBackupManager = GoogleDriveChatBackupManager(appContext)
     private var recordTimerJob: Job? = null
     private var voiceProgressJob: Job? = null
     private var autoDriveBackupJob: Job? = null
     private val relayCleanupInFlight = HashSet<String>()
+    private val oneTimeConsumptionInFlight = HashSet<String>()
     private var sessionDrivePassphrase: String? = null
 
     @Volatile
@@ -242,6 +248,106 @@ class ChatViewModel(
                 _currentChatUser.value = synced
             }
         }
+        viewModelScope.launch {
+            archiveStore.ensureLegacyMigrated(currentUserId)
+            checkForAvailableCloudRestoreOnSignIn()
+        }
+    }
+
+    private suspend fun checkForAvailableCloudRestoreOnSignIn() {
+        val outcome = driveBackupManager.requestDriveAuthorization()
+        if (outcome !is DriveAuthOutcome.Authorized) return
+        val remote = driveBackupManager.inspectRemoteBackup(outcome.accessToken, currentUserId).getOrNull()
+            ?: return
+        if (!remote.integrityVerified || remote.messageCount <= 0) return
+
+        val localCount = archiveStore.getArchivedCount(currentUserId)
+        val dismissed = driveBackupManager.wasRestorePromptDismissed(currentUserId, remote.updatedAtMs)
+        // Automatically prompt when local device has no chat history (new phone / reinstall / cleared data)
+        // or when a verified newer cloud backup exists and hasn't been dismissed for this timestamp.
+        if (localCount == 0 && !dismissed) {
+            _driveBackupState.update {
+                it.copy(
+                    remoteBackupFoundBytes = remote.sizeBytes,
+                    availableRestoreBackup = remote,
+                    restorePromptError = null,
+                )
+            }
+        } else {
+            _driveBackupState.update {
+                it.copy(remoteBackupFoundBytes = remote.sizeBytes)
+            }
+        }
+    }
+
+    fun dismissRestoreAvailablePrompt() {
+        val backup = _driveBackupState.value.availableRestoreBackup
+        _driveBackupState.update {
+            it.copy(
+                availableRestoreBackup = null,
+                isRestoringFromPrompt = false,
+                restorePromptError = null,
+            )
+        }
+        if (backup != null && backup.updatedAtMs > 0L) {
+            viewModelScope.launch {
+                driveBackupManager.markRestorePromptDismissed(currentUserId, backup.updatedAtMs)
+            }
+        }
+    }
+
+    fun restoreFromAvailablePrompt(passphrase: String?) {
+        val backup = _driveBackupState.value.availableRestoreBackup ?: return
+        if (_driveBackupState.value.isRestoringFromPrompt) return
+        val cleanPass = passphrase?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPass != null) sessionDrivePassphrase = cleanPass
+
+        _driveBackupState.update {
+            it.copy(isRestoringFromPrompt = true, restorePromptError = null)
+        }
+        viewModelScope.launch {
+            val authOutcome = driveBackupManager.requestDriveAuthorization()
+            if (authOutcome !is DriveAuthOutcome.Authorized) {
+                _driveBackupState.update {
+                    it.copy(
+                        isRestoringFromPrompt = false,
+                        restorePromptError = "Please sign in with Google to restore your backup.",
+                    )
+                }
+                return@launch
+            }
+            driveBackupManager.restoreBackup(
+                accessToken = authOutcome.accessToken,
+                ownerUid = currentUserId,
+                passphrase = cleanPass,
+            ).fold(
+                onSuccess = { restored ->
+                    val imported = archiveStore.importRestoredMessages(currentUserId, restored.messages)
+                    if (backup.updatedAtMs > 0L) {
+                        driveBackupManager.markRestorePromptDismissed(currentUserId, backup.updatedAtMs)
+                    }
+                    val msg = "Restored $imported chat messages from your cloud backup."
+                    _driveBackupState.update {
+                        it.copy(
+                            availableRestoreBackup = null,
+                            isRestoringFromPrompt = false,
+                            restorePromptError = null,
+                            remoteBackupFoundBytes = restored.fileSizeBytes,
+                            lastSuccessNote = msg,
+                        )
+                    }
+                    _uiState.update { it.copy(statusMessage = msg) }
+                },
+                onFailure = { err ->
+                    _driveBackupState.update {
+                        it.copy(
+                            isRestoringFromPrompt = false,
+                            restorePromptError = err.localizedMessage ?: "Failed to restore chat backup.",
+                        )
+                    }
+                },
+            )
+        }
     }
 
     // --- Vault Lock & Privacy Actions ---
@@ -273,13 +379,66 @@ class ChatViewModel(
         }
     }
 
+    fun changePasscode(
+        currentPasscode: String,
+        newPasscode: String,
+        confirmPasscode: String,
+        enableBiometric: Boolean,
+    ) {
+        val trimmedNew = newPasscode.trim()
+        if (trimmedNew.length < 4) {
+            _uiState.update { it.copy(statusMessage = "New password / PIN must be at least 4 characters.") }
+            return
+        }
+        if (trimmedNew != confirmPasscode.trim()) {
+            _uiState.update { it.copy(statusMessage = "New passwords do not match.") }
+            return
+        }
+        viewModelScope.launch {
+            lockManager.changePasscode(
+                currentPasscode = currentPasscode,
+                newPasscode = trimmedNew,
+                enableBiometric = enableBiometric,
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(
+                        lockError = null,
+                        statusMessage = "Chat lock password updated!",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        statusMessage = err.localizedMessage ?: "Current password / PIN is incorrect.",
+                    )
+                }
+            }
+        }
+    }
+
     fun unlockWithPasscode(candidate: String) {
         viewModelScope.launch {
-            val valid = lockManager.verifyPasscode(candidate)
-            if (valid) {
-                _uiState.update { it.copy(isUnlocked = true, lockError = null) }
-            } else {
-                _uiState.update { it.copy(lockError = "Incorrect password / PIN. Try again.") }
+            when (val result = lockManager.verifyPasscodeDetailed(candidate)) {
+                is PasscodeVerifyResult.Success -> {
+                    _uiState.update { it.copy(isUnlocked = true, lockError = null) }
+                }
+                is PasscodeVerifyResult.LockedOut -> {
+                    _uiState.update {
+                        it.copy(
+                            lockError = "Too many failed attempts. Try again in ${result.remainingSeconds} seconds.",
+                        )
+                    }
+                }
+                is PasscodeVerifyResult.Invalid -> {
+                    val hint = if (result.attemptsUntilLockout in 1..2) {
+                        " (${result.attemptsUntilLockout} attempt${if (result.attemptsUntilLockout == 1) "" else "s"} left before cooldown)"
+                    } else {
+                        ""
+                    }
+                    _uiState.update {
+                        it.copy(lockError = "Incorrect password / PIN. Try again.$hint")
+                    }
+                }
             }
         }
     }
@@ -293,6 +452,8 @@ class ChatViewModel(
     }
 
     fun lockVaultNow() {
+        sessionDrivePassphrase = null
+        consumeActiveOneTimePhotoAtomically()
         stopVoicePlayback()
         cancelVoiceRecording()
         _activeRoomQuery.value = null
@@ -305,6 +466,39 @@ class ChatViewModel(
                 replyingToMessage = null,
                 activeOneTimePhoto = null,
                 lockError = null,
+            )
+        }
+    }
+
+    /**
+     * Invoked when the app moves to the background (ON_STOP) so unlocked chat sessions,
+     * in-memory backup passphrases, and active View-Once photos are immediately secured.
+     */
+    fun onAppBackgrounded() {
+        sessionDrivePassphrase = null
+        consumeActiveOneTimePhotoAtomically()
+        if (_uiState.value.isUnlocked) {
+            lockVaultNow()
+        }
+    }
+
+    /**
+     * Complete in-memory teardown invoked before Google Sign-Out.
+     * Cloud backups remain completely preserved.
+     */
+    fun onSignOutTeardown() {
+        autoDriveBackupJob?.cancel()
+        autoDriveBackupJob = null
+        sessionDrivePassphrase = null
+        relayCleanupInFlight.clear()
+        oneTimeConsumptionInFlight.clear()
+        lockVaultNow()
+        _driveBackupState.update {
+            it.copy(
+                availableRestoreBackup = null,
+                isRestoringFromPrompt = false,
+                restorePromptError = null,
+                pendingPassphrase = null,
             )
         }
     }
@@ -835,8 +1029,8 @@ class ChatViewModel(
 
     fun sendGifByUrl(room: ChatRoom, gifUrl: String, caption: String = "") {
         val cleanUrl = gifUrl.trim()
-        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
-            _uiState.update { it.copy(statusMessage = "Invalid GIF link.") }
+        if (!SafeUrlValidator.isAllowedChatGifUrl(cleanUrl)) {
+            _uiState.update { it.copy(statusMessage = "Only verified built-in GIF sources are supported.") }
             return
         }
         val replyTarget = _uiState.value.replyingToMessage
@@ -918,15 +1112,32 @@ class ChatViewModel(
             _uiState.update { it.copy(statusMessage = "Sent View-Once photo — only the recipient can open it once.") }
             return
         }
+        // Snapshot the photo in memory for this single view and atomically burn it on the server
+        // immediately so force-closing, backgrounding, or re-opening cannot bypass View-Once.
         _uiState.update { it.copy(activeOneTimePhoto = message) }
+        val roomId = _activeRoomQuery.value?.first ?: message.roomId
+        triggerAtomicOneTimeConsume(roomId, message)
     }
 
     fun dismissAndConsumeOneTimePhoto() {
+        consumeActiveOneTimePhotoAtomically()
+    }
+
+    private fun consumeActiveOneTimePhotoAtomically() {
         val photo = _uiState.value.activeOneTimePhoto ?: return
         val roomId = _activeRoomQuery.value?.first ?: photo.roomId
         _uiState.update { it.copy(activeOneTimePhoto = null) }
+        triggerAtomicOneTimeConsume(roomId, photo)
+    }
+
+    private fun triggerAtomicOneTimeConsume(roomId: String, photo: ChatMessage) {
+        if (photo.id.isBlank() || roomId.isBlank()) return
+        if (!oneTimeConsumptionInFlight.add(photo.id)) return
         viewModelScope.launch {
-            repository.consumeOneTimePhoto(roomId, photo)
+            repository.consumeOneTimePhoto(roomId, photo).onFailure {
+                // Allow retry on transient failure if still unconsumed
+                oneTimeConsumptionInFlight.remove(photo.id)
+            }
         }
     }
 

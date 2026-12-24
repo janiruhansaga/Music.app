@@ -70,6 +70,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.AppUpdateInfo
+import com.example.security.SafeUrlValidator
 
 @Composable
 fun AppUpdateAvailableDialog(
@@ -79,21 +80,25 @@ fun AppUpdateAvailableDialog(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
 
-    // Guarantee tapping Update never redirects users to GitHub — always route to official site or custom non-GitHub URL
+    // Enforce allowlisted official HTTPS download URL (never redirect to GitHub or arbitrary domains)
     val targetUrl = remember(updateInfo.downloadUrl) {
         val raw = updateInfo.downloadUrl.trim()
-        val host = runCatching { Uri.parse(raw).host?.lowercase().orEmpty() }.getOrDefault("")
-        if (raw.isBlank() || host.contains("github")) {
+        val parsed = SafeUrlValidator.parseCanonicalHttpsUrl(raw)
+        val host = parsed?.host?.lowercase().orEmpty()
+        if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(raw) || host.contains("github")) {
             AppUpdateChecker.OFFICIAL_UPDATE_URL
         } else {
             raw
         }
     }
     val displayHost = remember(targetUrl) {
-        runCatching {
-            Uri.parse(targetUrl).host?.removePrefix("www.").orEmpty()
-        }.getOrDefault("").ifBlank { "janiruhansaga.com" }
+        SafeUrlValidator.parseCanonicalHttpsUrl(targetUrl)
+            ?.host
+            ?.removePrefix("www.")
+            ?.ifBlank { "janiruhansaga.com" }
+            ?: "janiruhansaga.com"
     }
+    val isOfficialDomain = displayHost.equals("janiruhansaga.com", ignoreCase = true)
     val highlights = remember(updateInfo.releaseNotes) {
         parseReleaseHighlights(updateInfo.releaseNotes)
     }
@@ -446,7 +451,11 @@ fun AppUpdateAvailableDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.update_popup_official_source, displayHost),
+                                text = when {
+                                    updateInfo.isSignatureVerified -> "Signed official release • $displayHost"
+                                    isOfficialDomain -> stringResource(R.string.update_popup_official_source, displayHost)
+                                    else -> "Download source • $displayHost"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colorScheme.onSecondaryContainer,
                                 maxLines = 1,

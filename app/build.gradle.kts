@@ -5,7 +5,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
   alias(libs.plugins.hilt.android)
 }
@@ -30,6 +29,7 @@ android {
     val driveUploadEndpoint = (System.getenv("DRIVE_UPLOAD_ENDPOINT")
       ?: "https://www.googleapis.com/upload/drive/v3/files").replace("\"", "")
     val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "").replace("\"", "").trim()
+    val updateManifestPublicKey = (System.getenv("UPDATE_MANIFEST_PUBLIC_KEY") ?: "").replace("\"", "").trim()
     val appCheckReleaseProvider = (System.getenv("APPCHECK_RELEASE_PROVIDER") ?: "recaptcha")
       .replace("\"", "")
       .trim()
@@ -40,6 +40,7 @@ android {
     buildConfigField("String", "DRIVE_FILES_ENDPOINT", "\"$driveFilesEndpoint\"")
     buildConfigField("String", "DRIVE_UPLOAD_ENDPOINT", "\"$driveUploadEndpoint\"")
     buildConfigField("String", "RELEASE_SIGNING_CERT_SHA256", "\"$releaseCertSha256\"")
+    buildConfigField("String", "UPDATE_MANIFEST_PUBLIC_KEY", "\"$updateManifestPublicKey\"")
     buildConfigField("String", "APPCHECK_RELEASE_PROVIDER", "\"$appCheckReleaseProvider\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -99,14 +100,6 @@ android {
     includeInApk = false
     includeInBundle = true
   }
-}
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -188,7 +181,7 @@ dependencies {
   implementation(libs.firebase.ai)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.playintegrity)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

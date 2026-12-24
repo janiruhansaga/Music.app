@@ -2,5 +2,7 @@
   "latestVersionCode": 47,
   "latestVersionName": "2.1.1",
   "releaseNotes": "JH Music v2.1.1 — Story & Status Studio AI Fix + Stability Update! • Fixed Firebase App Check verification for Auto Lyrics (AI) and all Firebase AI Logic features • Upgraded shared AI gateway with reliable token handling and automatic model failover • Clear, user-friendly error handling for network, verification, and quota states • Includes all WhatsApp-style Chat UI, Emoji/GIF & Media Backup upgrades.",
-  "downloadUrl": "https://janiruhansaga.com"
+  "downloadUrl": "https://janiruhansaga.com",
+  "sha256": "",
+  "signature": ""
 }

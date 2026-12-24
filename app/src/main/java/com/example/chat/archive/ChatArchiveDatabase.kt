@@ -15,10 +15,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.chat.ChatMessage
 import com.example.chat.ChatMessageType
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.security.MessageDigest
 import java.util.Date
 
 data class ChatArchiveStats(
@@ -41,8 +44,9 @@ data class ChatArchiveStats(
 private val archiveJson = Json { ignoreUnknownKeys = true }
 
 /**
- * Local per-user archived chat message stored on-device and eligible for backup to the user's
- * personal cloud backup.
+ * Local per-user archived chat message stored on-device inside an account-isolated database
+ * (`jhmusic_chat_archive_<uidHash>.db`) with sensitive message/media fields encrypted at rest
+ * via Android Keystore AES-256-GCM ([ChatFieldCipher]).
  *
  * SECURITY INVARIANT: View-Once (`oneTime == true` / `type == "one_time_photo"`) messages are
  * strictly excluded from this table and from all cloud backup payloads.
@@ -83,31 +87,52 @@ data class ArchivedChatMessageEntity(
         }.getOrDefault(emptyMap())
     }
 
-    fun toChatMessage(): ChatMessage = ChatMessage(
-        id = messageId,
-        roomId = roomId,
-        senderId = senderId,
-        senderName = senderName,
-        senderTag = senderTag,
-        memberUids = memberUidsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-        publicCommunity = publicCommunity,
-        type = type,
-        text = text,
-        replyToMessageId = replyToMessageId,
-        replyToSenderName = replyToSenderName,
-        replyToText = replyToText,
-        mentionedUids = mentionedUidsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-        mediaBase64 = mediaBase64,
-        mediaUrl = mediaUrl,
-        mediaDurationMs = mediaDurationMs,
-        oneTime = false,
-        consumed = false,
-        viewedBy = emptyList(),
-        archivedBy = listOf(ownerUid),
-        reactions = parsedReactions(),
-        createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs)),
+    fun encryptSensitiveFields(): ArchivedChatMessageEntity = copy(
+        senderName = ChatFieldCipher.encrypt(ownerUid, senderName),
+        text = ChatFieldCipher.encrypt(ownerUid, text),
+        replyToSenderName = ChatFieldCipher.encrypt(ownerUid, replyToSenderName),
+        replyToText = ChatFieldCipher.encrypt(ownerUid, replyToText),
+        mediaBase64 = ChatFieldCipher.encrypt(ownerUid, mediaBase64),
+        mediaUrl = ChatFieldCipher.encrypt(ownerUid, mediaUrl),
     )
+
+    fun decryptSensitiveFields(): ArchivedChatMessageEntity = copy(
+        senderName = ChatFieldCipher.decrypt(ownerUid, senderName),
+        text = ChatFieldCipher.decrypt(ownerUid, text),
+        replyToSenderName = ChatFieldCipher.decrypt(ownerUid, replyToSenderName),
+        replyToText = ChatFieldCipher.decrypt(ownerUid, replyToText),
+        mediaBase64 = ChatFieldCipher.decrypt(ownerUid, mediaBase64),
+        mediaUrl = ChatFieldCipher.decrypt(ownerUid, mediaUrl),
+    )
+
+    fun toChatMessage(): ChatMessage {
+        val plain = decryptSensitiveFields()
+        return ChatMessage(
+            id = plain.messageId,
+            roomId = plain.roomId,
+            senderId = plain.senderId,
+            senderName = plain.senderName,
+            senderTag = plain.senderTag,
+            memberUids = plain.memberUidsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            publicCommunity = plain.publicCommunity,
+            type = plain.type,
+            text = plain.text,
+            replyToMessageId = plain.replyToMessageId,
+            replyToSenderName = plain.replyToSenderName,
+            replyToText = plain.replyToText,
+            mentionedUids = plain.mentionedUidsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            mediaBase64 = plain.mediaBase64,
+            mediaUrl = plain.mediaUrl,
+            mediaDurationMs = plain.mediaDurationMs,
+            oneTime = false,
+            consumed = false,
+            viewedBy = emptyList(),
+            archivedBy = listOf(plain.ownerUid),
+            reactions = plain.parsedReactions(),
+            createdAt = Timestamp(Date(plain.createdAtMs)),
+            updatedAt = Timestamp(Date(plain.updatedAtMs)),
+        )
+    }
 }
 
 @Dao
@@ -121,6 +146,9 @@ interface ChatArchiveDao {
 
     @Query("SELECT COUNT(*) FROM archived_chat_messages WHERE ownerUid = :ownerUid")
     fun observeArchivedCount(ownerUid: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM archived_chat_messages WHERE ownerUid = :ownerUid")
+    suspend fun getArchivedCount(ownerUid: String): Int
 
     @Query(
         "SELECT * FROM archived_chat_messages " +
@@ -147,6 +175,9 @@ interface ChatArchiveDao {
 
     @Query("DELETE FROM archived_chat_messages WHERE ownerUid = :ownerUid")
     suspend fun deleteAllForOwner(ownerUid: String)
+
+    @Query("SELECT COUNT(*) FROM archived_chat_messages")
+    suspend fun getTotalRowCount(): Int
 }
 
 @Database(
@@ -158,8 +189,8 @@ abstract class ChatArchiveDatabase : RoomDatabase() {
     abstract fun chatArchiveDao(): ChatArchiveDao
 
     companion object {
-        @Volatile
-        private var instance: ChatArchiveDatabase? = null
+        private const val LEGACY_DB_NAME = "jhmusic_chat_archive.db"
+        private val perUidInstances = HashMap<String, ChatArchiveDatabase>()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -168,40 +199,129 @@ abstract class ChatArchiveDatabase : RoomDatabase() {
             }
         }
 
-        fun getInstance(context: Context): ChatArchiveDatabase {
-            return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    ChatArchiveDatabase::class.java,
-                    "jhmusic_chat_archive.db",
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
-                    .build()
-                    .also { instance = it }
+        internal fun dbNameForUid(ownerUid: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(ownerUid.trim().toByteArray(Charsets.UTF_8))
+                .take(10)
+                .joinToString("") { "%02x".format(it) }
+            return "jhmusic_chat_archive_$digest.db"
+        }
+
+        fun getInstanceForUid(context: Context, ownerUid: String): ChatArchiveDatabase {
+            val cleanUid = ownerUid.trim()
+            require(cleanUid.isNotEmpty()) { "ownerUid must not be blank for isolated chat archive." }
+            return synchronized(this) {
+                perUidInstances.getOrPut(cleanUid) {
+                    Room.databaseBuilder(
+                        context.applicationContext,
+                        ChatArchiveDatabase::class.java,
+                        dbNameForUid(cleanUid),
+                    )
+                        .addMigrations(MIGRATION_1_2)
+                        .fallbackToDestructiveMigration(dropAllTables = true)
+                        .build()
+                }
+            }
+        }
+
+        /**
+         * Closes all open per-UID chat archive DB handles during sign-out or account switch
+         * so no in-memory SQLite page cache remains live across accounts.
+         */
+        fun closeAllForAccountSwitch() {
+            synchronized(this) {
+                perUidInstances.values.forEach { db ->
+                    runCatching { db.close() }
+                }
+                perUidInstances.clear()
+            }
+        }
+
+        /**
+         * One-time safe migration from legacy shared `jhmusic_chat_archive.db` into the user's
+         * isolated, field-encrypted per-UID database without losing existing history.
+         */
+        internal suspend fun migrateLegacyRowsIfNeeded(context: Context, ownerUid: String) {
+            val appCtx = context.applicationContext
+            val legacyFile = appCtx.getDatabasePath(LEGACY_DB_NAME)
+            if (!legacyFile.exists()) return
+
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val legacyDb = Room.databaseBuilder(
+                        appCtx,
+                        ChatArchiveDatabase::class.java,
+                        LEGACY_DB_NAME,
+                    )
+                        .addMigrations(MIGRATION_1_2)
+                        .fallbackToDestructiveMigration(dropAllTables = true)
+                        .build()
+                    try {
+                        val legacyDao = legacyDb.chatArchiveDao()
+                        val rows = legacyDao.getAllExportableMessages(ownerUid)
+                        if (rows.isNotEmpty()) {
+                            val targetDao = getInstanceForUid(appCtx, ownerUid).chatArchiveDao()
+                            val encrypted = rows
+                                .filter { it.type != ChatMessageType.ONE_TIME_PHOTO.wireValue }
+                                .map { it.copy(ownerUid = ownerUid).encryptSensitiveFields() }
+                            if (encrypted.isNotEmpty()) {
+                                targetDao.upsertMessages(encrypted)
+                            }
+                            legacyDao.deleteAllForOwner(ownerUid)
+                        }
+                        val remaining = legacyDao.getTotalRowCount()
+                        legacyDb.close()
+                        if (remaining == 0) {
+                            appCtx.deleteDatabase(LEGACY_DB_NAME)
+                        }
+                    } finally {
+                        runCatching { legacyDb.close() }
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * Repository facade over [ChatArchiveDao] enforcing strict View-Once exclusion at every boundary.
+ * Repository facade over per-UID [ChatArchiveDao] enforcing:
+ * - Complete account isolation (`jhmusic_chat_archive_<uidHash>.db`)
+ * - AES-256-GCM at-rest encryption of sensitive message/media columns via [ChatFieldCipher]
+ * - Strict View-Once exclusion at every boundary
+ * - Duplicate-safe restoration from cloud backups
  */
-class ChatArchiveStore(context: Context) {
-    private val dao: ChatArchiveDao = ChatArchiveDatabase.getInstance(context).chatArchiveDao()
+class ChatArchiveStore(
+    private val appContext: Context,
+    private val boundOwnerUid: String = "",
+) {
+    private fun daoFor(ownerUid: String): ChatArchiveDao {
+        val effectiveUid = ownerUid.ifBlank { boundOwnerUid }
+        return ChatArchiveDatabase.getInstanceForUid(appContext, effectiveUid).chatArchiveDao()
+    }
+
+    suspend fun ensureLegacyMigrated(ownerUid: String) {
+        if (ownerUid.isBlank()) return
+        ChatArchiveDatabase.migrateLegacyRowsIfNeeded(appContext, ownerUid)
+    }
 
     fun observeRoomMessages(ownerUid: String, roomId: String): Flow<List<ChatMessage>> {
-        return dao.observeMessagesForRoom(ownerUid, roomId).map { list ->
+        return daoFor(ownerUid).observeMessagesForRoom(ownerUid, roomId).map { list ->
             list
                 .filter { it.type != ChatMessageType.ONE_TIME_PHOTO.wireValue }
                 .map { it.toChatMessage() }
         }
     }
 
-    fun observeArchivedCount(ownerUid: String): Flow<Int> = dao.observeArchivedCount(ownerUid)
+    fun observeArchivedCount(ownerUid: String): Flow<Int> =
+        daoFor(ownerUid).observeArchivedCount(ownerUid)
+
+    suspend fun getArchivedCount(ownerUid: String): Int {
+        if (ownerUid.isBlank()) return 0
+        return daoFor(ownerUid).getArchivedCount(ownerUid)
+    }
 
     fun observeArchiveStats(ownerUid: String): Flow<ChatArchiveStats> {
-        return dao.observeAllExportableMessages(ownerUid).map { list ->
+        return daoFor(ownerUid).observeAllExportableMessages(ownerUid).map { list ->
             var textCount = 0
             var photoAndGifCount = 0
             var voiceCount = 0
@@ -209,7 +329,8 @@ class ChatArchiveStore(context: Context) {
             var photoGifBytes = 0L
             var voiceBytes = 0L
 
-            list.forEach { entity ->
+            list.forEach { rawEntity ->
+                val entity = rawEntity.decryptSensitiveFields()
                 val baseMetaBytes = (entity.text.length + entity.senderName.length + entity.replyToText.length + 140).toLong()
                 when (ChatMessageType.fromWire(entity.type)) {
                     ChatMessageType.TEXT -> {
@@ -219,7 +340,6 @@ class ChatArchiveStore(context: Context) {
                     ChatMessageType.PHOTO, ChatMessageType.GIF -> {
                         photoAndGifCount++
                         textBytes += baseMetaBytes
-                        // Base64 -> approximate gzipped payload contribution
                         val rawMedia = ((entity.mediaBase64.length * 3L) / 4L) + entity.mediaUrl.length.toLong()
                         photoGifBytes += rawMedia
                     }
@@ -252,13 +372,12 @@ class ChatArchiveStore(context: Context) {
     ) {
         if (ownerUid.isBlank() || messageId.isBlank()) return
         val encoded = if (reactions.isEmpty()) "" else runCatching { archiveJson.encodeToString(reactions) }.getOrDefault("")
-        dao.updateReactions(ownerUid, messageId, encoded)
+        daoFor(ownerUid).updateReactions(ownerUid, messageId, encoded)
     }
 
     /**
-     * Persists non-View-Once messages to the local device archive.
+     * Persists non-View-Once messages encrypted at rest to the owner's isolated database.
      * View-Once photos (`oneTime == true` or `type == "one_time_photo"`) are NEVER saved.
-     * Returns the list of messages that were safely persisted.
      */
     suspend fun archiveNonOneTimeMessages(
         ownerUid: String,
@@ -305,19 +424,25 @@ class ChatArchiveStore(context: Context) {
                 reactionsJson = encodedReactions,
                 createdAtMs = createdMs,
                 updatedAtMs = updatedMs,
-            )
+            ).encryptSensitiveFields()
         }
-        dao.upsertMessages(entities)
+        daoFor(ownerUid).upsertMessages(entities)
         return eligible
     }
 
+    /**
+     * Returns decrypted exportable messages ready for cloud backup encoding.
+     */
     suspend fun getAllExportableMessages(ownerUid: String): List<ArchivedChatMessageEntity> {
         if (ownerUid.isBlank()) return emptyList()
-        return dao.getAllExportableMessages(ownerUid).filter { entity ->
-            entity.type != ChatMessageType.ONE_TIME_PHOTO.wireValue
-        }
+        return daoFor(ownerUid).getAllExportableMessages(ownerUid)
+            .filter { entity -> entity.type != ChatMessageType.ONE_TIME_PHOTO.wireValue }
+            .map { it.decryptSensitiveFields() }
     }
 
+    /**
+     * Duplicate-safe import of restored cloud backup messages (encrypted before persisting).
+     */
     suspend fun importRestoredMessages(
         ownerUid: String,
         restored: List<ArchivedChatMessageEntity>,
@@ -329,9 +454,9 @@ class ChatArchiveStore(context: Context) {
                     entity.roomId.isNotBlank() &&
                     entity.type != ChatMessageType.ONE_TIME_PHOTO.wireValue
             }
-            .map { it.copy(ownerUid = ownerUid) }
+            .map { it.copy(ownerUid = ownerUid).decryptSensitiveFields().encryptSensitiveFields() }
         if (sanitized.isEmpty()) return 0
-        dao.upsertMessages(sanitized)
+        daoFor(ownerUid).upsertMessages(sanitized)
         return sanitized.size
     }
 }
