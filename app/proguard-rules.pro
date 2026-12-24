@@ -128,10 +128,14 @@
 -dontwarn com.grack.nanojson.**
 
 # ==============================================================================
-# AndroidX Security Crypto (Tink / EncryptedSharedPreferences) & Biometric
+# AndroidX Security Crypto (Tink / EncryptedSharedPreferences / Ed25519) & Biometric
 # ==============================================================================
 -keep class androidx.security.crypto.** { *; }
 -keep class com.google.crypto.tink.** { *; }
+-keep class com.google.crypto.tink.subtle.Ed25519Verify { *; }
+-keep class com.google.crypto.tink.subtle.Ed25519 { *; }
+-keep class com.google.crypto.tink.subtle.Ed25519Constants { *; }
+-keep class com.google.crypto.tink.subtle.Field25519 { *; }
 -dontwarn com.google.crypto.tink.**
 -keep class androidx.biometric.** { *; }
 -keep class androidx.credentials.** { *; }

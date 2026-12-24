@@ -28,8 +28,12 @@ android {
       ?: "https://www.googleapis.com/drive/v3/files").replace("\"", "")
     val driveUploadEndpoint = (System.getenv("DRIVE_UPLOAD_ENDPOINT")
       ?: "https://www.googleapis.com/upload/drive/v3/files").replace("\"", "")
-    val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "").replace("\"", "").trim()
-    val updateManifestPublicKey = (System.getenv("UPDATE_MANIFEST_PUBLIC_KEY") ?: "").replace("\"", "").trim()
+    val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "")
+      .replace(Regex("[\\s\"\\\\]+"), "")
+    val updateManifestPublicKey = (System.getenv("UPDATE_MANIFEST_PUBLIC_KEY") ?: "")
+      .replace(Regex("-----BEGIN [A-Z0-9 ]+-----"), "")
+      .replace(Regex("-----END [A-Z0-9 ]+-----"), "")
+      .replace(Regex("[\\s\"\\\\]+"), "")
     val appCheckReleaseProvider = (System.getenv("APPCHECK_RELEASE_PROVIDER") ?: "recaptcha")
       .replace("\"", "")
       .trim()
@@ -173,9 +177,10 @@ dependencies {
   // Location tracking for Bus/Train Stop Alarm
   implementation(libs.play.services.location)
 
-  // Biometric vault lock & Android Keystore EncryptedSharedPreferences
+  // Biometric vault lock, Android Keystore EncryptedSharedPreferences & Pure-Java Ed25519 (Tink 1.8.0)
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.security.crypto)
+  implementation(libs.tink.android)
 
   // Firebase AI Logic (Gemini) & Firebase App Check for AI Auto-Generated Story Lyrics
   implementation(libs.firebase.ai)
