@@ -1554,7 +1554,8 @@ fun SettingsScreen(
                         )
                         val sigStatus = when {
                             securityReport.isTampered || securityReport.isHookOrDebuggerDetected -> "Alert"
-                            securityReport.isSigningVerified -> "Verified"
+                            securityReport.isSigningVerified && securityReport.isProductionReleaseCert -> "Verified"
+                            securityReport.isSigningVerified && securityReport.isLegacyCompatibilityCert -> "Verified (Legacy Upgrade Key)"
                             securityReport.isDebugBuild -> "Debug Build"
                             else -> "Cert Pin Unconfigured"
                         }

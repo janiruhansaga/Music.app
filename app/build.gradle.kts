@@ -28,13 +28,29 @@ android {
       ?: "https://www.googleapis.com/drive/v3/files").replace("\"", "")
     val driveUploadEndpoint = (System.getenv("DRIVE_UPLOAD_ENDPOINT")
       ?: "https://www.googleapis.com/upload/drive/v3/files").replace("\"", "")
-    val releaseCertSha256 = (System.getenv("RELEASE_SIGNING_CERT_SHA256") ?: "")
-      .replace(Regex("[\\s\"\\\\]+"), "")
-    val updateManifestPublicKey = (System.getenv("UPDATE_MANIFEST_PUBLIC_KEY") ?: "")
+    val activeApkSigningCertSha256 = providers
+      .environmentVariable("ACTIVE_APK_SIGNING_CERT_SHA256")
+      .orElse("")
+      .get()
+      .replace(Regex("[\\s\"\\\\:]+"), "")
+      .uppercase()
+    val releaseCertSha256 = providers
+      .environmentVariable("RELEASE_SIGNING_CERT_SHA256")
+      .orElse("")
+      .get()
+      .replace(Regex("[\\s\"\\\\:]+"), "")
+      .uppercase()
+    val updateManifestPublicKey = providers
+      .environmentVariable("UPDATE_MANIFEST_PUBLIC_KEY")
+      .orElse("")
+      .get()
       .replace(Regex("-----BEGIN [A-Z0-9 ]+-----"), "")
       .replace(Regex("-----END [A-Z0-9 ]+-----"), "")
       .replace(Regex("[\\s\"\\\\]+"), "")
-    val appCheckReleaseProvider = (System.getenv("APPCHECK_RELEASE_PROVIDER") ?: "recaptcha")
+    val appCheckReleaseProvider = providers
+      .environmentVariable("APPCHECK_RELEASE_PROVIDER")
+      .orElse("recaptcha")
+      .get()
       .replace("\"", "")
       .trim()
       .lowercase()
@@ -43,6 +59,7 @@ android {
     buildConfigField("String", "LRCLIB_BASE_URL", "\"$lrclibBaseUrl\"")
     buildConfigField("String", "DRIVE_FILES_ENDPOINT", "\"$driveFilesEndpoint\"")
     buildConfigField("String", "DRIVE_UPLOAD_ENDPOINT", "\"$driveUploadEndpoint\"")
+    buildConfigField("String", "ACTIVE_APK_SIGNING_CERT_SHA256", "\"$activeApkSigningCertSha256\"")
     buildConfigField("String", "RELEASE_SIGNING_CERT_SHA256", "\"$releaseCertSha256\"")
     buildConfigField("String", "UPDATE_MANIFEST_PUBLIC_KEY", "\"$updateManifestPublicKey\"")
     buildConfigField("String", "APPCHECK_RELEASE_PROVIDER", "\"$appCheckReleaseProvider\"")
@@ -107,6 +124,37 @@ android {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+@org.gradle.work.DisableCachingByDefault(
+  because = "Validates required release active APK signing certificate pin without caching"
+)
+abstract class VerifyActiveApkSigningCertPinTask : DefaultTask() {
+  @get:Input
+  abstract val activeCertSha256: Property<String>
+
+  @TaskAction
+  fun verify() {
+    val normalized = activeCertSha256.get().replace(Regex("[\\s\"\\\\:]+"), "").uppercase()
+    if (!Regex("^[0-9A-F]{64}$").matches(normalized)) {
+      throw GradleException(
+        "Release build aborted (fail-closed): ACTIVE_APK_SIGNING_CERT_SHA256 must be a valid " +
+          "64-hex SHA-256 certificate digest. Silent fallback to RELEASE_SIGNING_CERT_SHA256 is forbidden."
+      )
+    }
+  }
+}
+
+val verifyReleaseActiveSigningCertPin = tasks.register<VerifyActiveApkSigningCertPinTask>(
+  "verifyReleaseActiveSigningCertPin"
+) {
+  activeCertSha256.set(providers.environmentVariable("ACTIVE_APK_SIGNING_CERT_SHA256").orElse(""))
+}
+
+tasks.matching {
+  it.name in setOf("preReleaseBuild", "packageRelease", "assembleRelease", "bundleRelease")
+}.configureEach {
+  dependsOn(verifyReleaseActiveSigningCertPin)
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

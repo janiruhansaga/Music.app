@@ -24,8 +24,23 @@ object SecureEndpointVault {
     val driveUploadEndpoint: String
         get() = BuildConfig.DRIVE_UPLOAD_ENDPOINT.trim()
 
-    val expectedReleaseSigningCertSha256: String
+    /**
+     * Exact SHA-256 certificate pin for the key that signed *this* APK build.
+     * Used exclusively for runtime APK self-verification (fail-closed, no fallback).
+     */
+    val activeApkSigningCertSha256: String
+        get() = BuildConfig.ACTIVE_APK_SIGNING_CERT_SHA256.trim()
+
+    /**
+     * Dedicated production release signing certificate SHA-256 identity.
+     * Preserved independently from [activeApkSigningCertSha256] and never silently
+     * substituted as a fallback for active APK self-verification.
+     */
+    val trustedReleaseSigningCertSha256: String
         get() = BuildConfig.RELEASE_SIGNING_CERT_SHA256.trim()
+
+    val expectedReleaseSigningCertSha256: String
+        get() = trustedReleaseSigningCertSha256
 
     val updateManifestPublicKey: String
         get() = BuildConfig.UPDATE_MANIFEST_PUBLIC_KEY.trim()

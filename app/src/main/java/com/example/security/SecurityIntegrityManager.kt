@@ -25,6 +25,8 @@ data class SecurityIntegrityReport(
     val activeCertSha256: String,
     val isCertPinConfigured: Boolean = false,
     val isSigningVerified: Boolean = false,
+    val isProductionReleaseCert: Boolean = false,
+    val isLegacyCompatibilityCert: Boolean = false,
     val rootSignals: List<String> = emptyList(),
     val emulatorSignals: List<String> = emptyList(),
     val tamperSignals: List<String> = emptyList(),
@@ -61,17 +63,14 @@ class SecurityIntegrityManager @Inject constructor(
         val rootSignals = detectRootSignals()
         val emulatorSignals = detectEmulatorSignals()
         val activeCert = readActiveSigningCertSha256()
-        val tamperSignals = detectTamperSignals(activeCert)
+        val signingPosture = evaluateSigningPosture(
+            activeCertSha256 = activeCert,
+            activeApkPinSha256 = SecureEndpointVault.activeApkSigningCertSha256,
+            trustedReleasePinSha256 = SecureEndpointVault.trustedReleaseSigningCertSha256,
+            isDebugBuild = BuildConfig.DEBUG,
+        )
+        val tamperSignals = detectTamperSignals(signingPosture)
         val hookOrDebugger = detectHookOrDebugger()
-
-        val expectedHash = SecureEndpointVault.expectedReleaseSigningCertSha256
-            .replace(":", "")
-            .uppercase()
-        val isCertPinConfigured = expectedHash.isNotBlank()
-        val actualNormalized = activeCert.replace(":", "").uppercase()
-        val isSigningVerified = isCertPinConfigured &&
-            actualNormalized.isNotBlank() &&
-            actualNormalized == expectedHash
 
         return SecurityIntegrityReport(
             isRooted = rootSignals.isNotEmpty(),
@@ -80,8 +79,10 @@ class SecurityIntegrityManager @Inject constructor(
             isHookOrDebuggerDetected = hookOrDebugger,
             isDebugBuild = BuildConfig.DEBUG,
             activeCertSha256 = activeCert,
-            isCertPinConfigured = isCertPinConfigured,
-            isSigningVerified = isSigningVerified,
+            isCertPinConfigured = signingPosture.isCertPinConfigured,
+            isSigningVerified = signingPosture.isSigningVerified,
+            isProductionReleaseCert = signingPosture.isProductionReleaseCert,
+            isLegacyCompatibilityCert = signingPosture.isLegacyCompatibilityCert,
             rootSignals = rootSignals,
             emulatorSignals = emulatorSignals,
             tamperSignals = tamperSignals,
@@ -191,7 +192,7 @@ class SecurityIntegrityManager @Inject constructor(
         return signals
     }
 
-    private fun detectTamperSignals(activeCertSha256: String): List<String> {
+    private fun detectTamperSignals(signingPosture: SigningPostureResult): List<String> {
         val signals = mutableListOf<String>()
 
         if (context.packageName != BuildConfig.APPLICATION_ID) {
@@ -203,15 +204,7 @@ class SecurityIntegrityManager @Inject constructor(
             signals += "Release APK repackaged with FLAG_DEBUGGABLE"
         }
 
-        val expectedHash = SecureEndpointVault.expectedReleaseSigningCertSha256
-            .replace(":", "")
-            .uppercase()
-        if (!BuildConfig.DEBUG && expectedHash.isNotBlank()) {
-            val actualNormalized = activeCertSha256.replace(":", "").uppercase()
-            if (actualNormalized.isBlank() || actualNormalized != expectedHash) {
-                signals += "APK signing certificate mismatch"
-            }
-        }
+        signals += signingPosture.tamperSignals
 
         return signals
     }
@@ -264,5 +257,77 @@ class SecurityIntegrityManager @Inject constructor(
             val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
             digest.joinToString(":") { "%02X".format(it) }
         }.getOrDefault("")
+    }
+
+    internal data class SigningPostureResult(
+        val isCertPinConfigured: Boolean,
+        val isSigningVerified: Boolean,
+        val isProductionReleaseCert: Boolean,
+        val isLegacyCompatibilityCert: Boolean,
+        val tamperSignals: List<String>,
+    )
+
+    companion object {
+        private val SHA256_HEX_64_REGEX = Regex("^[0-9A-F]{64}$")
+
+        internal fun normalizeCertSha256(raw: String): String =
+            raw.replace(":", "").trim().uppercase()
+
+        /**
+         * Evaluates APK signing integrity against [activeApkPinSha256] strictly (fail-closed).
+         *
+         * Security invariants:
+         * - NEVER falls back from [activeApkPinSha256] to [trustedReleasePinSha256].
+         * - In release builds (`!isDebugBuild`), a missing, malformed, or mismatched
+         *   [activeApkPinSha256] ALWAYS emits a tamper signal causing startup blocking.
+         * - [isProductionReleaseCert] is true ONLY when the verified active APK certificate
+         *   also strictly matches a valid [trustedReleasePinSha256].
+         */
+        internal fun evaluateSigningPosture(
+            activeCertSha256: String,
+            activeApkPinSha256: String,
+            trustedReleasePinSha256: String,
+            isDebugBuild: Boolean,
+        ): SigningPostureResult {
+            val actualNormalized = normalizeCertSha256(activeCertSha256)
+            val expectedActivePin = normalizeCertSha256(activeApkPinSha256)
+            val trustedReleasePin = normalizeCertSha256(trustedReleasePinSha256)
+
+            val isActivePinPresent = expectedActivePin.isNotEmpty()
+            val isActivePinValid = SHA256_HEX_64_REGEX.matches(expectedActivePin)
+            val isTrustedReleasePinValid = SHA256_HEX_64_REGEX.matches(trustedReleasePin)
+            val isActualCertValid = SHA256_HEX_64_REGEX.matches(actualNormalized)
+
+            val tamperSignals = mutableListOf<String>()
+            if (!isDebugBuild) {
+                when {
+                    !isActivePinPresent -> {
+                        tamperSignals += "Active APK signing certificate pin is missing"
+                    }
+                    !isActivePinValid -> {
+                        tamperSignals += "Active APK signing certificate pin is malformed"
+                    }
+                    !isActualCertValid || actualNormalized != expectedActivePin -> {
+                        tamperSignals += "APK signing certificate mismatch"
+                    }
+                }
+            }
+
+            val isSigningVerified = isActivePinValid &&
+                isActualCertValid &&
+                actualNormalized == expectedActivePin
+            val isProductionReleaseCert = isSigningVerified &&
+                isTrustedReleasePinValid &&
+                actualNormalized == trustedReleasePin
+            val isLegacyCompatibilityCert = isSigningVerified && !isProductionReleaseCert
+
+            return SigningPostureResult(
+                isCertPinConfigured = isActivePinValid,
+                isSigningVerified = isSigningVerified,
+                isProductionReleaseCert = isProductionReleaseCert,
+                isLegacyCompatibilityCert = isLegacyCompatibilityCert,
+                tamperSignals = tamperSignals,
+            )
+        }
     }
 }

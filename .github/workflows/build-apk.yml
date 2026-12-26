@@ -12,6 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # Public SHA-256 fingerprint of the original v2.1.1 signing identity used to preserve
+      # Android in-place update compatibility while keeping dedicated production secrets untouched.
+      ACTIVE_APK_SIGNING_CERT_SHA256: "1CA38C335A4936079A44C19C4A67011938933C5B1E3B841C40D55C6C139355F7"
 
     steps:
       - name: Checkout repository
@@ -50,33 +54,38 @@ jobs:
             echo "Found committed app/google-services.json"
           fi
 
-      - name: Validate and restore dedicated Production Release Keystore (fail-closed)
+      - name: Validate and restore v2.1.1 legacy upgrade keystore & security keys (fail-closed)
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_SIGNING_CERT_SHA256: ${{ secrets.RELEASE_SIGNING_CERT_SHA256 }}
           UPDATE_MANIFEST_PUBLIC_KEY: ${{ secrets.UPDATE_MANIFEST_PUBLIC_KEY }}
         run: |
           python3 - <<'PY'
-          import base64, os, re, subprocess, sys
+          import base64, os, re, shutil, subprocess, sys
 
           required = [
-              "RELEASE_KEYSTORE_BASE64",
-              "RELEASE_STORE_PASSWORD",
-              "RELEASE_KEY_PASSWORD",
+              "DEBUG_KEYSTORE_BASE64",
+              "ACTIVE_APK_SIGNING_CERT_SHA256",
               "RELEASE_SIGNING_CERT_SHA256",
               "UPDATE_MANIFEST_PUBLIC_KEY",
           ]
           missing = [name for name in required if not os.environ.get(name, "").strip()]
           if missing:
               print(
-                  "::error::Release build aborted (fail-closed). Missing required GitHub Actions secrets: "
+                  "::error::Release build aborted (fail-closed). Missing required GitHub Actions secrets/variables: "
                   + ", ".join(missing)
-                  + ". Configure a dedicated production upload keystore (alias 'upload') and "
-                  + "Ed25519 UPDATE_MANIFEST_PUBLIC_KEY in GitHub Secrets. "
-                  + "Debug keystore signing and unsigned update builds are strictly prohibited for release."
+                  + ". Temporary keystore generation fallback is strictly prohibited."
               )
+              sys.exit(1)
+
+          sha256_hex_re = re.compile(r"^[0-9A-F]{64}$")
+          expected_active_sha = re.sub(r"[:\s]+", "", os.environ["ACTIVE_APK_SIGNING_CERT_SHA256"]).upper()
+          trusted_release_sha = re.sub(r"[:\s]+", "", os.environ["RELEASE_SIGNING_CERT_SHA256"]).upper()
+          if not sha256_hex_re.fullmatch(expected_active_sha):
+              print("::error::ACTIVE_APK_SIGNING_CERT_SHA256 must be a valid 64-hex SHA-256 digest.")
+              sys.exit(1)
+          if not sha256_hex_re.fullmatch(trusted_release_sha):
+              print("::error::RELEASE_SIGNING_CERT_SHA256 secret must be a valid 64-hex SHA-256 digest.")
               sys.exit(1)
 
           pub_pem = os.environ["UPDATE_MANIFEST_PUBLIC_KEY"].strip()
@@ -97,48 +106,86 @@ jobs:
               )
               sys.exit(1)
 
-          runner_temp = os.environ.get("RUNNER_TEMP", "/tmp")
-          keystore_path = os.path.join(runner_temp, "upload-release.jks")
-          b64 = re.sub(r"\s+", "", os.environ["RELEASE_KEYSTORE_BASE64"])
+          raw = os.environ["DEBUG_KEYSTORE_BASE64"]
+          clean_lines = []
+          for line in raw.splitlines():
+              s = line.strip()
+              if not s:
+                  continue
+              if re.fullmatch(r"[A-Za-z0-9+/=]+", s):
+                  clean_lines.append(s)
+          b64 = "".join(clean_lines)
+          if not b64:
+              print("::error::DEBUG_KEYSTORE_BASE64 contains no valid base64 data.")
+              sys.exit(1)
           try:
               data = base64.b64decode(b64, validate=True)
           except Exception as exc:
-              print(f"::error::Invalid base64 in RELEASE_KEYSTORE_BASE64: {exc}")
+              print(f"::error::Invalid base64 in DEBUG_KEYSTORE_BASE64: {exc}")
               sys.exit(1)
 
-          fd = os.open(keystore_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          runner_temp = os.environ.get("RUNNER_TEMP", "/tmp")
+          debug_restore_path = os.path.join(runner_temp, "debug-restore.jks")
+          upload_keystore_path = os.path.join(runner_temp, "upload-release.jks")
+
+          fd = os.open(debug_restore_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
           with os.fdopen(fd, "wb") as out:
               out.write(data)
 
-          env = os.environ.copy()
-          proc = subprocess.run(
+          def verify_alias_sha256(ks_path: str, alias: str) -> None:
+              proc = subprocess.run(
+                  [
+                      "keytool", "-list", "-v",
+                      "-keystore", ks_path,
+                      "-alias", alias,
+                      "-storepass", "android",
+                      "-keypass", "android",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  print(f"::error::Failed to verify keystore alias '{alias}'.")
+                  sys.exit(1)
+              sha256_match = re.search(r"SHA256:\s*([0-9A-Fa-f:]+)", proc.stdout)
+              if not sha256_match:
+                  print(f"::error::Could not extract SHA-256 certificate fingerprint for alias '{alias}'.")
+                  sys.exit(1)
+              actual_sha = sha256_match.group(1).replace(":", "").upper()
+              if actual_sha != expected_active_sha:
+                  print(
+                      f"::error::Restored keystore alias '{alias}' SHA-256 does not match expected v2.1.1 signing identity."
+                  )
+                  sys.exit(1)
+
+          verify_alias_sha256(debug_restore_path, "androiddebugkey")
+
+          shutil.copyfile(debug_restore_path, upload_keystore_path)
+          os.chmod(upload_keystore_path, 0o600)
+
+          rekey = subprocess.run(
               [
-                  "keytool", "-list", "-v",
-                  "-keystore", keystore_path,
-                  "-alias", "upload",
-                  "-storepass:env", "RELEASE_STORE_PASSWORD",
-                  "-keypass:env", "RELEASE_KEY_PASSWORD",
+                  "keytool", "-changealias",
+                  "-keystore", upload_keystore_path,
+                  "-storepass", "android",
+                  "-alias", "androiddebugkey",
+                  "-destalias", "upload",
+                  "-keypass", "android",
               ],
-              env=env,
               capture_output=True,
               text=True,
           )
-          if proc.returncode != 0:
-              print("::error::Failed to verify release keystore alias 'upload'. Check keystore and passwords.")
+          if rekey.returncode != 0:
+              print("::error::Failed to re-alias restored keystore from 'androiddebugkey' to 'upload'.")
               sys.exit(1)
 
-          sha256_match = re.search(r"SHA256:\s*([0-9A-Fa-f:]+)", proc.stdout)
-          if not sha256_match:
-              print("::error::Could not extract SHA-256 certificate fingerprint from release keystore.")
-              sys.exit(1)
+          verify_alias_sha256(upload_keystore_path, "upload")
+          os.remove(debug_restore_path)
 
-          actual_sha = sha256_match.group(1).replace(":", "").upper()
-          expected_sha = os.environ["RELEASE_SIGNING_CERT_SHA256"].replace(":", "").strip().upper()
-          if actual_sha != expected_sha:
-              print("::error::Release keystore SHA-256 does not match RELEASE_SIGNING_CERT_SHA256 secret.")
-              sys.exit(1)
-
-          print("Verified dedicated production release keystore (alias 'upload') and Ed25519 UPDATE_MANIFEST_PUBLIC_KEY.")
+          print(
+              "Verified restored v2.1.1 legacy upgrade keystore (SHA-256 matches expected identity) "
+              "and validated Ed25519 UPDATE_MANIFEST_PUBLIC_KEY."
+          )
           PY
 
       - name: Set up Gradle 9.3.1
@@ -149,11 +196,12 @@ jobs:
       - name: Run Security & Unit Tests
         run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Build Production Release APK (signed with dedicated release keystore)
+      - name: Build Production Release APK (signed with v2.1.1 legacy upgrade keystore)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-release.jks
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
+          ACTIVE_APK_SIGNING_CERT_SHA256: ${{ env.ACTIVE_APK_SIGNING_CERT_SHA256 }}
           RELEASE_SIGNING_CERT_SHA256: ${{ secrets.RELEASE_SIGNING_CERT_SHA256 }}
           UPDATE_MANIFEST_PUBLIC_KEY: ${{ secrets.UPDATE_MANIFEST_PUBLIC_KEY }}
           APPCHECK_RELEASE_PROVIDER: ${{ vars.APPCHECK_RELEASE_PROVIDER || 'recaptcha' }}
@@ -161,12 +209,10 @@ jobs:
 
       - name: Clean up temporary release keystore
         if: always()
-        run: rm -f "${RUNNER_TEMP}/upload-release.jks"
+        run: rm -f "${RUNNER_TEMP}/debug-restore.jks" "${RUNNER_TEMP}/upload-release.jks"
 
       - name: Prepare versioned APK, verify signature & generate SHA-256
         id: version
-        env:
-          RELEASE_SIGNING_CERT_SHA256: ${{ secrets.RELEASE_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
@@ -176,20 +222,20 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           cp app/build/outputs/apk/release/app-release.apk "${LATEST_APK_NAME}"
 
-          # Verify the final built release APK signature matches RELEASE_SIGNING_CERT_SHA256
+          # Verify the final built release APK signature strictly matches ACTIVE_APK_SIGNING_CERT_SHA256 (fail-closed)
           APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            CERT_OUT=$("$APKSIGNER" verify --print-certs "${APK_NAME}")
-            ACTUAL_CERT=$(printf '%s\n' "$CERT_OUT" | grep -iE 'certificate SHA-256 digest:' | head -n1 | awk '{print $NF}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
-            EXPECTED_CERT=$(printf '%s' "$RELEASE_SIGNING_CERT_SHA256" | tr -d ':\r\n ' | tr '[:lower:]' '[:upper:]')
-            if [ -z "$ACTUAL_CERT" ] || [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
-              echo "::error::Built release APK signing certificate SHA-256 does not match RELEASE_SIGNING_CERT_SHA256."
-              exit 1
-            fi
-            echo "Verified built APK signature matches RELEASE_SIGNING_CERT_SHA256."
-          else
-            echo "::warning::apksigner not found on runner; verify ${APK_NAME} locally before distribution."
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found on runner; aborting release build (fail-closed)."
+            exit 1
           fi
+          CERT_OUT=$("$APKSIGNER" verify --verbose --print-certs "${APK_NAME}")
+          ACTUAL_CERT=$(printf '%s\n' "$CERT_OUT" | grep -iE 'certificate SHA-256 digest:' | head -n1 | awk '{print $NF}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          EXPECTED_CERT=$(printf '%s' "$ACTIVE_APK_SIGNING_CERT_SHA256" | tr -d ':\r\n ' | tr '[:lower:]' '[:upper:]')
+          if [ -z "$ACTUAL_CERT" ] || [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
+            echo "::error::Built release APK signing certificate SHA-256 does not match ACTIVE_APK_SIGNING_CERT_SHA256."
+            exit 1
+          fi
+          echo "Verified built APK signature matches ACTIVE_APK_SIGNING_CERT_SHA256 (${ACTUAL_CERT})."
 
           # Generate lowercase 64-hex SHA-256 checksum for the final signed APK
           sha256sum "${APK_NAME}" > "${APK_SHA256_FILE}"
@@ -198,7 +244,8 @@ jobs:
           {
             echo "### Signed Release APK Verification"
             echo "- **APK:** \`${APK_NAME}\`"
-            echo "- **SHA-256:** \`${APK_SHA256}\`"
+            echo "- **APK File SHA-256:** \`${APK_SHA256}\`"
+            echo "- **APK Signing Cert SHA-256:** \`${ACTUAL_CERT}\`"
             echo "- **Checksum file:** \`${APK_SHA256_FILE}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
