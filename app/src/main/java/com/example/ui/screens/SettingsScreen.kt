@@ -1802,10 +1802,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Story & Status Studio AI Fix + Stability Update! • Fixed Firebase App Check verification for Auto Lyrics (AI) and all Firebase AI Logic features • Upgraded shared AI gateway with reliable token handling and automatic model failover • Clear error handling and overall performance improvements."
+                "JH Music v${BuildConfig.VERSION_NAME} — Security & Release Integrity Update! • Pure-Java Tink Ed25519 update manifest signature verification • Full Android API 24–32 compatibility • APK SHA-256 verification • Improved release signing and CI safeguards • General security and stability improvements."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Story & Status Studio AI Lyrics & App Check Fix + Stability Improvements."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Pure-Java Tink Ed25519 update verification, Android API 24–32 compatibility, APK SHA-256 verification, release signing safeguards, and stability improvements."
             },
         )
     }
