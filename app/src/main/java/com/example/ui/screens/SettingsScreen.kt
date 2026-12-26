@@ -1803,10 +1803,10 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Security & Release Integrity Update! • Pure-Java Tink Ed25519 update manifest signature verification • Full Android API 24–32 compatibility • APK SHA-256 verification • Improved release signing and CI safeguards • General security and stability improvements."
+                "JH Music v${BuildConfig.VERSION_NAME} — Signed In-App Updates & Reliability Update! • Verified Ed25519 update manifest delivery with accurate verification diagnostics • Seamless in-place upgrade signing continuity • Pure-Java Tink Ed25519 verification across Android API 24–36+ • General security and stability improvements."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Pure-Java Tink Ed25519 update verification, Android API 24–32 compatibility, APK SHA-256 verification, release signing safeguards, and stability improvements."
+                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Signed Ed25519 in-app updates, accurate update verification diagnostics, seamless upgrade signing continuity, and stability improvements."
             },
         )
     }

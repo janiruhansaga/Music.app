@@ -1,7 +1,7 @@
 {
-  "latestVersionCode": 48,
-  "latestVersionName": "2.1.2",
-  "releaseNotes": "JH Music v2.1.2 — Security & Release Integrity Update! • Pure-Java Tink Ed25519 update manifest signature verification • Full Android API 24–32 compatibility for in-app update verification • APK SHA-256 verification and release checksum artifacts • Improved release signing validation and immutable CI release safeguards • General security and stability improvements.",
+  "latestVersionCode": 49,
+  "latestVersionName": "2.1.3",
+  "releaseNotes": "JH Music v2.1.3 — Signed In-App Updates & Reliability Update! • Verified Ed25519 update manifest delivery with accurate verification diagnostics • Seamless in-place upgrade signing continuity • Pure-Java Tink Ed25519 verification across Android API 24–36+ • General security and stability improvements.",
   "downloadUrl": "https://janiruhansaga.com",
   "sha256": "",
   "signature": ""

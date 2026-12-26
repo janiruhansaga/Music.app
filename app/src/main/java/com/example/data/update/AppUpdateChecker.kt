@@ -217,7 +217,8 @@ class AppUpdateChecker internal constructor(
             var sawSslError = false
             var sawHttp404 = false
             var sawSecurityRejection = false
-            var lastErrorDetail: String? = null
+            var lastSecurityErrorDetail: String? = null
+            var lastSslErrorDetail: String? = null
 
             // 2. Query remote update feeds in parallel and pick strictly the SINGLE highest verified version
             val results = coroutineScope {
@@ -240,16 +241,17 @@ class AppUpdateChecker internal constructor(
                         }
                         is SSLException -> {
                             sawSslError = true
-                            lastErrorDetail = err.message
+                            val detail = err.message.orEmpty()
+                            if (detail.isNotBlank()) lastSslErrorDetail = detail
                         }
                         is SecurityException -> {
                             sawSecurityRejection = true
-                            lastErrorDetail = err.message
+                            val detail = err.message.orEmpty()
+                            if (detail.isNotBlank()) lastSecurityErrorDetail = detail
                         }
                         else -> {
                             val msg = err?.message.orEmpty()
                             if (msg.contains("HTTP 404")) sawHttp404 = true
-                            if (msg.isNotBlank()) lastErrorDetail = msg
                         }
                     }
                     continue
@@ -271,11 +273,11 @@ class AppUpdateChecker internal constructor(
             } else {
                 val friendlyError = when {
                     sawSecurityRejection ->
-                        "Update verification failed (${lastErrorDetail ?: "invalid manifest signature"})."
+                        "Update verification failed (${lastSecurityErrorDetail ?: "invalid manifest signature"})."
                     sawHttp404 ->
                         "Update feed not reachable (HTTP 404). Make sure the GitHub repo is public or broadcast an update in Cloud Settings."
                     sawSslError ->
-                        "Secure connection failed while checking updates (${lastErrorDetail ?: "TLS error"})."
+                        "Secure connection failed while checking updates (${lastSslErrorDetail ?: "TLS error"})."
                     sawNetworkOffline ->
                         "No internet connection. Please check your network and try again."
                     else ->

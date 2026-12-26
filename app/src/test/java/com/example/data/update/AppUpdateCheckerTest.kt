@@ -418,4 +418,96 @@ class AppUpdateCheckerTest {
             // expected
         }
     }
+
+    @Test
+    fun checkForUpdate_securityRejectionNotOverwrittenByFallbackHttp404() = runTest {
+        val (_, pubKey) = generateKeyPair()
+        val client = mockHttpClient { req ->
+            if (req.url.host.equals("janiruhansaga.com", ignoreCase = true)) {
+                jsonResponse(req, "Not Found", code = 404)
+            } else {
+                jsonResponse(
+                    req,
+                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Unsigned","downloadUrl":"https://janiruhansaga.com","sha256":"","signature":""}""",
+                    code = 200,
+                )
+            }
+        }
+        val checker = productionChecker(
+            pubKey = pubKey,
+            client = client,
+            currentCode = 48,
+            currentName = "2.1.2",
+        )
+
+        val result = checker.checkForUpdate(
+            feedInput = "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
+        )
+
+        assertTrue("Expected Error result, got $result", result is UpdateCheckResult.Error)
+        val message = (result as UpdateCheckResult.Error).message
+        assertTrue("Expected verification failure prefix: $message", message.startsWith("Update verification failed"))
+        assertTrue(
+            "Expected manifest verification detail rather than HTTP 404: $message",
+            message.contains("SHA-256", ignoreCase = true) || message.contains("signature", ignoreCase = true),
+        )
+        assertFalse("Fallback HTTP 404 must not overwrite security error detail: $message", message.contains("HTTP 404"))
+    }
+
+    @Test
+    fun checkForUpdate_succeedsWhenPrimarySignedManifestValidAndFallbackReturns404() = runTest {
+        val (priv, pubKey) = generateKeyPair()
+        val sig = signManifest(priv, 49, "2.1.3", AppUpdateChecker.OFFICIAL_UPDATE_URL, validSha)
+        val client = mockHttpClient { req ->
+            if (req.url.host.equals("janiruhansaga.com", ignoreCase = true)) {
+                jsonResponse(req, "Not Found", code = 404)
+            } else {
+                jsonResponse(
+                    req,
+                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Signed v2.1.3","downloadUrl":"https://janiruhansaga.com","sha256":"$validSha","signature":"$sig"}""",
+                    code = 200,
+                )
+            }
+        }
+        val checker = productionChecker(
+            pubKey = pubKey,
+            client = client,
+            currentCode = 48,
+            currentName = "2.1.2",
+        )
+
+        val result = checker.checkForUpdate(
+            feedInput = "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
+        )
+
+        assertTrue("Expected Available result, got $result", result is UpdateCheckResult.Available)
+        val info = (result as UpdateCheckResult.Available).info
+        assertEquals(49, info.latestVersionCode)
+        assertEquals("2.1.3", info.latestVersionName)
+        assertTrue(info.isSignatureVerified)
+        assertEquals(validSha, info.sha256)
+    }
+
+    @Test
+    fun checkForUpdate_allFeedsReturn404_reportsHttp404() = runTest {
+        val (_, pubKey) = generateKeyPair()
+        val client = mockHttpClient { req ->
+            jsonResponse(req, "Not Found", code = 404)
+        }
+        val checker = productionChecker(
+            pubKey = pubKey,
+            client = client,
+            currentCode = 48,
+            currentName = "2.1.2",
+        )
+
+        val result = checker.checkForUpdate(
+            feedInput = "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
+        )
+
+        assertTrue("Expected Error result, got $result", result is UpdateCheckResult.Error)
+        val message = (result as UpdateCheckResult.Error).message
+        assertTrue("Expected HTTP 404 error message: $message", message.contains("HTTP 404"))
+        assertFalse("Should not report verification failure when all feeds 404: $message", message.startsWith("Update verification failed"))
+    }
 }
