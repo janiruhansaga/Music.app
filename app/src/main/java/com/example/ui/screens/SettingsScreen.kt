@@ -1810,12 +1810,14 @@ private fun DeveloperUpdateBroadcastPanel(
             },
         )
     }
+    val defaultGitHubApkUrl =
+        "https://github.com/janiruhansaga/Music.app/releases/download/v${BuildConfig.VERSION_NAME}/JH-Music-v${BuildConfig.VERSION_NAME}.apk"
+    val defaultSiteUrl = com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
     var downloadUrlText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.downloadUrl) {
-        val defaultOfficialUrl = com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
         val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
         mutableStateOf(
             if (isNewerLocalBuild || savedUrl.isBlank()) {
-                defaultOfficialUrl
+                defaultGitHubApkUrl
             } else {
                 savedUrl
             },
@@ -1930,6 +1932,28 @@ private fun DeveloperUpdateBroadcastPanel(
                     .fillMaxWidth()
                     .testTag("settings_dev_download_url_input"),
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { downloadUrlText = defaultGitHubApkUrl },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_dev_preset_github_apk"),
+                ) {
+                    Text("GitHub APK", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { downloadUrlText = defaultSiteUrl },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_dev_preset_site_url"),
+                ) {
+                    Text("New Site", maxLines = 1)
+                }
+            }
 
             OutlinedTextField(
                 value = sha256Text,
