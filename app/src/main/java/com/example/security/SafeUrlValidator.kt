@@ -44,6 +44,7 @@ object SafeUrlValidator {
     private val ALLOWED_UPDATE_FEED_HOSTS = setOf(
         "raw.githubusercontent.com",
         "api.github.com",
+        "janiruportfolo.vercel.app",
         "janiruhansaga.com",
         "www.janiruhansaga.com",
     )
@@ -52,6 +53,7 @@ object SafeUrlValidator {
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
+        "janiruportfolo.vercel.app",
         "janiruhansaga.com",
         "www.janiruhansaga.com",
     )
@@ -99,7 +101,7 @@ object SafeUrlValidator {
         return when (host) {
             "raw.githubusercontent.com" -> path.startsWith("/janiruhansaga/Music.app/")
             "api.github.com" -> path == "/repos/janiruhansaga/Music.app/releases/latest"
-            "janiruhansaga.com", "www.janiruhansaga.com" -> true
+            "janiruportfolo.vercel.app", "janiruhansaga.com", "www.janiruhansaga.com" -> true
             else -> false
         }
     }
@@ -112,7 +114,7 @@ object SafeUrlValidator {
         return when (host) {
             "github.com" -> path.startsWith("/janiruhansaga/Music.app/releases/")
             "objects.githubusercontent.com", "release-assets.githubusercontent.com" -> true
-            "janiruhansaga.com", "www.janiruhansaga.com" -> true
+            "janiruportfolo.vercel.app", "janiruhansaga.com", "www.janiruhansaga.com" -> true
             else -> false
         }
     }

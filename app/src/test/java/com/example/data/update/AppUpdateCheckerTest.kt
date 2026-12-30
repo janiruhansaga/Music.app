@@ -438,12 +438,12 @@ class AppUpdateCheckerTest {
     fun checkForUpdate_securityRejectionNotOverwrittenByFallbackHttp404() = runTest {
         val (_, pubKey) = generateKeyPair()
         val client = mockHttpClient { req ->
-            if (req.url.host.equals("janiruhansaga.com", ignoreCase = true)) {
+            if (req.url.host.equals("janiruportfolo.vercel.app", ignoreCase = true)) {
                 jsonResponse(req, "Not Found", code = 404)
             } else {
                 jsonResponse(
                     req,
-                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Unsigned","downloadUrl":"https://janiruhansaga.com","sha256":"","signature":""}""",
+                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Unsigned","downloadUrl":"${AppUpdateChecker.OFFICIAL_UPDATE_URL}","sha256":"","signature":""}""",
                     code = 200,
                 )
             }
@@ -474,12 +474,12 @@ class AppUpdateCheckerTest {
         val (priv, pubKey) = generateKeyPair()
         val sig = signManifest(priv, 49, "2.1.3", AppUpdateChecker.OFFICIAL_UPDATE_URL, validSha)
         val client = mockHttpClient { req ->
-            if (req.url.host.equals("janiruhansaga.com", ignoreCase = true)) {
+            if (req.url.host.equals("janiruportfolo.vercel.app", ignoreCase = true)) {
                 jsonResponse(req, "Not Found", code = 404)
             } else {
                 jsonResponse(
                     req,
-                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Signed v2.1.3","downloadUrl":"https://janiruhansaga.com","sha256":"$validSha","signature":"$sig"}""",
+                    """{"latestVersionCode":49,"latestVersionName":"2.1.3","releaseNotes":"Signed v2.1.3","downloadUrl":"${AppUpdateChecker.OFFICIAL_UPDATE_URL}","sha256":"$validSha","signature":"$sig"}""",
                     code = 200,
                 )
             }

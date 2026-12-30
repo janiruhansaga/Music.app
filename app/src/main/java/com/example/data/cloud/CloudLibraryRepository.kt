@@ -917,7 +917,7 @@ class CloudLibraryRepository(
             val safeUrl = downloadUrl.trim().take(500)
             if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(safeUrl)) {
                 return Result.failure(
-                    IllegalArgumentException("Download URL must point to an official JH Music GitHub Releases or janiruhansaga.com HTTPS link."),
+                    IllegalArgumentException("Download URL must point to janiruportfolo.vercel.app or an official JH Music GitHub Releases HTTPS link."),
                 )
             }
             val safeSha256 = sha256.trim().lowercase()

@@ -80,11 +80,11 @@ fun AppUpdateAvailableDialog(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
 
-    // Enforce allowlisted official HTTPS download URL (official GitHub Releases APK or janiruhansaga.com)
+    // Enforce allowlisted official HTTPS download URL (janiruportfolo.vercel.app or official GitHub Releases)
     val targetUrl = remember(updateInfo.downloadUrl) {
         val raw = updateInfo.downloadUrl.trim()
         if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(raw)) {
-            AppUpdateChecker.DIRECT_GITHUB_APK_URL
+            AppUpdateChecker.OFFICIAL_UPDATE_URL
         } else {
             raw
         }
@@ -93,10 +93,11 @@ fun AppUpdateAvailableDialog(
         SafeUrlValidator.parseCanonicalHttpsUrl(targetUrl)
             ?.host
             ?.removePrefix("www.")
-            ?.ifBlank { "github.com" }
-            ?: "github.com"
+            ?.ifBlank { "janiruportfolo.vercel.app" }
+            ?: "janiruportfolo.vercel.app"
     }
-    val isOfficialDomain = displayHost.equals("janiruhansaga.com", ignoreCase = true) ||
+    val isOfficialDomain = displayHost.equals("janiruportfolo.vercel.app", ignoreCase = true) ||
+        displayHost.equals("janiruhansaga.com", ignoreCase = true) ||
         displayHost.equals("github.com", ignoreCase = true)
     val isDirectApkLink = targetUrl.endsWith(".apk", ignoreCase = true)
     val highlights = remember(updateInfo.releaseNotes) {

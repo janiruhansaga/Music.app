@@ -559,7 +559,7 @@ service cloud.firestore {
              data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
              data.releaseNotes is string && data.releaseNotes.size() <= 1000 &&
              data.downloadUrl is string && data.downloadUrl.size() >= 10 && data.downloadUrl.size() <= 500 &&
-             data.downloadUrl.matches('^https://(github\\.com/janiruhansaga/Music\\.app/releases/|objects\\.githubusercontent\\.com/|release-assets\\.githubusercontent\\.com/|janiruhansaga\\.com/|www\\.janiruhansaga\\.com/).*') &&
+             data.downloadUrl.matches('^https://(github\\.com/janiruhansaga/Music\\.app/releases/|objects\\.githubusercontent\\.com/|release-assets\\.githubusercontent\\.com/|janiruportfolo\\.vercel\\.app/|janiruhansaga\\.com/|www\\.janiruhansaga\\.com/).*') &&
              (!('sha256' in data) || (data.sha256 is string && (data.sha256 == '' || data.sha256.matches('^[a-fA-F0-9]{64}$')))) &&
              (!('signature' in data) || (data.signature is string && data.signature.size() <= 512)) &&
              data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid) &&

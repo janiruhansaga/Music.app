@@ -1811,12 +1811,11 @@ private fun DeveloperUpdateBroadcastPanel(
         )
     }
     var downloadUrlText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.downloadUrl) {
-        val defaultDirectApkUrl =
-            "https://github.com/janiruhansaga/Music.app/releases/download/v${BuildConfig.VERSION_NAME}/JH-Music-v${BuildConfig.VERSION_NAME}.apk"
+        val defaultOfficialUrl = com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
         val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
         mutableStateOf(
             if (isNewerLocalBuild || savedUrl.isBlank()) {
-                defaultDirectApkUrl
+                defaultOfficialUrl
             } else {
                 savedUrl
             },

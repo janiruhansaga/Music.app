@@ -477,16 +477,16 @@ class AppUpdateChecker internal constructor(
     }
 
     companion object {
-        const val OFFICIAL_UPDATE_URL = "https://janiruhansaga.com"
+        const val OFFICIAL_UPDATE_URL = "https://janiruportfolo.vercel.app/download"
         const val DIRECT_GITHUB_APK_URL =
             "https://github.com/janiruhansaga/Music.app/releases/latest/download/JH-Music-latest.apk"
-        const val DEFAULT_APK_DOWNLOAD_URL = DIRECT_GITHUB_APK_URL
+        const val DEFAULT_APK_DOWNLOAD_URL = OFFICIAL_UPDATE_URL
         internal const val MAX_MANIFEST_BYTES = 128 * 1024
         internal const val MAX_GITHUB_RELEASE_BYTES = 256 * 1024
         private val DEFAULT_FALLBACK_SOURCES = listOf(
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json",
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
-            "https://janiruhansaga.com/version.json",
+            "https://janiruportfolo.vercel.app/version.json",
         )
     }
 }

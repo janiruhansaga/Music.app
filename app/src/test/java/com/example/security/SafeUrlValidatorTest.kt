@@ -72,12 +72,16 @@ class SafeUrlValidatorTest {
     @Test
     fun updateAllowlists_blockThirdPartyHosts() {
         assertTrue(SafeUrlValidator.isAllowedUpdateFeedUrl("https://raw.githubusercontent.com/janiruhansaga/Music.app/main/update/version.json"))
+        assertTrue(SafeUrlValidator.isAllowedUpdateFeedUrl("https://janiruportfolo.vercel.app/version.json"))
         assertTrue(SafeUrlValidator.isAllowedUpdateFeedUrl("https://janiruhansaga.com/version.json"))
+        assertFalse(SafeUrlValidator.isAllowedUpdateFeedUrl("https://evil-attacker.vercel.app/version.json"))
         assertFalse(SafeUrlValidator.isAllowedUpdateFeedUrl("https://raw.githubusercontent.com/attacker/evil/main/version.json"))
         assertFalse(SafeUrlValidator.isAllowedUpdateFeedUrl("https://evil.example/version.json"))
 
+        assertTrue(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://janiruportfolo.vercel.app/download"))
         assertTrue(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://janiruhansaga.com/download/jh-music.apk"))
         assertTrue(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://github.com/janiruhansaga/Music.app/releases/latest"))
+        assertFalse(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://evil-attacker.vercel.app/download"))
         assertFalse(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://github.com/attacker/repo/releases/latest"))
         assertFalse(SafeUrlValidator.isAllowedUpdateDownloadUrl("https://malicious.site/app.apk"))
     }

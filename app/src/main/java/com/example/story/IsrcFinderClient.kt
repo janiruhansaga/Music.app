@@ -207,7 +207,7 @@ class IsrcFinderClient @Inject constructor(
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", "JHMusic/1.9.2 (https://janiruhansaga.com)")
+            .header("User-Agent", "JHMusic/1.9.2 (https://janiruportfolo.vercel.app/download)")
             .get()
             .build()
 
