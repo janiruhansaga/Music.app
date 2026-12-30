@@ -373,13 +373,8 @@ class AppUpdateChecker internal constructor(
         normalizeDestinationUrl(rawUrl)
     }
 
-    private fun normalizeDestinationUrl(rawUrl: String): String {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isBlank() || !SafeUrlValidator.isAllowedUpdateDownloadUrl(trimmed)) {
-            return ""
-        }
-        return trimmed
-    }
+    private fun normalizeDestinationUrl(rawUrl: String): String =
+        resolveOfficialDestinationUrl(rawUrl)
 
     internal fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo {
         val apiUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
@@ -488,5 +483,21 @@ class AppUpdateChecker internal constructor(
             "https://raw.githubusercontent.com/janiruhansaga/Music.app/master/update/version.json",
             "https://janiruportfolo.vercel.app/version.json",
         )
+
+        /**
+         * Resolves any allowlisted download URL and automatically migrates retired
+         * `janiruhansaga.com` links to the new official download page (`OFFICIAL_UPDATE_URL`).
+         */
+        fun resolveOfficialDestinationUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank() || !SafeUrlValidator.isAllowedUpdateDownloadUrl(trimmed)) {
+                return ""
+            }
+            val host = SafeUrlValidator.parseCanonicalHttpsUrl(trimmed)?.host?.lowercase().orEmpty()
+            if (host == "janiruhansaga.com" || host == "www.janiruhansaga.com") {
+                return OFFICIAL_UPDATE_URL
+            }
+            return trimmed
+        }
     }
 }

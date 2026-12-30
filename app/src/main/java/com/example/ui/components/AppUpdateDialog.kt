@@ -80,14 +80,10 @@ fun AppUpdateAvailableDialog(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
 
-    // Enforce allowlisted official HTTPS download URL (janiruportfolo.vercel.app or official GitHub Releases)
+    // Enforce allowlisted official HTTPS download URL and migrate any legacy janiruhansaga.com URL to the new site
     val targetUrl = remember(updateInfo.downloadUrl) {
-        val raw = updateInfo.downloadUrl.trim()
-        if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(raw)) {
-            AppUpdateChecker.OFFICIAL_UPDATE_URL
-        } else {
-            raw
-        }
+        AppUpdateChecker.resolveOfficialDestinationUrl(updateInfo.downloadUrl)
+            .ifBlank { AppUpdateChecker.OFFICIAL_UPDATE_URL }
     }
     val displayHost = remember(targetUrl) {
         SafeUrlValidator.parseCanonicalHttpsUrl(targetUrl)
@@ -97,7 +93,6 @@ fun AppUpdateAvailableDialog(
             ?: "janiruportfolo.vercel.app"
     }
     val isOfficialDomain = displayHost.equals("janiruportfolo.vercel.app", ignoreCase = true) ||
-        displayHost.equals("janiruhansaga.com", ignoreCase = true) ||
         displayHost.equals("github.com", ignoreCase = true)
     val isDirectApkLink = targetUrl.endsWith(".apk", ignoreCase = true)
     val highlights = remember(updateInfo.releaseNotes) {

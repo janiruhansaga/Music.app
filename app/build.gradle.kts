@@ -17,7 +17,7 @@ android {
     applicationId = "com.aistudio.hidaramusic.vqmtxr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 50
+    versionCode = 51
     versionName = "2.2.0"
 
     val builtInUpdateFeed = (System.getenv("UPDATE_FEED_URL")

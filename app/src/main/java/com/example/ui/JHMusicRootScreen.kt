@@ -115,6 +115,7 @@ import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleCollapsibleMusicDock
 import com.example.ui.components.ArtistDetailOverlay
 import com.example.ui.components.AudioEffectsBottomSheet
+import com.example.ui.components.NewYear2027FireworksIntroOverlay
 import com.example.ui.components.NewYearFireworksOverlay
 import com.example.ui.components.CommuteArrivalDialog
 import com.example.ui.components.CommuteMapPickerOverlay
@@ -447,6 +448,7 @@ fun JHMusicRootScreen(
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var showNewYear2027Intro by rememberSaveable { mutableStateOf(true) }
     var snowPreviewTrigger by remember { mutableIntStateOf(0) }
     var liveSnowfallScale by remember(userPreferences.snowfallScale) {
         mutableFloatStateOf(userPreferences.snowfallScale)
@@ -1719,9 +1721,15 @@ fun JHMusicRootScreen(
                     intervalSeconds = userPreferences.snowfallIntervalSeconds,
                     scale = liveSnowfallScale,
                     previewTrigger = snowPreviewTrigger,
-                    holdDurationMs = 5_500L,
-                    periodicBurstMs = 6_500L,
-                    fadeOutDurationMs = 900,
+                    holdDurationMs = 7_500L,
+                    periodicBurstMs = 7_500L,
+                    fadeOutDurationMs = 950,
+                )
+
+                // Spectacular app-open fireworks sky-writing celebration ("HAPPY NEW YEAR 2027")
+                NewYear2027FireworksIntroOverlay(
+                    enabled = userPreferences.snowfallEnabled && showNewYear2027Intro,
+                    onFinished = { showNewYear2027Intro = false },
                 )
                 }
             }

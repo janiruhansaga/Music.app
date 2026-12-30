@@ -99,7 +99,16 @@ fun shareTrack(context: Context, track: Track) {
 }
 
 fun openUrlInBrowser(context: Context, url: String) {
-    val safeUrl = url.trim()
+    val rawUrl = url.trim()
+    val host = com.example.security.SafeUrlValidator.parseCanonicalHttpsUrl(rawUrl)
+        ?.host
+        ?.lowercase()
+        .orEmpty()
+    val safeUrl = if (host == "janiruhansaga.com" || host == "www.janiruhansaga.com") {
+        com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
+    } else {
+        rawUrl
+    }
     if (!com.example.security.SecureEndpointVault.isSafeHttpsUrl(safeUrl)) {
         Toast.makeText(context, "Only verified HTTPS links are allowed", Toast.LENGTH_SHORT).show()
         return

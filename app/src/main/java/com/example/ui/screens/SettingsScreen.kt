@@ -1647,7 +1647,12 @@ fun SettingsScreen(
                                         )
                                     }
                                     FilledTonalButton(
-                                        onClick = { openUrlInBrowser(context, updateState.info.downloadUrl) },
+                                        onClick = {
+                                            val resolvedUrl = com.example.data.update.AppUpdateChecker
+                                                .resolveOfficialDestinationUrl(updateState.info.downloadUrl)
+                                                .ifBlank { com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL }
+                                            openUrlInBrowser(context, resolvedUrl)
+                                        },
                                         modifier = Modifier.testTag("settings_download_update_button"),
                                     ) {
                                         Text(stringResource(R.string.update_download_action))
@@ -1815,9 +1820,10 @@ private fun DeveloperUpdateBroadcastPanel(
     val defaultSiteUrl = com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
     var downloadUrlText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.downloadUrl) {
         val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
+        val isRetiredDomain = savedUrl.contains("janiruhansaga.com", ignoreCase = true)
         mutableStateOf(
-            if (isNewerLocalBuild || savedUrl.isBlank()) {
-                defaultGitHubApkUrl
+            if (isNewerLocalBuild || savedUrl.isBlank() || isRetiredDomain) {
+                defaultSiteUrl
             } else {
                 savedUrl
             },

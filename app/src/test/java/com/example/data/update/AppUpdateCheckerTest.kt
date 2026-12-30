@@ -284,6 +284,7 @@ class AppUpdateCheckerTest {
         assertNotNull(evaluated)
         assertTrue(evaluated!!.isSignatureVerified)
         assertEquals(validSha, evaluated.sha256)
+        assertEquals(AppUpdateChecker.OFFICIAL_UPDATE_URL, evaluated.downloadUrl)
 
         // Unsigned cloud broadcast rejected
         assertNull(checker.evaluateCloudRelease(validCloud.copy(signature = "")))

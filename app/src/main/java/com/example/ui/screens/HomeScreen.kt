@@ -67,8 +67,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -165,33 +169,46 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp),
+                    .heightIn(min = 256.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.img_new_year_hero_banner),
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
+                    alignment = Alignment.Center,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            // Smooth bottom opacity fade so the banner melts naturally into the app background
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Black,
+                                        0.48f to Color.Black,
+                                        0.66f to Color.Black.copy(alpha = 0.80f),
+                                        0.80f to Color.Black.copy(alpha = 0.38f),
+                                        0.91f to Color.Black.copy(alpha = 0.12f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
                 )
+                // Gentle top-only veil for status bar and quick-tools contrast without darkening the banner art
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = if (glassEnabled) {
-                                    listOf(
-                                        Color(0xFF070B16).copy(alpha = 0.16f),
-                                        Color(0xFF070B16).copy(alpha = 0.22f),
-                                        Color(0xFF070B16).copy(alpha = 0.78f),
-                                    )
-                                } else {
-                                    listOf(
-                                        Color(0xFF070B16).copy(alpha = 0.16f),
-                                        Color(0xFF070B16).copy(alpha = 0.22f),
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
-                                        MaterialTheme.colorScheme.background,
-                                    )
-                                },
+                                colorStops = arrayOf(
+                                    0.00f to Color(0xFF070B16).copy(alpha = 0.28f),
+                                    0.22f to Color(0xFF070B16).copy(alpha = 0.08f),
+                                    0.44f to Color.Transparent,
+                                    1.00f to Color.Transparent,
+                                ),
                             ),
                         ),
                 )
@@ -467,7 +484,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 20.dp),
+                            .padding(top = 4.dp, bottom = 32.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         LiveActiveUsersBadge(

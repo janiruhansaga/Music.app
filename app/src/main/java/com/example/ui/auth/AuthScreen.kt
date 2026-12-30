@@ -45,8 +45,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -94,15 +98,32 @@ fun AuthScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("auth_screen"),
     ) {
-        // Festive New Year JH Music backdrop with rich dark readability scrim
+        // Festive New Year JH Music backdrop with smooth bottom opacity blend into app background
         Image(
             painter = painterResource(R.drawable.img_new_year_hero_banner),
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
-                .align(Alignment.TopCenter),
+                .height(340.dp)
+                .align(Alignment.TopCenter)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Black,
+                                0.44f to Color.Black.copy(alpha = 0.88f),
+                                0.70f to Color.Black.copy(alpha = 0.36f),
+                                0.88f to Color.Black.copy(alpha = 0.08f),
+                                1.00f to Color.Transparent,
+                            ),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
         )
         Box(
             modifier = Modifier
@@ -110,10 +131,10 @@ fun AuthScreen(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0xFF070B16).copy(alpha = 0.35f),
-                            0.28f to Color(0xFF070B16).copy(alpha = 0.78f),
-                            0.48f to MaterialTheme.colorScheme.background,
-                            1.0f to MaterialTheme.colorScheme.background,
+                            0.0f to Color(0xFF070B16).copy(alpha = 0.28f),
+                            0.24f to Color(0xFF070B16).copy(alpha = 0.45f),
+                            0.46f to Color.Transparent,
+                            1.0f to Color.Transparent,
                         ),
                     ),
                 ),
