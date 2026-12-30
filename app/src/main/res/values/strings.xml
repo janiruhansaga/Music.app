@@ -9,7 +9,7 @@
     <string name="dock_expand_navigation">Expand navigation tabs</string>
 
     <!-- Home -->
-    <string name="home_greeting_subtitle">Merry Christmas • Pure, ad-free sound</string>
+    <string name="home_greeting_subtitle">Happy New Year • Pure, ad-free sound</string>
     <string name="home_quick_picks">Quick Picks</string>
     <string name="home_trending">Trending Now</string>
     <string name="home_recently_played">Recently Played</string>
@@ -154,7 +154,8 @@
     <string name="settings_update_feed_placeholder">owner/repo or https://yoursite.com/version.json</string>
     <string name="settings_check_updates">Check for Updates</string>
     <string name="update_available_title">Update Available</string>
-    <string name="update_popup_headline">New Update Ready</string>
+    <string name="update_popup_headline">NEW Year Update</string>
+    <string name="update_popup_subtitle">Celebrate the New Year with JH Music v%1$s — festive fireworks, fresh visuals &amp; smoother playback.</string>
     <string name="update_popup_whats_new">WHAT\'S NEW</string>
     <string name="update_popup_new_tag">NEW</string>
     <string name="update_popup_official_source">Official site • %1$s</string>
@@ -259,12 +260,12 @@
     <string name="settings_shake_title">Shake to Skip</string>
     <string name="settings_shake_subtitle">Shake your phone while playing to skip to the next song</string>
 
-    <!-- Snowfall Effect Settings -->
-    <string name="settings_snowfall_title">Snowfall Effect</string>
-    <string name="settings_snowfall_subtitle">Customize falling snow schedule, repeat gap &amp; snowflake size</string>
-    <string name="settings_snowfall_mode_label">Snowfall Schedule</string>
-    <string name="settings_snowfall_interval_label">Repeat Interval (Gap Between Snowfalls)</string>
-    <string name="settings_snowfall_scale_label">Snowflake Size (Scale)</string>
+    <!-- Fireworks Effect Settings -->
+    <string name="settings_snowfall_title">Fireworks Effect</string>
+    <string name="settings_snowfall_subtitle">Customize New Year fireworks schedule, repeat gap &amp; burst size</string>
+    <string name="settings_snowfall_mode_label">Fireworks Schedule</string>
+    <string name="settings_snowfall_interval_label">Repeat Interval (Gap Between Bursts)</string>
+    <string name="settings_snowfall_scale_label">Firework Burst Size (Scale)</string>
 
     <!-- Security & Protection Settings -->
     <string name="settings_section_security">Security &amp; Protection</string>

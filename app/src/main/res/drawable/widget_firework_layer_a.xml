@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="140dp"
+    android:viewportWidth="320"
+    android:viewportHeight="140">
+    <!-- Left Golden Firework Burst -->
+    <path
+        android:pathData="M62,36 L62,14 M62,36 L77,20 M62,36 L84,36 M62,36 L77,52 M62,36 L62,58 M62,36 L47,52 M62,36 L40,36 M62,36 L47,20"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#FFFFD54F"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillAlpha="0.72"
+        android:fillColor="#FFFFF3C4"
+        android:pathData="M62,33 a3,3 0 1,0 0,6 a3,3 0 1,0 0,-6" />
+
+    <!-- Right Magenta/Violet Firework Burst -->
+    <path
+        android:pathData="M266,34 L266,10 M266,34 L283,17 M266,34 L290,34 M266,34 L283,51 M266,34 L266,58 M266,34 L249,51 M266,34 L242,34 M266,34 L249,17"
+        android:strokeAlpha="0.52"
+        android:strokeColor="#FFFF46B8"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillAlpha="0.70"
+        android:fillColor="#FFFFD8F0"
+        android:pathData="M266,31.5 a2.5,2.5 0 1,0 0,5 a2.5,2.5 0 1,0 0,-5" />
+
+    <!-- Ambient Sparkle Dust -->
+    <path android:fillAlpha="0.6" android:fillColor="#FF3CEBFF" android:pathData="M148,22 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <path android:fillAlpha="0.55" android:fillColor="#FFFFD54F" android:pathData="M204,18 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0" />
+    <path android:fillAlpha="0.5" android:fillColor="#FFB56CFF" android:pathData="M116,96 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+    <path android:fillAlpha="0.55" android:fillColor="#FFFF9E2C" android:pathData="M294,88 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+</vector>

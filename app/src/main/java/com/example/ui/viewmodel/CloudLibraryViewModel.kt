@@ -191,6 +191,8 @@ class CloudLibraryViewModel(
         versionName: String,
         releaseNotes: String,
         downloadUrl: String,
+        sha256: String = "",
+        signature: String = "",
         onResult: (Result<Unit>) -> Unit,
     ) {
         if (_isPublishingRelease.value) return
@@ -201,6 +203,8 @@ class CloudLibraryViewModel(
                 versionName = versionName,
                 releaseNotes = releaseNotes,
                 downloadUrl = downloadUrl,
+                sha256 = sha256,
+                signature = signature,
             )
             _isPublishingRelease.value = false
             onResult(result)

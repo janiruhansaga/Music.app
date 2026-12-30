@@ -1028,14 +1028,14 @@ class MainViewModel @Inject constructor(
     fun setSnowfallEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setSnowfallEnabled(enabled)
-            showMessage(if (enabled) "Snowfall effect enabled" else "Snowfall effect turned off")
+            showMessage(if (enabled) "Fireworks effect enabled" else "Fireworks effect turned off")
         }
     }
 
     fun setSnowfallMode(mode: SnowfallMode) {
         viewModelScope.launch {
             preferencesRepository.setSnowfallMode(mode)
-            showMessage("Snowfall schedule: ${mode.label}")
+            showMessage("Fireworks schedule: ${mode.label}")
         }
     }
 
@@ -1047,7 +1047,7 @@ class MainViewModel @Inject constructor(
             } else {
                 "${seconds}s"
             }
-            showMessage("Snowfall repeat gap set to $label")
+            showMessage("Fireworks repeat gap set to $label")
         }
     }
 

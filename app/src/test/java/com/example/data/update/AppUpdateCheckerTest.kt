@@ -295,6 +295,21 @@ class AppUpdateCheckerTest {
         assertNull(checker.evaluateCloudRelease(validCloud.copy(sha256 = "b".repeat(64))))
         // Untrusted host rejected
         assertNull(checker.evaluateCloudRelease(validCloud.copy(downloadUrl = "https://evil.example/app.apk")))
+
+        // Official GitHub Releases direct APK URL is preserved (not rewritten to janiruhansaga.com)
+        val directGhApkUrl = "https://github.com/janiruhansaga/Music.app/releases/download/v2.2.0/JH-Music-v2.2.0.apk"
+        val ghSig = signManifest(priv, 49, "2.2.0", directGhApkUrl, validSha)
+        val evaluatedGh = checker.evaluateCloudRelease(
+            validCloud.copy(downloadUrl = directGhApkUrl, signature = ghSig),
+        )
+        assertNotNull(evaluatedGh)
+        assertEquals(directGhApkUrl, evaluatedGh!!.downloadUrl)
+        assertTrue(evaluatedGh.isSignatureVerified)
+
+        // Untrusted GitHub repository release URL rejected
+        val evilGhUrl = "https://github.com/attacker/Music.app/releases/download/v2.2.0/evil.apk"
+        val evilGhSig = signManifest(priv, 49, "2.2.0", evilGhUrl, validSha)
+        assertNull(checker.evaluateCloudRelease(validCloud.copy(downloadUrl = evilGhUrl, signature = evilGhSig)))
     }
 
     @Test

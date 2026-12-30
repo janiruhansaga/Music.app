@@ -895,6 +895,8 @@ class CloudLibraryRepository(
         versionName: String,
         releaseNotes: String,
         downloadUrl: String,
+        sha256: String = "",
+        signature: String = "",
     ): Result<Unit> {
         val docRef = db.collection(CloudAppRelease.CONFIG_COLLECTION)
             .document(CloudAppRelease.LATEST_RELEASE_DOC_ID)
@@ -918,6 +920,13 @@ class CloudLibraryRepository(
                     IllegalArgumentException("Download URL must point to an official JH Music GitHub Releases or janiruhansaga.com HTTPS link."),
                 )
             }
+            val safeSha256 = sha256.trim().lowercase()
+            if (safeSha256.isNotEmpty() && !Regex("^[a-f0-9]{64}$").matches(safeSha256)) {
+                return Result.failure(
+                    IllegalArgumentException("APK SHA-256 must be a valid 64-character hex digest."),
+                )
+            }
+            val safeSignature = signature.trim().take(512)
 
             val existing = docRef.get().await()
             if (existing.exists()) {
@@ -927,6 +936,8 @@ class CloudLibraryRepository(
                         "latestVersionName" to safeVersionName,
                         "releaseNotes" to safeNotes,
                         "downloadUrl" to safeUrl,
+                        "sha256" to safeSha256,
+                        "signature" to safeSignature,
                         "updatedByUid" to uid,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
@@ -938,6 +949,8 @@ class CloudLibraryRepository(
                         "latestVersionName" to safeVersionName,
                         "releaseNotes" to safeNotes,
                         "downloadUrl" to safeUrl,
+                        "sha256" to safeSha256,
+                        "signature" to safeSignature,
                         "updatedByUid" to uid,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),

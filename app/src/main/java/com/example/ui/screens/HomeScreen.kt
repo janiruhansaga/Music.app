@@ -160,7 +160,7 @@ fun HomeScreen(
             .testTag("home_screen"),
         contentPadding = PaddingValues(bottom = 24.dp + bottomDockClearance),
     ) {
-        // Festive Christmas JH Music Hero Header — showcases Santa's Cozy Musical Christmas Night
+        // Festive New Year JH Music Hero Header
         item(key = "hero_header") {
             Box(
                 modifier = Modifier
@@ -168,7 +168,7 @@ fun HomeScreen(
                     .heightIn(min = 240.dp),
             ) {
                 Image(
-                    painter = painterResource(R.drawable.img_christmas_hero_banner),
+                    painter = painterResource(R.drawable.img_new_year_hero_banner),
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
@@ -180,15 +180,15 @@ fun HomeScreen(
                             Brush.verticalGradient(
                                 colors = if (glassEnabled) {
                                     listOf(
-                                        Color(0xFF070B16).copy(alpha = 0.24f),
-                                        Color(0xFF070B16).copy(alpha = 0.36f),
-                                        Color(0xFF070B16).copy(alpha = 0.82f),
+                                        Color(0xFF070B16).copy(alpha = 0.16f),
+                                        Color(0xFF070B16).copy(alpha = 0.22f),
+                                        Color(0xFF070B16).copy(alpha = 0.78f),
                                     )
                                 } else {
                                     listOf(
+                                        Color(0xFF070B16).copy(alpha = 0.16f),
                                         Color(0xFF070B16).copy(alpha = 0.22f),
-                                        Color(0xFF070B16).copy(alpha = 0.32f),
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
                                         MaterialTheme.colorScheme.background,
                                     )
                                 },

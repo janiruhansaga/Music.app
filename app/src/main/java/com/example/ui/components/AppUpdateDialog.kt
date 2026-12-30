@@ -80,13 +80,11 @@ fun AppUpdateAvailableDialog(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
 
-    // Enforce allowlisted official HTTPS download URL (never redirect to GitHub or arbitrary domains)
+    // Enforce allowlisted official HTTPS download URL (official GitHub Releases APK or janiruhansaga.com)
     val targetUrl = remember(updateInfo.downloadUrl) {
         val raw = updateInfo.downloadUrl.trim()
-        val parsed = SafeUrlValidator.parseCanonicalHttpsUrl(raw)
-        val host = parsed?.host?.lowercase().orEmpty()
-        if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(raw) || host.contains("github")) {
-            AppUpdateChecker.OFFICIAL_UPDATE_URL
+        if (!SafeUrlValidator.isAllowedUpdateDownloadUrl(raw)) {
+            AppUpdateChecker.DIRECT_GITHUB_APK_URL
         } else {
             raw
         }
@@ -95,10 +93,12 @@ fun AppUpdateAvailableDialog(
         SafeUrlValidator.parseCanonicalHttpsUrl(targetUrl)
             ?.host
             ?.removePrefix("www.")
-            ?.ifBlank { "janiruhansaga.com" }
-            ?: "janiruhansaga.com"
+            ?.ifBlank { "github.com" }
+            ?: "github.com"
     }
-    val isOfficialDomain = displayHost.equals("janiruhansaga.com", ignoreCase = true)
+    val isOfficialDomain = displayHost.equals("janiruhansaga.com", ignoreCase = true) ||
+        displayHost.equals("github.com", ignoreCase = true)
+    val isDirectApkLink = targetUrl.endsWith(".apk", ignoreCase = true)
     val highlights = remember(updateInfo.releaseNotes) {
         parseReleaseHighlights(updateInfo.releaseNotes)
     }
@@ -357,7 +357,7 @@ fun AppUpdateAvailableDialog(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "JH Music v${updateInfo.latestVersionName} brings fresh improvements and a smoother listening experience.",
+                        text = stringResource(R.string.update_popup_subtitle, updateInfo.latestVersionName),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -430,7 +430,7 @@ fun AppUpdateAvailableDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Verified Official Destination Pill (never GitHub)
+                    // Verified Official Destination Pill
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = colorScheme.secondaryContainer.copy(alpha = 0.45f),
@@ -452,7 +452,9 @@ fun AppUpdateAvailableDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when {
+                                    updateInfo.isSignatureVerified && isDirectApkLink -> "Signed direct APK • $displayHost"
                                     updateInfo.isSignatureVerified -> "Signed official release • $displayHost"
+                                    isDirectApkLink -> "Direct APK • $displayHost"
                                     isOfficialDomain -> stringResource(R.string.update_popup_official_source, displayHost)
                                     else -> "Download source • $displayHost"
                                 },

@@ -378,21 +378,7 @@ class AppUpdateChecker internal constructor(
         if (trimmed.isBlank() || !SafeUrlValidator.isAllowedUpdateDownloadUrl(trimmed)) {
             return ""
         }
-        // Prevent redirecting end-users to GitHub pages/releases; route them to the official website.
-        if (isGitHubHostUrl(trimmed)) {
-            return OFFICIAL_UPDATE_URL
-        }
         return trimmed
-    }
-
-    private fun isGitHubHostUrl(url: String): Boolean {
-        val host = SafeUrlValidator.parseCanonicalHttpsUrl(url)?.host?.lowercase().orEmpty()
-        return host == "github.com" ||
-            host == "www.github.com" ||
-            host == "raw.githubusercontent.com" ||
-            host == "objects.githubusercontent.com" ||
-            host == "release-assets.githubusercontent.com" ||
-            host == "api.github.com"
     }
 
     internal fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo {
@@ -419,7 +405,22 @@ class AppUpdateChecker internal constructor(
         val notes = json.optString("body").ifBlank { "New JH Music release available." }
         val isNewer = compareSemVer(tagName, currentName) > 0
         val candidateCode = if (isNewer) currentCode + 1 else currentCode
-        val downloadUrl = OFFICIAL_UPDATE_URL
+        val assets = json.optJSONArray("assets")
+        var apkAssetUrl = ""
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetName = asset.optString("name")
+                val candidateUrl = asset.optString("browser_download_url").trim()
+                if (assetName.endsWith(".apk", ignoreCase = true) &&
+                    SafeUrlValidator.isAllowedUpdateDownloadUrl(candidateUrl)
+                ) {
+                    apkAssetUrl = candidateUrl
+                    break
+                }
+            }
+        }
+        val downloadUrl = apkAssetUrl.ifBlank { DIRECT_GITHUB_APK_URL }
 
         // GitHub Releases API responses do not carry an authenticated Ed25519 manifest signature.
         // Passing through UpdateManifestVerifier guarantees unsigned GitHub release candidates are
@@ -477,7 +478,9 @@ class AppUpdateChecker internal constructor(
 
     companion object {
         const val OFFICIAL_UPDATE_URL = "https://janiruhansaga.com"
-        const val DEFAULT_APK_DOWNLOAD_URL = OFFICIAL_UPDATE_URL
+        const val DIRECT_GITHUB_APK_URL =
+            "https://github.com/janiruhansaga/Music.app/releases/latest/download/JH-Music-latest.apk"
+        const val DEFAULT_APK_DOWNLOAD_URL = DIRECT_GITHUB_APK_URL
         internal const val MAX_MANIFEST_BYTES = 128 * 1024
         internal const val MAX_GITHUB_RELEASE_BYTES = 256 * 1024
         private val DEFAULT_FALLBACK_SOURCES = listOf(

@@ -115,7 +115,7 @@ import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.AppleCollapsibleMusicDock
 import com.example.ui.components.ArtistDetailOverlay
 import com.example.ui.components.AudioEffectsBottomSheet
-import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.NewYearFireworksOverlay
 import com.example.ui.components.CommuteArrivalDialog
 import com.example.ui.components.CommuteMapPickerOverlay
 import com.example.ui.components.CommuteStopAlarmSheet
@@ -133,7 +133,6 @@ import com.example.ui.components.LyricsQuoteCardSheet
 import com.example.ui.components.ManualLyricsSearchSheet
 import com.example.ui.components.PublicPlaylistDetailOverlay
 import com.example.ui.components.ReinstallDriveRestoreDialog
-import com.example.ui.components.SantaSleighIntroOverlay
 import com.example.story.StoryStudioViewModel
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.SongFinderSheet
@@ -448,7 +447,6 @@ fun JHMusicRootScreen(
     val cloudPlaylistsCount = (cloudPlaylistsState as? CloudUiState.Success)?.data?.size ?: 0
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var hasPlayedSantaIntro by rememberSaveable { mutableStateOf(false) }
     var snowPreviewTrigger by remember { mutableIntStateOf(0) }
     var liveSnowfallScale by remember(userPreferences.snowfallScale) {
         mutableFloatStateOf(userPreferences.snowfallScale)
@@ -1218,16 +1216,18 @@ fun JHMusicRootScreen(
                                         isDeveloper = isDeveloperUser,
                                         latestCloudRelease = latestCloudRelease,
                                         isPublishingCloudRelease = isPublishingCloudRelease,
-                                        onPublishCloudRelease = { versionCode, versionName, releaseNotes, downloadUrl ->
+                                        onPublishCloudRelease = { versionCode, versionName, releaseNotes, downloadUrl, sha256, signature ->
                                             cloudViewModel?.publishAppRelease(
                                                 versionCode = versionCode,
                                                 versionName = versionName,
                                                 releaseNotes = releaseNotes,
                                                 downloadUrl = downloadUrl,
+                                                sha256 = sha256,
+                                                signature = signature,
                                             ) { result ->
                                                 result.onSuccess {
                                                     viewModel.showMessage(
-                                                        "Update popup v$versionName sent live to all JH Music users!",
+                                                        "NEW Year Update popup v$versionName sent live to all JH Music users!",
                                                     )
                                                 }.onFailure { err ->
                                                     viewModel.showMessage(
@@ -1712,24 +1712,17 @@ fun JHMusicRootScreen(
                     )
                 }
 
-                // Customizable festive snowfall overlay (ON/OFF, On App Open / Always / Periodic, scale)
-                ChristmasSnowOverlay(
+                // Customizable festive New Year fireworks overlay (ON/OFF, On App Open / Always / Periodic, scale)
+                NewYearFireworksOverlay(
                     enabled = userPreferences.snowfallEnabled,
                     mode = userPreferences.snowfallMode,
                     intervalSeconds = userPreferences.snowfallIntervalSeconds,
                     scale = liveSnowfallScale,
                     previewTrigger = snowPreviewTrigger,
-                    holdDurationMs = 4_500L,
-                    periodicBurstMs = 6_000L,
+                    holdDurationMs = 5_500L,
+                    periodicBurstMs = 6_500L,
                     fadeOutDurationMs = 900,
                 )
-
-                    // App-open Santa & galloping reindeer sleigh flying smoothly across the middle
-                    if (!hasPlayedSantaIntro) {
-                        SantaSleighIntroOverlay(
-                            onFinished = { hasPlayedSantaIntro = true },
-                        )
-                    }
                 }
             }
         }

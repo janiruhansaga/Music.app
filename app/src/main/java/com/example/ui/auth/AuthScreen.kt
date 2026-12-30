@@ -94,9 +94,9 @@ fun AuthScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("auth_screen"),
     ) {
-        // Festive JH Music backdrop with rich dark readability scrim
+        // Festive New Year JH Music backdrop with rich dark readability scrim
         Image(
-            painter = painterResource(R.drawable.img_christmas_hero_banner),
+            painter = painterResource(R.drawable.img_new_year_hero_banner),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

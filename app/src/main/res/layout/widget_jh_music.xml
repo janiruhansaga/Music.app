@@ -32,17 +32,17 @@
         android:focusable="false"
         android:importantForAccessibility="no" />
 
-    <!-- Parallax Snowfall Layer 1: Gentle distant snow drift (4.6s seamless loop) -->
+    <!-- New Year Fireworks Burst Layer: Alternating vibrant starbursts -->
     <ViewFlipper
-        android:id="@+id/widget_snow_back"
+        android:id="@+id/widget_fireworks_layer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:autoStart="true"
         android:clickable="false"
-        android:flipInterval="4600"
+        android:flipInterval="3200"
         android:focusable="false"
-        android:inAnimation="@anim/widget_snow_fall_in_slow"
-        android:outAnimation="@anim/widget_snow_fall_out_slow">
+        android:inAnimation="@anim/widget_firework_burst_in"
+        android:outAnimation="@anim/widget_firework_burst_out">
 
         <ImageView
             android:layout_width="match_parent"
@@ -52,7 +52,7 @@
             android:focusable="false"
             android:importantForAccessibility="no"
             android:scaleType="centerCrop"
-            android:src="@drawable/widget_snow_layer_back_a" />
+            android:src="@drawable/widget_firework_layer_a" />
 
         <ImageView
             android:layout_width="match_parent"
@@ -62,40 +62,7 @@
             android:focusable="false"
             android:importantForAccessibility="no"
             android:scaleType="centerCrop"
-            android:src="@drawable/widget_snow_layer_back_b" />
-    </ViewFlipper>
-
-    <!-- Parallax Snowfall Layer 2: Closer crystalline snowflakes & glowing bokeh (3.1s seamless loop) -->
-    <ViewFlipper
-        android:id="@+id/widget_snow_front"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:autoStart="true"
-        android:clickable="false"
-        android:flipInterval="3100"
-        android:focusable="false"
-        android:inAnimation="@anim/widget_snow_fall_in_front"
-        android:outAnimation="@anim/widget_snow_fall_out_front">
-
-        <ImageView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clickable="false"
-            android:contentDescription="@null"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:scaleType="centerCrop"
-            android:src="@drawable/widget_snow_layer_front_a" />
-
-        <ImageView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clickable="false"
-            android:contentDescription="@null"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:scaleType="centerCrop"
-            android:src="@drawable/widget_snow_layer_front_b" />
+            android:src="@drawable/widget_firework_layer_b" />
     </ViewFlipper>
 
     <!-- Foreground Content: Artwork, Metadata, Glass Controls & Frosted Synced Lyrics -->
@@ -147,12 +114,12 @@
                     android:orientation="horizontal">
 
                     <ImageView
-                        android:layout_width="11dp"
-                        android:layout_height="11dp"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
                         android:layout_marginEnd="4dp"
                         android:contentDescription="@null"
                         android:importantForAccessibility="no"
-                        android:src="@drawable/ic_widget_snowflake" />
+                        android:src="@drawable/ic_widget_firework" />
 
                     <TextView
                         android:id="@+id/widget_status_badge"

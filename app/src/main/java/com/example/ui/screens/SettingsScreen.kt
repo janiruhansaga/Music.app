@@ -167,7 +167,7 @@ fun SettingsScreen(
     isDeveloper: Boolean = false,
     latestCloudRelease: CloudAppRelease? = null,
     isPublishingCloudRelease: Boolean = false,
-    onPublishCloudRelease: (Int, String, String, String) -> Unit = { _, _, _, _ -> },
+    onPublishCloudRelease: (Int, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
     musicDriveBackupState: MusicDriveBackupUiState = MusicDriveBackupUiState(),
     onConnectMusicDrive: () -> Unit = {},
     onBackupMusicDriveNow: () -> Unit = {},
@@ -1779,7 +1779,7 @@ fun SettingsScreen(
 private fun DeveloperUpdateBroadcastPanel(
     latestCloudRelease: CloudAppRelease?,
     isPublishing: Boolean,
-    onPublish: (Int, String, String, String) -> Unit,
+    onPublish: (Int, String, String, String, String, String) -> Unit,
 ) {
     val isNewerLocalBuild = BuildConfig.VERSION_CODE > (latestCloudRelease?.latestVersionCode ?: 0)
     var versionCodeText by remember(latestCloudRelease?.latestVersionCode) {
@@ -1803,32 +1803,45 @@ private fun DeveloperUpdateBroadcastPanel(
     var releaseNotesText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.releaseNotes) {
         mutableStateOf(
             if (isNewerLocalBuild) {
-                "JH Music v${BuildConfig.VERSION_NAME} — Signed In-App Updates & Reliability Update! • Verified Ed25519 update manifest delivery with accurate verification diagnostics • Seamless in-place upgrade signing continuity • Pure-Java Tink Ed25519 verification across Android API 24–36+ • General security and stability improvements."
+                "NEW Year Update — JH Music v${BuildConfig.VERSION_NAME}! • Brand-new New Year Celebration hero banner & festive Fireworks visual effect • Verified Ed25519 update manifest delivery across Android API 24–36+ • Seamless playback, WhatsApp-style Chat & stability improvements."
             } else {
                 latestCloudRelease?.releaseNotes?.takeIf { it.isNotBlank() }
-                    ?: "JH Music v${BuildConfig.VERSION_NAME} — Signed Ed25519 in-app updates, accurate update verification diagnostics, seamless upgrade signing continuity, and stability improvements."
+                    ?: "NEW Year Update — JH Music v${BuildConfig.VERSION_NAME}! Festive Fireworks, verified Ed25519 updates & smoother playback."
             },
         )
     }
-    var downloadUrlText by remember(latestCloudRelease?.downloadUrl) {
+    var downloadUrlText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.downloadUrl) {
+        val defaultDirectApkUrl =
+            "https://github.com/janiruhansaga/Music.app/releases/download/v${BuildConfig.VERSION_NAME}/JH-Music-v${BuildConfig.VERSION_NAME}.apk"
         val savedUrl = latestCloudRelease?.downloadUrl?.trim().orEmpty()
-        val isGitHubUrl = savedUrl.contains("github.com/", ignoreCase = true) ||
-            savedUrl.contains("githubusercontent.com/", ignoreCase = true)
         mutableStateOf(
-            if (savedUrl.isBlank() || isGitHubUrl) {
-                com.example.data.update.AppUpdateChecker.OFFICIAL_UPDATE_URL
+            if (isNewerLocalBuild || savedUrl.isBlank()) {
+                defaultDirectApkUrl
             } else {
                 savedUrl
             },
         )
     }
+    var sha256Text by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.sha256) {
+        mutableStateOf(
+            if (isNewerLocalBuild) "" else latestCloudRelease?.sha256.orEmpty(),
+        )
+    }
+    var signatureText by remember(latestCloudRelease?.latestVersionCode, latestCloudRelease?.signature) {
+        mutableStateOf(
+            if (isNewerLocalBuild) "" else latestCloudRelease?.signature.orEmpty(),
+        )
+    }
 
     val parsedCode = versionCodeText.trim().toIntOrNull()
+    val trimmedSha256 = sha256Text.trim()
+    val isSha256Valid = trimmedSha256.isEmpty() || Regex("^[a-fA-F0-9]{64}$").matches(trimmedSha256)
     val isValidForm = parsedCode != null &&
         parsedCode in 1..999_999 &&
         versionNameText.trim().isNotBlank() &&
         downloadUrlText.trim().startsWith("https://", ignoreCase = true) &&
-        downloadUrlText.trim().length >= 10
+        downloadUrlText.trim().length >= 10 &&
+        isSha256Valid
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1919,6 +1932,27 @@ private fun DeveloperUpdateBroadcastPanel(
                     .testTag("settings_dev_download_url_input"),
             )
 
+            OutlinedTextField(
+                value = sha256Text,
+                onValueChange = { sha256Text = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
+                label = { Text("APK SHA-256 (64 hex, optional)") },
+                isError = !isSha256Valid,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_dev_sha256_input"),
+            )
+
+            OutlinedTextField(
+                value = signatureText,
+                onValueChange = { signatureText = it.take(512) },
+                label = { Text("Ed25519 Signature (Base64, optional)") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_dev_signature_input"),
+            )
+
             Button(
                 onClick = {
                     val code = parsedCode ?: return@Button
@@ -1927,6 +1961,8 @@ private fun DeveloperUpdateBroadcastPanel(
                         versionNameText.trim(),
                         releaseNotesText.trim(),
                         downloadUrlText.trim(),
+                        trimmedSha256.lowercase(),
+                        signatureText.trim(),
                     )
                 },
                 enabled = isValidForm && !isPublishing,
